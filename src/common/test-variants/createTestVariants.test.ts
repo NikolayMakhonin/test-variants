@@ -1,5 +1,4 @@
-import { describe, it } from 'vitest'
-import * as assert from 'node:assert'
+import { describe, it, expect } from 'vitest'
 import { createTestVariants } from './createTestVariants'
 
 describe('test-variants > million of Promise reject', () => {
@@ -54,7 +53,7 @@ describe('test-variants > million of Promise reject', () => {
         setTimeout(resolve, 0)
       })
       const time = Date.now() - time0
-      assert.ok(time < 1000, 'delay real time: ' + time)
+      expect(time).toBeLessThan(1000)
     }
 
     millionRejectTime = Date.now()
@@ -62,8 +61,8 @@ describe('test-variants > million of Promise reject', () => {
 
   it('after million of Promise reject', () => {
     const now = Date.now()
-    assert.ok(millionRejectTime > 0)
-    assert.ok(now - millionRejectTime < 500, now - millionRejectTime + '')
+    expect(millionRejectTime).toBeGreaterThan(0)
+    expect(now - millionRejectTime).toBeLessThan(500)
     console.log('millionRejectTime: ' + (now - millionRejectTime))
   })
 })

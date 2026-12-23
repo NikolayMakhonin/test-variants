@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { createTestVariants } from 'src/node'
+import { createTestVariants, TimeoutError } from 'src/node'
 
 describe('README comprehensive node', () => {
   // region saveErrorVariants
@@ -270,13 +270,32 @@ describe('README comprehensive node', () => {
       },
     })
 
-    // With useToFindBestError, search should be constrained by saved error (a<=3, b<=3)
-    // So we should not see a=4 or a=5 or b=4 or b=5 after constraints applied
-    const callsAfterSavedVariantCheck = callsRun2.slice(1) // Skip first (saved variant replay)
-    // Some calls with a>3 or b>3 may happen before error establishes constraints
-    // But after findBestError finds error at (2,2), constraints tighten further
+    // The replay fails at (3, 3), so the iteration runs only variants with a <= 3 and b <= 3
+    // It ends at its first error (2, 2), because all variants before that one have run
+    expect(callsRun2).toEqual([
+      { a: 3, b: 3 },
+      { a: 1, b: 1 },
+      { a: 1, b: 2 },
+      { a: 1, b: 3 },
+      { a: 2, b: 1 },
+      { a: 2, b: 2 },
+    ])
 
     await fs.rm(testDir, { recursive: true, force: true })
+  })
+
+  // endregion
+
+  // region timeout
+
+  it('timeout: the error is an instance of the exported TimeoutError', async () => {
+    const testVariants = createTestVariants(async () => {
+      await new Promise(r => setTimeout(r, 50))
+    })
+
+    await expect(
+      testVariants({ a: [1] })({ log: false, timeout: 10 }),
+    ).rejects.toBeInstanceOf(TimeoutError)
   })
 
   // endregion

@@ -411,10 +411,6 @@ export function calcArgsIndexes<Args extends Obj>(
     const argName = argsNames[argIndex]
     const argValue = targetArgs[argName]
 
-    if (argValue === void 0) {
-      return null
-    }
-
     state.argValues[argIndex] = calcArgValues(state, argName)
 
     const maxIndex = getArgValueMaxIndex(state, argIndex, belowMax)
@@ -425,7 +421,9 @@ export function calcArgsIndexes<Args extends Obj>(
     const valueIndex = findValueIndex(
       state.argValues[argIndex],
       argValue,
-      state.equals,
+      // A saved variant can lack an arg that was added to the templates later.
+      // The custom equals can throw for undefined, because it expects values of the templates
+      argValue === void 0 ? null : state.equals,
     )
     if (valueIndex < 0) {
       return null

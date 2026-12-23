@@ -12,18 +12,15 @@ export function getMemoryUsage(): number | null {
     try {
       return process.memoryUsage.rss()
     } catch {
-      // ignore
+      // In Linux, rss opens a file, which fails while the tests hold all file descriptors.
+      // The run should go on then, because the memory is only shown in its log
     }
   }
   // Browser (Chrome only, non-standard)
   if (typeof performance !== 'undefined') {
     const memory = (performance as { memory?: PerformanceMemory }).memory
     if (memory) {
-      try {
-        return memory.usedJSHeapSize
-      } catch {
-        // ignore
-      }
+      return memory.usedJSHeapSize
     }
   }
   return null

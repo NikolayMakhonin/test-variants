@@ -3,32 +3,27 @@ import {
   type Obj,
   type PromiseOrValue,
 } from '@flemist/simple-utils'
-import { poolWait } from '@flemist/time-limits'
+import { type IPool, poolWait } from '@flemist/time-limits'
 import type { ArgsWithSeed } from '../types'
-import { handleErrorParallel, handleErrorSequential } from './errorHandlers'
 import { shouldTriggerGC, triggerGC } from './gcManager'
+import { handleError } from './handleError'
+import { handleModeChange } from './handleModeChange'
 import type { RunContext } from './RunContext'
 import { logProgress } from './runLogger'
 import type { TestFuncResult } from './types'
-import { AbortErrorSilent } from 'src/common/test-variants/run/AbortErrorSilent'
 
 function updateIterationState(
   state: RunContext<any>['state'],
-  result: TestFuncResult,
+  result: void | TestFuncResult,
 ): void {
-  state.debugMode = false
+  // There is no result when the abort of the run interrupted the test
   if (result) {
     state.iterationsAsync += result.iterationsAsync
     state.iterations += result.iterationsSync + result.iterationsAsync
   }
 }
 
-function enterDebugMode(runContext: RunContext<any>): void {
-  runContext.state.debugMode = true
-  runContext.abortControllerParallel.abort(new AbortErrorSilent())
-}
-
-function runSequentialTest<Args extends Obj>(
+function runTest<Args extends Obj>(
   runContext: RunContext<Args>,
   args: ArgsWithSeed<Args>,
 ): PromiseOrValue<void> {
@@ -41,95 +36,48 @@ function runSequentialTest<Args extends Obj>(
 
     if (isPromiseLike(promiseOrResult)) {
       return promiseOrResult.then(
-        result => {
-          if (!result) {
-            enterDebugMode(runContext)
-            return
-          }
-          updateIterationState(state, result)
-        },
-        err => handleErrorSequential(runContext, args, err, tests),
+        result => updateIterationState(state, result),
+        error => handleError(runContext, args, error, tests),
       )
     }
 
-    if (!promiseOrResult) {
-      enterDebugMode(runContext)
-      return
-    }
     updateIterationState(state, promiseOrResult)
-  } catch (err) {
-    if (err instanceof AbortErrorSilent) {
-      return
-    }
-    return handleErrorSequential(runContext, args, err, tests)
+  } catch (error) {
+    return handleError(runContext, args, error, tests)
   }
 }
 
-function runParallelTest<Args extends Obj>(
+/**
+ * Runs the test in a held slot of the pool, and releases the slot after the test.
+ * Never rejects: adds the error that ends the run to errors.
+ */
+async function runParallelTest<Args extends Obj>(
   runContext: RunContext<Args>,
   args: ArgsWithSeed<Args>,
-): void {
-  const { pool, abortSignal, testRun, testOptionsParallel, state } = runContext
-  if (!pool) {
-    return
-  }
-
-  const tests = state.tests
-  state.tests++
-
-  void (async () => {
-    try {
-      if (abortSignal.aborted) {
-        return
-      }
-
-      let promiseOrResult = testRun(args, tests, testOptionsParallel)
-      if (isPromiseLike(promiseOrResult)) {
-        promiseOrResult = await promiseOrResult
-      }
-
-      if (!promiseOrResult) {
-        enterDebugMode(runContext)
-        return
-      }
-      updateIterationState(state, promiseOrResult)
-    } catch (err) {
-      if (err instanceof AbortErrorSilent) {
-        return
-      }
-      handleErrorParallel(runContext, args, err, tests)
-    } finally {
-      void pool.release(1)
+  pool: IPool,
+  errors: unknown[],
+): Promise<void> {
+  try {
+    const result = runTest(runContext, args)
+    if (isPromiseLike(result)) {
+      await result
     }
-  })()
+  } catch (error) {
+    errors.push(error)
+    runContext.abortController.abort(error)
+  } finally {
+    void pool.release(1)
+  }
 }
 
 function handlePeriodicTasks(
   runContext: RunContext<any>,
 ): PromiseOrValue<void> {
-  const { options, state } = runContext
-  const { logOptions, timeControllerInternal, GC_Interval } = options
-
-  if (!logOptions.progress && !GC_Interval) {
-    return
-  }
-
   logProgress(runContext)
 
-  const now = timeControllerInternal.now()
-  if (shouldTriggerGC(runContext, now)) {
-    return triggerGC(state, now)
+  if (shouldTriggerGC(runContext)) {
+    return triggerGC(runContext)
   }
-}
-
-/** Check if external abort was requested (user cancellation) */
-function isExternalAborted(runContext: RunContext<any>): boolean {
-  return runContext.options.abortSignalExternal?.aborted ?? false
-}
-
-/** Check if parallel execution was aborted (error in findBestError mode) */
-function isParallelAborted(runContext: RunContext<any>): boolean {
-  return runContext.abortSignal.aborted
 }
 
 /**
@@ -140,35 +88,47 @@ async function runCycleAsync<Args extends Obj>(
   runContext: RunContext<Args>,
   pendingArgs?: ArgsWithSeed<Args> | null,
 ): Promise<void> {
-  const { pool, state, options } = runContext
-  const { parallel, logOptions } = options
+  const { variantsIterator, abortController, pool, state, options } = runContext
+  const { parallel, sequentialOnError } = options
+  const abortSignal = abortController.signal
+  const errors: unknown[] = []
+  let slotHeld = false
 
-  let currentArgs: ArgsWithSeed<Args> | null = null
+  try {
+    while (!abortSignal.aborted) {
+      if (pool) {
+        // After a switch of the mode, the slot is still held
+        if (!slotHeld) {
+          // Wait for pool slot BEFORE fetching args so time advances before limit check
+          if (!pool.hold(1)) {
+            await poolWait({ pool, count: 1, hold: true })
+          }
+          slotHeld = true
+        }
 
-  // Only check external abort for cycle continuation
-  // Parallel abort (from findBestError) causes fallback to sequential, not cycle exit
-  while (!isExternalAborted(runContext)) {
-    // When sequentialOnError=true and error occurred, parallel is aborted and falls back to sequential
-    const useParallel = pool && !isParallelAborted(runContext)
+        // While a variant repeats in the debugger, and after the first error with sequentialOnError,
+        // the next variant should wait for the end of all running ones
+        if (state.debugVariants > 0 || (sequentialOnError && state.hasError)) {
+          await poolWait({ pool, count: parallel - 1, hold: true })
+          void pool.release(parallel - 1)
+        }
 
-    // Wait for pool slot BEFORE fetching args so time advances before limit check
-    let slotHeld = false
-    if (useParallel) {
-      if (!pool.hold(1)) {
-        await poolWait({ pool, count: 1, hold: true })
+        if (abortSignal.aborted) {
+          break
+        }
       }
-      slotHeld = true
-    }
 
-    try {
-      if (pendingArgs != null) {
-        currentArgs = pendingArgs
-        pendingArgs = null
-      } else if (!runContext.state.debugMode) {
-        currentArgs = runContext.variantsIterator.next()
-      }
-      if (currentArgs == null) {
-        break
+      const args = pendingArgs ?? variantsIterator.next()
+      pendingArgs = null
+      if (args == null) {
+        if (!variantsIterator.nextMode()) {
+          break
+        }
+        const modeChangeResult = handleModeChange(runContext)
+        if (isPromiseLike(modeChangeResult)) {
+          await modeChangeResult
+        }
+        continue
       }
 
       const periodicResult = handlePeriodicTasks(runContext)
@@ -176,86 +136,80 @@ async function runCycleAsync<Args extends Obj>(
         await periodicResult
       }
 
-      if (isExternalAborted(runContext)) {
-        continue
+      if (abortSignal.aborted) {
+        break
       }
 
-      if (useParallel) {
-        runParallelTest(runContext, currentArgs)
+      if (pool) {
+        void runParallelTest(runContext, args, pool, errors)
         slotHeld = false // ownership transferred to runParallelTest
       } else {
-        if (logOptions.debug && pool && isParallelAborted(runContext)) {
-          logOptions.func(
-            'debug',
-            `[test-variants] parallel aborted, running sequential: tests=${state.tests}`,
-          )
-        }
-        const result = runSequentialTest(runContext, currentArgs)
+        const result = runTest(runContext, args)
         if (isPromiseLike(result)) {
           await result
         }
       }
-    } finally {
-      if (slotHeld) {
-        void pool!.release(1)
-      }
     }
+  } catch (error) {
+    errors.push(error)
+    abortController.abort(error)
   }
 
   // Wait for all parallel tests to complete before returning
   // Acquiring all slots means all tests have released theirs
   if (pool) {
-    await poolWait({ pool, count: parallel, hold: true })
-    void pool.release(parallel)
+    await poolWait({
+      pool,
+      count: slotHeld ? parallel - 1 : parallel,
+      hold: true,
+    })
+  }
+
+  if (errors.length > 0) {
+    throw errors[0]
   }
 }
 
 /**
  * Main iteration loop with sync mode optimization.
  * Runs synchronously when all tests are sync and no async operations are triggered.
- * Iterator handles all termination conditions internally via next() returning null.
+ * Iterator handles all termination conditions internally via nextMode() returning false.
  */
 export function runIterationLoop<Args extends Obj>(
   runContext: RunContext<Args>,
 ): PromiseOrValue<void> {
-  const { pool, state, options } = runContext
-  const { logOptions } = options
+  const { variantsIterator, abortController, pool } = runContext
+  const abortSignal = abortController.signal
 
   // Parallel mode always requires async
   if (pool) {
     return runCycleAsync(runContext)
   }
 
-  let currentArgs: ArgsWithSeed<Args> | null = null
-
-  // Only check external abort for cycle continuation
-  // Parallel abort (from findBestError) causes fallback to sequential, not cycle exit
-  while (!isExternalAborted(runContext)) {
-    if (!runContext.state.debugMode) {
-      currentArgs = runContext.variantsIterator.next()
-    }
-    if (currentArgs == null) {
-      break
+  while (!abortSignal.aborted) {
+    const args = variantsIterator.next()
+    if (args == null) {
+      if (!variantsIterator.nextMode()) {
+        break
+      }
+      const modeChangeResult = handleModeChange(runContext)
+      if (isPromiseLike(modeChangeResult)) {
+        return modeChangeResult.then(() => runCycleAsync(runContext))
+      }
+      continue
     }
 
     const periodicResult = handlePeriodicTasks(runContext)
     if (isPromiseLike(periodicResult)) {
       // Switch to async mode, pass current args to continue from this point
-      return periodicResult.then(() => runCycleAsync(runContext, currentArgs))
+      return periodicResult.then(() => runCycleAsync(runContext, args))
     }
 
-    if (isExternalAborted(runContext)) {
-      continue
+    if (abortSignal.aborted) {
+      break
     }
 
-    if (logOptions.debug && isParallelAborted(runContext)) {
-      logOptions.func(
-        'debug',
-        `[test-variants] parallel aborted, running sequential: tests=${state.tests}`,
-      )
-    }
-
-    const result = runSequentialTest(runContext, currentArgs)
+    const result = runTest(runContext, args)
     if (isPromiseLike(result)) {
       return result.then(() => runCycleAsync(runContext))
     }

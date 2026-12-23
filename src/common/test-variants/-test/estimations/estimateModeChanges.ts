@@ -57,17 +57,17 @@ export function estimateModeChanges(
     hasAnyAliveMode = true
   }
 
-  // If no modes are alive, stops immediately after initialize
+  // If no modes are alive, stops right after the first mode change
   if (!hasAnyAliveMode) {
     return [1, 1]
   }
 
-  // With any sequential modes in config and cycles=0: stops immediately after initialize
+  // With any sequential modes in config and cycles=0: stops right after the first mode change
   if (hasSequentialModes && completionCount <= 0) {
     return [1, 1]
   }
 
-  // Sequential modes exist in config but all are dead: stops at initialize
+  // Sequential modes exist in config but all are dead: stops right after the first mode change
   if (hasSequentialModes && !hasAliveSequentialMode) {
     return [1, 1]
   }
@@ -78,8 +78,8 @@ export function estimateModeChanges(
     // Each completion cycles through all modes, each mode entry triggers mode change
     // For random-only modes, at least one modes pass happens regardless of completionCount
     const effectiveCompletions = hasSequentialModes ? completionCount : 1
-    // modeChanges = 1 (initial) + effectiveCompletions * modesCount
-    return [1, 1 + effectiveCompletions * modesCount]
+    // modeChanges <= effectiveCompletions * modesCount, the initial one is the first mode entry
+    return [1, effectiveCompletions * modesCount]
   }
 
   let hasTimeLimits = runOptions.limitTime != null
@@ -155,28 +155,18 @@ export function estimateModeChanges(
 
   // Calculate mode changes based on modes passes
   // Mode change happens when entering a mode (initial + each mode switch)
-  // modeChanges = 1 + (completeModesPasses × modesCount)
+  // modeChanges = modesPasses * modesCount
 
   let _min = 1
   let _max = 1
 
   if (hasActiveSequentialMode && maxTurnsPerCompletion != null) {
     // Sequential modes control termination via completionCount
-    // Each turn triggers a mode switch, modeChanges = 1 + (turns × modesCount)
-    if (modesCount === 1) {
-      // Single mode: each turn triggers mode switch (wrap to self)
-      // modeChanges = 1 (initial) + maxTurnsPerCompletion * completionCount
-      _min = 1
-      _max = 1 + maxTurnsPerCompletion * completionCount
-    } else {
-      // Multiple modes: add buffer for interleaving variations
-      const minModesPasses =
-        Math.floor(maxTurnsPerCompletion / 2) * completionCount
-      const maxModesPasses = maxTurnsPerCompletion * (completionCount + 2)
-
-      _min = max(1, 1 + minModesPasses * modesCount)
-      _max = max(1, 1 + maxModesPasses * modesCount)
-    }
+    // Each modes pass gives one turn to each mode,
+    // so the mode with the most turns per completion is the last one to reach completionCount
+    const modesPasses = maxTurnsPerCompletion * completionCount
+    _min = modesPasses * modesCount
+    _max = modesPasses * modesCount
   } else if (hasActiveRandomMode) {
     // Only random modes: estimate based on callCount and testsPerModesPass
     // modeChanges = modesPasses * modesCount (each modesPass starts with mode entry)
@@ -205,7 +195,7 @@ export function estimateModeChanges(
     if (testsPerModesPass > 0) {
       const maxModesPassesByLimit =
         Math.ceil(runOptions.limitTests / testsPerModesPass) + 1
-      _max = min(_max, 1 + maxModesPassesByLimit * modesCount)
+      _max = min(_max, maxModesPassesByLimit * modesCount)
     }
   }
 

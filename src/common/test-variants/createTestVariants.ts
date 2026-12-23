@@ -8,7 +8,7 @@ import type { TestVariantsTest } from './run/types'
 import { createTestRun } from './createTestRun'
 import { createVariantsIterator } from './iterator/createVariantsIterator'
 import { testVariantsRun } from './testVariantsRun'
-import type { ModeChangeEvent, TestVariantsSetArgs } from './types'
+import type { TestVariantsSetArgs } from './types'
 
 export function createTestVariants<Args extends Obj>(
   test: TestVariantsTest<Args>,
@@ -29,13 +29,8 @@ export function createTestVariants<Args extends Obj>(
         pauseDebuggerOnError: options?.pauseDebuggerOnError,
         timeout: options?.timeout,
         state,
+        timeControllerInternal,
       })
-
-      const userOnModeChange = options?.onModeChange
-      function onModeChange(event: ModeChangeEvent): void {
-        state.pendingModeChange = event
-        userOnModeChange?.(event)
-      }
 
       // Extended templates include extra args beyond Args; iterator accepts base Args structure
       const variantsIterator = createVariantsIterator<Args>({
@@ -46,7 +41,6 @@ export function createTestVariants<Args extends Obj>(
         limitArgOnError: options?.findBestError?.limitArgOnError,
         includeErrorVariant: options?.findBestError?.includeErrorVariant,
         timeControllerInternal,
-        onModeChange,
         limitCompletionCount: options?.cycles ?? 1,
         limitTests: options?.limitTests,
         limitTime: options?.limitTime,

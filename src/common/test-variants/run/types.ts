@@ -27,7 +27,10 @@ export type TestFuncResult = {
   iterationsSync: number
 }
 
-/** Test run function (internal - wraps user's test with error handling) */
+/**
+ * Test run function (internal - wraps user's test with error handling).
+ * Returns nothing when the test failed after the abort of the run, because the abort interrupted it.
+ */
 export type TestVariantsTestRun<Args extends Obj> = (
   args: ArgsWithSeed<Args>,
   tests: number,
@@ -50,7 +53,7 @@ export type TestVariantsTest<Args extends Obj> = (
 export interface SaveErrorVariantsStore<Args extends Obj> {
   /**
    * Save error-causing args to storage.
-   * Handles concurrency protection and deduplication internally.
+   * Handles concurrency protection internally.
    */
   save(args: ArgsWithSeed<Args>): Promise<void>
   /**
@@ -108,6 +111,8 @@ export type TestVariantsCreateTestRunOptions<Args extends Obj> = {
   timeout?: null | number | ((args: Args) => number | null | undefined)
   /** Mutable run state for tracking statistics across all test calls */
   state: RunState
+  /** Time controller for internal library timing */
+  timeControllerInternal: ITimeController
 }
 
 export type TestVariantsCall<Args extends Obj> = <SavedArgs = Args>(

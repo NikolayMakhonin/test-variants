@@ -1,11 +1,9 @@
-import { deepCloneJsonLike, Obj } from '@flemist/simple-utils'
+import type { Obj } from '@flemist/simple-utils'
 import { timeControllerDefault } from '@flemist/time-controller'
 import type {
   AddLimitOptions,
-  CalcIndexesOptions,
   ModeState,
   TestVariantsTemplatesWithExtra,
-  VariantNavigationState,
   VariantsIterator,
   VariantsIteratorLimit,
   VariantsIteratorOptions,
@@ -27,6 +25,7 @@ import {
 } from './variant-navigation/variantNavigation'
 import { isModeSequential } from './helpers/mode'
 import {
+  cloneTemplates,
   extendTemplatesWithExtraArgs,
   isArgsKeysInTemplate,
 } from './helpers/template'
@@ -46,7 +45,6 @@ export function createVariantsIterator<Args extends Obj>(
     includeErrorVariant,
     getSeed,
     iterationModes,
-    onModeChange,
     limitCompletionCount,
     limitTests,
     limitTime,
@@ -57,7 +55,7 @@ export function createVariantsIterator<Args extends Obj>(
 
   // Clone templates to allow mutation (extendTemplatesWithExtraArgs)
   const templates: TestVariantsTemplatesWithExtra<Args, any> = {
-    templates: deepCloneJsonLike(argsTemplates),
+    templates: cloneTemplates(argsTemplates),
     extra: {},
   }
 
@@ -66,32 +64,22 @@ export function createVariantsIterator<Args extends Obj>(
       ? DEFAULT_MODE_CONFIGS
       : iterationModes
   const modeStates: ModeState<Args>[] = []
+  for (let i = 0, len = modeConfigs.length; i < len; i++) {
+    modeStates.push(createModeState())
+  }
 
   // Dedicated navigation state for computing indexes in calcIndexes
-  let calcState: VariantNavigationState<Args> = null!
+  const calcState = createVariantNavigationState(
+    templates,
+    equals ?? null,
+    limitArgOnError ?? null,
+    includeErrorVariant ?? null,
+  )
 
+  const startTime = timeControllerInternal.now()
   let limit: VariantsIteratorLimit<Args> | null = null
   let modeIndex = 0
   let tests = 0
-  let initialized = false
-  let startTime = 0
-
-  function initialize(): void {
-    if (!initialized) {
-      initialized = true
-      startTime = timeControllerInternal.now()
-      createModeStates()
-      modeIndex = 0
-      callOnModeChange()
-      createCalcState()
-    }
-  }
-
-  function createModeStates(): void {
-    for (let i = 0, len = modeConfigs.length; i < len; i++) {
-      modeStates.push(createModeState())
-    }
-  }
 
   function createModeState(): ModeState<Args> {
     const navigationState = createVariantNavigationState(
@@ -110,36 +98,12 @@ export function createVariantsIterator<Args extends Obj>(
     }
   }
 
-  function createCalcState(): void {
-    calcState = createVariantNavigationState(
-      templates,
-      equals ?? null,
-      // Initial values; overwritten in calcIndexes before each use
-      false,
-      false,
-    )
-  }
-
-  // endregion
-
-  // region onModeChange
-
-  function callOnModeChange(): void {
-    onModeChange?.({
-      mode: modeConfigs[modeIndex],
-      modeIndex,
-      tests,
-    })
-  }
-
   // endregion
 
   // region extendTemplates
 
   /** Extends templates with args values that are not in templates */
   function extendTemplates(args: Args): void {
-    initialize()
-
     // Validate args
     if (!isArgsKeysInTemplate(templates.templates, args)) {
       return
@@ -154,22 +118,13 @@ export function createVariantsIterator<Args extends Obj>(
 
   /**
    * Calculates indexes for given args according to current templates and limit.
-   * @return null if args keys are not in templates
+   * @return null if args are not in templates or beyond limit
    */
-  function calcIndexes(
-    args: ArgsWithSeed<Args>,
-    options?: null | CalcIndexesOptions,
-  ): number[] | null {
-    initialize()
-
+  function calcIndexes(args: ArgsWithSeed<Args>): number[] | null {
     // Validate args
     if (!isArgsKeysInTemplate(templates.templates, args)) {
       return null
     }
-
-    calcState.limitArgOnError = options?.limitArg ?? limitArgOnError ?? null
-    calcState.includeErrorVariant =
-      options?.includeLimit ?? includeErrorVariant ?? false
 
     return calcArgsIndexes(calcState, args)
   }
@@ -184,21 +139,23 @@ export function createVariantsIterator<Args extends Obj>(
       return
     }
 
-    // Ensure mode states exist before updating limits
-    initialize()
-
     const argLimits = calcIndexes(args)
-
-    if (argLimits == null) {
-      return
-    }
-
-    // Update limit property
-    limit = {
+    const newLimit: VariantsIteratorLimit<Args> = {
       args,
       error: addLimitOptions?.error,
       tests: addLimitOptions?.tests ?? tests,
     }
+
+    if (argLimits == null) {
+      // As long as there is no limit, null means that the templates do not give these args again,
+      // for example when a template function creates new objects at each call.
+      // Such args cannot limit the variants, but their error should not be lost
+      limit ??= newLimit
+      return
+    }
+
+    // Update limit property
+    limit = newLimit
 
     // Replace argLimits in ALL modes' navigation states
     calcState.argLimits = argLimits
@@ -213,39 +170,20 @@ export function createVariantsIterator<Args extends Obj>(
   // region iterator
 
   function next(): ArgsWithSeed<Args> | null {
-    initialize()
-    return modesPassIterate()
+    if (!canModesPassIterate()) {
+      return null
+    }
+
+    const args = modeIterate()
+    if (args != null) {
+      modeStates[modeIndex].testsInLastTurn++
+      tests++
+    }
+
+    return args
   }
 
   // region modes pass
-
-  function modesPassIterate(): ArgsWithSeed<Args> | null {
-    while (true) {
-      if (!canModesPassIterate()) {
-        // Stop iterator
-        return null
-      }
-
-      while (true) {
-        const args = modeIterate()
-        if (args != null) {
-          // Produce test args
-          modeStates[modeIndex].testsInLastTurn++
-          tests++
-          return args
-        }
-        const modesPassCompleted = nextMode()
-        if (modesPassCompleted) {
-          if (!canNextModesPass()) {
-            // Stop iterator
-            return null
-          }
-          nextModesPass()
-          break
-        }
-      }
-    }
-  }
 
   function canModesPassIterate(): boolean {
     if (isGlobalLimitTestsReached()) {
@@ -318,15 +256,22 @@ export function createVariantsIterator<Args extends Obj>(
     return false
   }
 
-  /** @return true if all modes passed */
   function nextMode(): boolean {
-    modeIndex++
-    const modesPassCompleted = modeIndex >= modeConfigs.length
-    if (modesPassCompleted) {
-      modeIndex = 0
+    if (!canModesPassIterate()) {
+      return false
     }
-    callOnModeChange()
-    return modesPassCompleted
+
+    if (modeIndex < modeConfigs.length - 1) {
+      modeIndex++
+      return true
+    }
+
+    if (!canNextModesPass()) {
+      return false
+    }
+
+    nextModesPass()
+    return true
   }
 
   // region canNextModesPass
@@ -701,6 +646,7 @@ export function createVariantsIterator<Args extends Obj>(
     extendTemplates,
     addLimit,
     next,
+    nextMode,
   }
 
   return iterator

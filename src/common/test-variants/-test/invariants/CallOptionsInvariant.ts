@@ -12,10 +12,10 @@ import type { CallController } from '../helpers/CallController'
  * - abortSignal exists and is not null
  * - timeController matches expected instance
  * - abortSignal not aborted on first call
- * - abortSignal aborted after CallController.finalize (combined signal depends on internal signal)
+ * - abortSignal aborted after the end of the run, to stop everything that the tests left running
  *
  * ## Skipped Validations
- * - abortSignal identity (library combines signals via combineAbortSignals)
+ * - abortSignal identity (the run gives its tests a signal of its own)
  * - abortSignal.aborted state during execution (depends on errors and sequentialOnError)
  */
 export class CallOptionsInvariant {
@@ -60,7 +60,7 @@ export class CallOptionsInvariant {
 
     if (!this._lastAbortSignal.aborted) {
       throw new Error(
-        `[test][CallOptionsInvariant] abortSignal not aborted after finalize`,
+        `[test][CallOptionsInvariant] abortSignal not aborted after the end of the run`,
       )
     }
   }

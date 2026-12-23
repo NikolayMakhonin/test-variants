@@ -8,6 +8,7 @@ import { resolveLogOptions } from '../log/logOptions'
 import type {
   TestVariantsLogOptions,
   FindBestErrorOptions,
+  OnModeChangeCallback,
   ParallelOptions,
 } from '../types'
 import type {
@@ -25,34 +26,24 @@ type ResolvedParallelOptions = {
 function resolveParallelOptions(
   option: null | undefined | number | boolean | ParallelOptions,
 ): ResolvedParallelOptions {
-  if (option == null) {
-    return { parallel: 1, sequentialOnError: false }
-  }
-
-  if (typeof option === 'boolean') {
+  if (option != null && typeof option === 'object') {
     return {
-      parallel: option ? PARALLEL_UNLIMITED : 1,
-      sequentialOnError: false,
+      parallel: resolveParallelCount(option.count),
+      sequentialOnError: option.sequentialOnError ?? false,
     }
   }
+  return { parallel: resolveParallelCount(option), sequentialOnError: false }
+}
 
-  if (typeof option === 'number') {
-    return { parallel: option > 0 ? option : 1, sequentialOnError: false }
+function resolveParallelCount(
+  count: null | undefined | number | boolean,
+): number {
+  if (typeof count !== 'number') {
+    return count ? PARALLEL_UNLIMITED : 1
   }
-
-  // ParallelOptions object
-  const count = option.count
-  let parallel = 1
-  if (count === true) {
-    parallel = PARALLEL_UNLIMITED
-  } else if (typeof count === 'number' && count > 0) {
-    parallel = count
-  }
-
-  return {
-    parallel,
-    sequentialOnError: option.sequentialOnError ?? false,
-  }
+  // The count should be finite, because the run waits for its last tests by taking all slots of the pool,
+  // and a pool of Infinity slots has Infinity free ones also while tests run
+  return count > 0 ? Math.min(count, PARALLEL_UNLIMITED) : 1
 }
 
 /** Resolved configuration for test variants run */
@@ -63,6 +54,7 @@ export type RunOptionsResolved<Args extends Obj> = {
   GC_Interval: number
   logOptions: RequiredNonNullable<TestVariantsLogOptions>
   abortSignalExternal: IAbortSignalFast | null | undefined
+  onModeChange: OnModeChangeCallback | null | undefined
   findBestError: FindBestErrorOptions | null | undefined
   dontThrowIfError: boolean | null | undefined
   timeController: ITimeController
@@ -96,6 +88,7 @@ export function resolveRunOptions<Args extends Obj, SavedArgs = Args>(
     GC_Interval: options?.GC_Interval ?? 1000,
     logOptions: resolveLogOptions(options?.log),
     abortSignalExternal: options?.abortSignal,
+    onModeChange: options?.onModeChange,
     findBestError,
     dontThrowIfError: findBestError?.dontThrowIfError,
     timeController: options?.timeController ?? timeControllerDefault,

@@ -6,12 +6,20 @@
 
 import { describe, it, expect } from 'vitest'
 import { createTestVariants } from 'src/common/test-variants/createTestVariants'
-import { AbortControllerFast } from '@flemist/abort-controller-fast'
+import {
+  AbortControllerFast,
+  type IAbortSignalFast,
+} from '@flemist/abort-controller-fast'
+import { waitMicrotasks } from '@flemist/simple-utils'
 import { TimeControllerMock } from '@flemist/time-controller'
-import type {
-  ModeChangeEvent,
-  TestVariantsLogType,
+import {
+  TimeoutError,
+  type ModeChangeEvent,
+  type ParallelOptions,
+  type TestVariantsLogType,
+  type TestVariantsRunOptions,
 } from 'src/common/test-variants/types'
+import { TimeControllerStalled } from './-test/helpers/TimeControllerStalled'
 
 describe('README comprehensive', () => {
   // region createTestVariants and parameter templates
@@ -90,6 +98,22 @@ describe('README comprehensive', () => {
     expect(calls.filter(c => Math.floor(c / 10) === 2)).toEqual([])
   })
 
+  it('static templates: the test gets the values themselves, not their copies', async () => {
+    const value = { id: 1 }
+    const calls: unknown[] = []
+
+    const testVariants = createTestVariants(({ a }: { a: unknown }) => {
+      calls.push(a)
+    })
+
+    await testVariants({ a: [undefined, null, value] })({ log: false })
+
+    expect(calls.length).toBe(3)
+    expect(calls[0]).toBe(undefined)
+    expect(calls[1]).toBe(null)
+    expect(calls[2]).toBe(value)
+  })
+
   // endregion
 
   // region Test function return values
@@ -147,6 +171,59 @@ describe('README comprehensive', () => {
 
   // endregion
 
+  // region Garbage collection
+
+  it('GC_Iterations, GC_IterationsAsync, GC_Interval: each of them triggers garbage collection without the others', async () => {
+    // Before its end, the run waits for a macrotask only to let garbage be collected,
+    // so a macrotask queued before the run counts the tests before the first garbage collection
+    async function countTestsBeforeGC(
+      isAsync: boolean,
+      options: TestVariantsRunOptions<{ a: number }>,
+    ): Promise<number> {
+      const timeControllerInternal = new TimeControllerMock()
+      let tests = 0
+      let testsBeforeGC = 0
+
+      const testVariants = createTestVariants((_: { a: number }) => {
+        tests++
+        timeControllerInternal.addTime(10)
+        if (isAsync) {
+          return Promise.resolve()
+        }
+      })
+
+      void waitMicrotasks().then(() => {
+        testsBeforeGC = tests
+      })
+      await testVariants({ a: [1, 2, 3, 4, 5, 6] })({
+        log: false,
+        GC_Iterations: 0,
+        GC_IterationsAsync: 0,
+        GC_Interval: 0,
+        timeControllerInternal,
+        ...options,
+      })
+
+      return testsBeforeGC
+    }
+
+    expect({
+      none: await countTestsBeforeGC(false, {}),
+      GC_Iterations: await countTestsBeforeGC(false, { GC_Iterations: 2 }),
+      GC_IterationsAsync: await countTestsBeforeGC(true, {
+        GC_IterationsAsync: 3,
+      }),
+      GC_Interval: await countTestsBeforeGC(false, { GC_Interval: 40 }),
+    }).toEqual({
+      none: 6,
+      GC_Iterations: 2,
+      GC_IterationsAsync: 3,
+      GC_Interval: 4,
+    })
+  })
+
+  // endregion
+
   // region Log options
 
   it('log func receives all enabled log types', async () => {
@@ -170,12 +247,9 @@ describe('README comprehensive', () => {
     })
 
     const types = receivedLogs.map(l => l.type)
-    expect(types).toContain('start')
-    expect(types).toContain('completed')
-    expect(types).toContain('error')
-    // Note: modeChange is only logged together with progress logging
-    // When progress is disabled, modeChange is not logged even if modeChange option is true
+    expect(types).toEqual(['start', 'modeChange', 'error', 'completed'])
     // Verify messages contain expected content
+    expect(receivedLogs[1].message).toBe('[test-variants] mode[0]: forward')
     if (
       typeof window === 'undefined' ||
       window.navigator.userAgent.includes('Chrome')
@@ -206,6 +280,39 @@ describe('README comprehensive', () => {
     })
 
     expect(receivedLogs).toEqual([])
+  })
+
+  it('log.modeChange: the first mode is logged at the start, later modes only together with a progress message', async () => {
+    const timeControllerInternal = new TimeControllerMock()
+    const logs: string[] = []
+
+    const testVariants = createTestVariants(() => {
+      timeControllerInternal.addTime(10)
+    })
+
+    // Each test takes 10 ms, so the only progress message comes before the sixth test, in the third mode
+    await testVariants({ a: [1, 2] })({
+      log: {
+        progress: 45,
+        func: (type, message) => {
+          logs.push(type === 'modeChange' ? message : type)
+        },
+      },
+      timeControllerInternal,
+      iterationModes: [
+        { mode: 'forward' },
+        { mode: 'backward' },
+        { mode: 'forward' },
+      ],
+    })
+
+    expect(logs).toEqual([
+      'start',
+      '[test-variants] mode[0]: forward',
+      '[test-variants] mode[2]: forward',
+      'progress',
+      'completed',
+    ])
   })
 
   // endregion
@@ -241,6 +348,93 @@ describe('README comprehensive', () => {
     expect(callArgs.length).toBeLessThanOrEqual(4)
     expect(callArgs).toContain(3)
     expect(signalAbortedInsideTest).toBe(true)
+  })
+
+  it('abortSignal: a test that the abort interrupts is not reported as an error', async () => {
+    async function getReports(parallel: number): Promise<string[]> {
+      const abortController = new AbortControllerFast()
+      const reason = new Error('aborted by user')
+      const reports: string[] = []
+
+      const testVariants = createTestVariants(
+        async ({ a }: { a: number }, { abortSignal }) => {
+          if (a === 2) {
+            abortController.abort(reason)
+          }
+          await Promise.resolve()
+          abortSignal.throwIfAborted()
+        },
+      )
+
+      await expect(
+        testVariants({ a: [1, 2, 3] })({
+          log: {
+            start: false,
+            progress: false,
+            modeChange: false,
+            func: type => reports.push(type),
+          },
+          abortSignal: abortController.signal,
+          onError: () => {
+            reports.push('onError')
+          },
+          parallel,
+        }),
+      ).rejects.toBe(reason)
+
+      return reports
+    }
+
+    expect(await getReports(1)).toEqual([])
+    expect(await getReports(2)).toEqual([])
+  })
+
+  it('abortSignal: a signal aborted before the run lets no test run', async () => {
+    const abortController = new AbortControllerFast()
+    const reason = new Error('aborted by user')
+    abortController.abort(reason)
+    let calls = 0
+
+    const testVariants = createTestVariants(() => {
+      calls++
+    })
+
+    await expect(
+      testVariants({ a: [1, 2] })({
+        log: false,
+        abortSignal: abortController.signal,
+      }),
+    ).rejects.toBe(reason)
+    expect(calls).toBe(0)
+  })
+
+  it('abortSignal: the run leaves no subscription in the signal after its end', async () => {
+    let subscriptions = 0
+    const abortSignal: IAbortSignalFast = {
+      aborted: false,
+      reason: undefined,
+      throwIfAborted: () => {},
+      subscribe: () => {
+        subscriptions++
+        return () => {
+          subscriptions--
+        }
+      },
+    }
+
+    const testVariants = createTestVariants(async ({ a }: { a: number }) => {
+      if (a === 2) {
+        throw new Error('error')
+      }
+    })
+
+    await testVariants({ a: [1] })({ log: false, abortSignal })
+    expect(subscriptions).toBe(0)
+
+    await expect(
+      testVariants({ a: [1, 2] })({ log: false, abortSignal }),
+    ).rejects.toThrow('error')
+    expect(subscriptions).toBe(0)
   })
 
   // endregion
@@ -286,6 +480,33 @@ describe('README comprehensive', () => {
     expect(maxConcurrent).toBe(2)
   })
 
+  it('parallel: Infinity allows unlimited concurrency, and the run waits for the end of its tests', async () => {
+    async function check(parallel: number | ParallelOptions): Promise<void> {
+      let maxConcurrent = 0
+      let current = 0
+
+      const testVariants = createTestVariants(async ({ a }: { a: number }) => {
+        current++
+        maxConcurrent = Math.max(maxConcurrent, current)
+        await new Promise(r => setTimeout(r, 5))
+        current--
+        if (a === 3) {
+          throw new Error('error at 3')
+        }
+      })
+
+      await expect(
+        testVariants({ a: [1, 2, 3] })({ log: false, parallel }),
+      ).rejects.toThrow('error at 3')
+
+      expect(maxConcurrent).toBe(3)
+      expect(current).toBe(0)
+    }
+
+    await check(Infinity)
+    await check({ count: Infinity })
+  })
+
   it('parallel: false runs sequentially', async () => {
     const order: number[] = []
 
@@ -301,6 +522,115 @@ describe('README comprehensive', () => {
 
     // Sequential means order preserved
     expect(order).toEqual([3, 1, 2])
+  })
+
+  it('parallel: an error stops the run, and the tests that it interrupts are not reported as errors', async () => {
+    const calls: number[] = []
+    const reports: string[] = []
+
+    const testVariants = createTestVariants(
+      async ({ a }: { a: number }, { abortSignal }) => {
+        calls.push(a)
+        await Promise.resolve()
+        if (a === 1) {
+          throw new Error('error at 1')
+        }
+        // Without the abort, the test would wait forever
+        await new Promise((_, reject) => abortSignal.subscribe(reject))
+      },
+    )
+
+    await expect(
+      testVariants({ a: [1, 2, 3, 4, 5, 6] })({
+        log: {
+          start: false,
+          progress: false,
+          modeChange: false,
+          func: type => reports.push(type),
+        },
+        onError: ({ args }) => {
+          reports.push(`onError ${args.a}`)
+        },
+        parallel: 2,
+      }),
+    ).rejects.toThrow('error at 1')
+
+    expect(calls).toEqual([1, 2])
+    expect(reports).toEqual(['onError 1', 'error'])
+  })
+
+  it('parallel: the run waits for its tests also when a template function throws', async () => {
+    let running = 0
+
+    const testVariants = createTestVariants(
+      async (_: { a: number; b: number }) => {
+        running++
+        await new Promise(r => setTimeout(r, 5))
+        running--
+      },
+    )
+
+    await expect(
+      testVariants({
+        a: [1, 2, 3],
+        b: ({ a }) => {
+          if (a === 3) {
+            throw new Error('error in template')
+          }
+          return [1]
+        },
+      })({ log: false, parallel: 4 }),
+    ).rejects.toThrow('error in template')
+
+    expect(running).toBe(0)
+  })
+
+  it('parallel.sequentialOnError: does not lose the variants that run at the time of the first error', async () => {
+    const testVariants = createTestVariants(
+      async ({ a }: { a: number }, { abortSignal }) => {
+        if (a === 1) {
+          await new Promise(r => setTimeout(r, 10))
+          abortSignal.throwIfAborted()
+        }
+        throw new Error(`error at ${a}`)
+      },
+    )
+
+    const result = await testVariants({ a: [1, 2] })({
+      log: false,
+      parallel: { count: 2, sequentialOnError: true },
+      findBestError: { dontThrowIfError: true },
+    })
+
+    expect(result.bestError?.args).toEqual({ a: 1 })
+  })
+
+  it('parallel.sequentialOnError: after the first error the variants run one at a time', async () => {
+    let concurrent = 0
+    let hasError = false
+    const concurrentAfterError: number[] = []
+
+    const testVariants = createTestVariants(async ({ a }: { a: number }) => {
+      concurrent++
+      if (hasError) {
+        concurrentAfterError.push(concurrent)
+      }
+      await new Promise(r => setTimeout(r, a === 6 ? 1 : 10))
+      concurrent--
+      if (a === 6) {
+        hasError = true
+        throw new Error('error at 6')
+      }
+    })
+
+    await testVariants({ a: [1, 2, 3, 4, 5, 6] })({
+      log: false,
+      parallel: { count: 3, sequentialOnError: true },
+      iterationModes: [{ mode: 'backward' }],
+      findBestError: { dontThrowIfError: true },
+    })
+
+    expect(concurrentAfterError).toEqual([1, 1, 1])
   })
 
   // endregion
@@ -469,7 +799,9 @@ describe('README comprehensive', () => {
     await testVariants({ a: [1, 2, 3] })({
       log: false,
       limitTests: 3, // 1 + 1 + 1 = 3 tests total
-      onModeChange: event => modeChanges.push(event.mode.mode),
+      onModeChange: event => {
+        modeChanges.push(event.mode.mode)
+      },
       iterationModes: [
         { mode: 'forward', limitTests: 1 },
         { mode: 'random', limitTests: 1 },
@@ -541,6 +873,61 @@ describe('README comprehensive', () => {
 
     expect(result.bestError).not.toBeNull()
     expect(result.bestError!.args.a.id).toBe(2)
+  })
+
+  it('findBestError: finds the variants with undefined, -0, and NaN', async () => {
+    async function test(errorValue: undefined | number) {
+      const values = [0, errorValue, 1]
+      for (const template of [values, () => values]) {
+        const calls: unknown[] = []
+
+        const testVariants = createTestVariants(
+          ({ a }: { a: undefined | number }) => {
+            calls.push(a)
+            if (Object.is(a, errorValue)) {
+              throw new Error('error')
+            }
+          },
+        )
+
+        const result = await testVariants({ a: template })({
+          log: false,
+          findBestError: { dontThrowIfError: true },
+          iterationModes: [{ mode: 'forward' }, { mode: 'backward' }],
+        })
+
+        expect(result.bestError?.error.message).toBe('error')
+        expect(result.bestError!.args.a).toBe(errorValue)
+        // The error limits the variants to those before it
+        expect(calls).toEqual([0, errorValue, 0])
+      }
+    }
+
+    await test(undefined)
+    await test(-0)
+    await test(NaN)
+  })
+
+  it('findBestError: returns the first error when a template function creates new objects at each call', async () => {
+    const testVariants = createTestVariants(({ a }: { a: { id: number } }) => {
+      if (a.id > 1) {
+        throw new Error(`error at ${a.id}`)
+      }
+    })({
+      a: () => [{ id: 1 }, { id: 2 }, { id: 3 }],
+    })
+
+    const result = await testVariants({
+      log: false,
+      findBestError: { dontThrowIfError: true },
+    })
+    expect(result.bestError?.error.message).toBe('error at 2')
+    expect(result.bestError!.args).toEqual({ a: { id: 2 } })
+    expect(result.bestError!.tests).toBe(1)
+
+    await expect(
+      testVariants({ log: false, findBestError: {} }),
+    ).rejects.toThrow('error at 2')
   })
 
   it('findBestError.limitArgOnError: constrains search space on error', async () => {
@@ -657,6 +1044,102 @@ describe('README comprehensive', () => {
 
   // endregion
 
+  // region onStart, onEnd callbacks
+
+  it('onStart, onEnd: called around each test with its args, index, and result or error', async () => {
+    const error = new Error('error')
+
+    async function checkEvents(
+      test: (args: { a: number }) => void | Promise<void>,
+      result: { iterationsSync: number; iterationsAsync: number },
+    ): Promise<void> {
+      const events: unknown[] = []
+
+      await expect(
+        createTestVariants(test)({ a: [1, 2, 3] })({
+          log: false,
+          onStart: event => {
+            events.push(['onStart', event])
+          },
+          onEnd: event => {
+            events.push(['onEnd', event])
+          },
+        }),
+      ).rejects.toThrow(error)
+
+      expect(events).toStrictEqual([
+        ['onStart', { args: { a: 1 }, tests: 0 }],
+        ['onEnd', { args: { a: 1 }, tests: 0, result }],
+        ['onStart', { args: { a: 2 }, tests: 1 }],
+        ['onEnd', { args: { a: 2 }, tests: 1, error }],
+      ])
+    }
+
+    await checkEvents(
+      ({ a }) => {
+        if (a === 2) {
+          throw error
+        }
+      },
+      { iterationsSync: 1, iterationsAsync: 0 },
+    )
+    await checkEvents(
+      async ({ a }) => {
+        if (a === 2) {
+          throw error
+        }
+      },
+      { iterationsSync: 0, iterationsAsync: 1 },
+    )
+  })
+
+  it('onEnd: an error of the callback ends the run, and the callback is called once per test', async () => {
+    for (const testVariants of [
+      createTestVariants((_: { a: number }) => {}),
+      createTestVariants(async (_: { a: number }) => {}),
+    ]) {
+      const calls: number[] = []
+
+      await expect(
+        testVariants({ a: [1, 2] })({
+          log: false,
+          onEnd: ({ args }) => {
+            calls.push(args.a)
+            throw new Error('error of onEnd')
+          },
+        }),
+      ).rejects.toThrow('error of onEnd')
+      expect(calls).toEqual([1])
+    }
+  })
+
+  it('onEnd: called once, with TimeoutError, for a test that ends after its interruption', async () => {
+    const errors: unknown[] = []
+    let testEnded = false
+
+    const testVariants = createTestVariants(async (_: { a: number }) => {
+      await new Promise(r => setTimeout(r, 150))
+      testEnded = true
+    })
+
+    await expect(
+      testVariants({ a: [1] })({
+        log: false,
+        timeout: 10,
+        onEnd: ({ error }) => {
+          errors.push(error)
+        },
+      }),
+    ).rejects.toThrow(TimeoutError)
+    expect(testEnded).toBe(false)
+
+    await new Promise(r => setTimeout(r, 100))
+    expect(testEnded).toBe(true)
+    expect(errors).toEqual([expect.any(TimeoutError)])
+  })
+
+  // endregion
+
   // region onError callback
 
   it('onError: called with error details', async () => {
@@ -685,6 +1168,208 @@ describe('README comprehensive', () => {
     expect(errors[0].tests).toBe(2)
   })
 
+  it('onError: called before the error is logged', async () => {
+    const events: string[] = []
+
+    const testVariants = createTestVariants(() => {
+      throw new Error('error')
+    })
+
+    await expect(
+      testVariants({ a: [1] })({
+        log: {
+          start: false,
+          progress: false,
+          modeChange: false,
+          func: type => events.push(type),
+        },
+        onError: () => {
+          events.push('onError')
+        },
+      }),
+    ).rejects.toThrow('error')
+
+    expect(events).toEqual(['onError', 'error'])
+  })
+
+  it('onEnd, onError: the error is thrown also when the callback aborts the run', async () => {
+    async function checkAbort(
+      name: 'onEnd' | 'onError',
+      isAsync: boolean,
+      parallel: number,
+    ): Promise<void> {
+      const abortController = new AbortControllerFast()
+
+      const testVariants = createTestVariants(async () => {
+        throw new Error('error of test')
+      })
+
+      function abort(): void {
+        abortController.abort(new Error('aborted by user'))
+      }
+
+      await expect(
+        testVariants({ a: [1, 2, 3] })({
+          log: false,
+          abortSignal: abortController.signal,
+          parallel,
+          [name]: isAsync
+            ? () => new Promise<void>(r => setTimeout(r, 1)).then(abort)
+            : abort,
+        }),
+      ).rejects.toThrow('error of test')
+    }
+
+    for (const name of ['onEnd', 'onError'] as const) {
+      for (const isAsync of [false, true]) {
+        for (const parallel of [1, 2]) {
+          await checkAbort(name, isAsync, parallel)
+        }
+      }
+    }
+  })
+
+  it('onStart, onEnd, onError: the run waits for the promises that they return', async () => {
+    async function checkEvents(
+      test: (args: { a: number }) => void | Promise<void>,
+    ): Promise<void> {
+      const events: string[] = []
+
+      const testVariants = createTestVariants((args: { a: number }) => {
+        events.push(`test ${args.a}`)
+        return test(args)
+      })
+
+      await expect(
+        testVariants({ a: [1, 2, 3] })({
+          ...createAsyncCallbacks(events),
+          log: {
+            start: false,
+            progress: false,
+            modeChange: false,
+            func: type => events.push(type),
+          },
+        }),
+      ).rejects.toThrow('error of test')
+
+      expect(events).toEqual([
+        'onStart 1 starts',
+        'onStart 1 ends',
+        'test 1',
+        'onEnd 1 starts',
+        'onEnd 1 ends',
+        'onStart 2 starts',
+        'onStart 2 ends',
+        'test 2',
+        'onEnd 2 starts',
+        'onEnd 2 ends',
+        'onError 2 starts',
+        'onError 2 ends',
+        'error',
+      ])
+    }
+
+    await checkEvents(({ a }) => {
+      if (a === 2) {
+        throw new Error('error of test')
+      }
+    })
+    await checkEvents(async ({ a }) => {
+      if (a === 2) {
+        throw new Error('error of test')
+      }
+    })
+  })
+
+  it('onStart, onEnd, onError: in the parallel mode, the run waits for the promises of every variant', async () => {
+    const events: string[] = []
+
+    const testVariants = createTestVariants(async ({ a }: { a: number }) => {
+      events.push(`test ${a}`)
+      if (a === 2) {
+        throw new Error('error of test')
+      }
+    })
+
+    await expect(
+      testVariants({ a: [1, 2] })({
+        ...createAsyncCallbacks(events),
+        log: false,
+        parallel: 2,
+      }),
+    ).rejects.toThrow('error of test')
+
+    expect(events.filter(o => o.includes('1'))).toEqual([
+      'onStart 1 starts',
+      'onStart 1 ends',
+      'test 1',
+      'onEnd 1 starts',
+      'onEnd 1 ends',
+    ])
+    expect(events.filter(o => o.includes('2'))).toEqual([
+      'onStart 2 starts',
+      'onStart 2 ends',
+      'test 2',
+      'onEnd 2 starts',
+      'onEnd 2 ends',
+      'onError 2 starts',
+      'onError 2 ends',
+    ])
+  })
+
+  it('onStart, onEnd, onError: a rejection of the promise that they return ends the run', async () => {
+    async function checkRejection(
+      name: 'onStart' | 'onEnd' | 'onError',
+      parallel: number,
+    ): Promise<number[]> {
+      const calls: number[] = []
+
+      const testVariants = createTestVariants(({ a }: { a: number }) => {
+        calls.push(a)
+        if (a === 2) {
+          throw new Error('error of test')
+        }
+      })
+
+      await expect(
+        testVariants({ a: [1, 2, 3] })({
+          log: false,
+          parallel,
+          [name]: async ({ args }: { args: { a: number } }) => {
+            if (args.a === 2) {
+              throw new Error(`error of ${name}`)
+            }
+          },
+        }),
+      ).rejects.toThrow(`error of ${name}`)
+      return calls
+    }
+
+    expect(await checkRejection('onStart', 1)).toEqual([1])
+    expect(await checkRejection('onEnd', 1)).toEqual([1, 2])
+    expect(await checkRejection('onError', 1)).toEqual([1, 2])
+
+    await checkRejection('onStart', 2)
+    await checkRejection('onEnd', 2)
+    await checkRejection('onError', 2)
+  })
+
+  it('onStart, onEnd: the time of the promises that they return is no part of timeout', async () => {
+    const calls: number[] = []
+
+    const testVariants = createTestVariants(({ a }: { a: number }) => {
+      calls.push(a)
+    })
+
+    await testVariants({ a: [1, 2] })({
+      log: false,
+      timeout: 10,
+      onStart: () => new Promise(r => setTimeout(r, 30)),
+      onEnd: () => new Promise(r => setTimeout(r, 30)),
+    })
+    expect(calls).toEqual([1, 2])
+  })
+
   // endregion
 
   // region onModeChange callback
@@ -698,7 +1383,9 @@ describe('README comprehensive', () => {
     await testVariants({ a: [1, 2, 3] })({
       log: false,
       limitTests: 3, // 2 + 1 = 3 tests total
-      onModeChange: event => changes.push({ ...event }),
+      onModeChange: event => {
+        changes.push({ ...event })
+      },
       iterationModes: [
         { mode: 'forward', limitTests: 2 },
         { mode: 'backward', limitTests: 1 },
@@ -712,6 +1399,196 @@ describe('README comprehensive', () => {
     expect(changes[1].mode.mode).toBe('backward')
     expect(changes[1].modeIndex).toBe(1)
     expect(changes[1].tests).toBe(2)
+  })
+
+  it('onModeChange: not called after the last turn of the run', async () => {
+    for (const parallel of [1, 2]) {
+      const events: string[] = []
+
+      const testVariants = createTestVariants(({ a }: { a: number }) => {
+        events.push(`test ${a}`)
+      })
+
+      await testVariants({ a: [1, 2] })({
+        log: false,
+        parallel,
+        onModeChange: ({ mode }) => {
+          events.push(mode.mode)
+        },
+        iterationModes: [{ mode: 'forward' }, { mode: 'backward' }],
+      })
+
+      expect(events).toEqual([
+        'forward',
+        'test 1',
+        'test 2',
+        'backward',
+        'test 2',
+        'test 1',
+      ])
+    }
+  })
+
+  it('onModeChange: called before the template functions and getSeed give the first variant of the new mode', async () => {
+    for (const parallel of [1, 2]) {
+      for (const isAsync of [false, true]) {
+        const events: string[] = []
+
+        const testVariants = createTestVariants(({ a }: { a: number }) => {
+          events.push(`test ${a}`)
+        })
+
+        await testVariants({
+          a: () => {
+            events.push('template')
+            return [1, 2]
+          },
+        })({
+          log: false,
+          parallel,
+          limitTests: 2, // 1 + 1 = 2 tests total
+          getSeed: () => {
+            events.push('getSeed')
+          },
+          onModeChange: ({ mode }) => {
+            if (isAsync) {
+              return Promise.resolve().then(() => {
+                events.push(mode.mode)
+              })
+            }
+            events.push(mode.mode)
+          },
+          iterationModes: [
+            { mode: 'forward', limitTests: 1 },
+            { mode: 'backward', limitTests: 1 },
+          ],
+        })
+
+        expect(events).toEqual([
+          'forward',
+          'template',
+          'getSeed',
+          'test 1',
+          'backward',
+          'template',
+          'getSeed',
+          'test 2',
+        ])
+      }
+    }
+  })
+
+  it('onModeChange: the run waits for the promises that it returns', async () => {
+    for (const parallel of [1, 2]) {
+      const events: string[] = []
+
+      const testVariants = createTestVariants(({ a }: { a: number }) => {
+        events.push(`test ${a}`)
+      })
+
+      await testVariants({ a: [1, 2] })({
+        log: false,
+        parallel,
+        limitTests: 4, // 2 + 0 + 2 = 4 tests total
+        onModeChange: async ({ mode, tests }) => {
+          events.push(`${mode.mode} ${tests} starts`)
+          await new Promise(r => setTimeout(r, 1))
+          events.push(`${mode.mode} ${tests} ends`)
+        },
+        iterationModes: [
+          { mode: 'forward' },
+          { mode: 'random', limitTests: 0 },
+          { mode: 'backward' },
+        ],
+      })
+
+      expect(events).toEqual([
+        'forward 0 starts',
+        'forward 0 ends',
+        'test 1',
+        'test 2',
+        'random 2 starts',
+        'random 2 ends',
+        'backward 2 starts',
+        'backward 2 ends',
+        'test 2',
+        'test 1',
+      ])
+    }
+  })
+
+  it('onModeChange: no call of the callback outlives the run', async () => {
+    for (const parallel of [1, 2]) {
+      let running = 0
+
+      const testVariants = createTestVariants(() => {})
+
+      await testVariants({ a: [1, 2] })({
+        log: false,
+        parallel,
+        onModeChange: async () => {
+          running++
+          await new Promise(r => setTimeout(r, 1))
+          running--
+        },
+      })
+
+      expect(running).toBe(0)
+    }
+  })
+
+  it('onModeChange: a rejection of the promise that it returns ends the run', async () => {
+    for (const parallel of [1, 2]) {
+      const calls: number[] = []
+
+      const testVariants = createTestVariants(({ a }: { a: number }) => {
+        calls.push(a)
+      })
+
+      await expect(
+        testVariants({ a: [1, 2] })({
+          log: false,
+          parallel,
+          onModeChange: async ({ modeIndex }) => {
+            if (modeIndex === 1) {
+              throw new Error('error of onModeChange')
+            }
+          },
+          iterationModes: [{ mode: 'forward' }, { mode: 'backward' }],
+        }),
+      ).rejects.toThrow('error of onModeChange')
+      expect(calls).toEqual([1, 2])
+    }
+  })
+
+  it('onModeChange: not called again after abortSignal aborts in it', async () => {
+    for (const parallel of [1, 2]) {
+      const abortController = new AbortControllerFast()
+      const reason = new Error('aborted by user')
+      const events: string[] = []
+
+      const testVariants = createTestVariants(({ a }: { a: number }) => {
+        events.push(`test ${a}`)
+      })
+
+      await expect(
+        testVariants({ a: [1, 2] })({
+          log: false,
+          abortSignal: abortController.signal,
+          parallel,
+          onModeChange: ({ mode }) => {
+            events.push(mode.mode)
+            abortController.abort(reason)
+          },
+          iterationModes: [
+            { mode: 'forward', limitTests: 0 },
+            { mode: 'backward' },
+          ],
+        }),
+      ).rejects.toBe(reason)
+
+      expect(events).toEqual(['forward'])
+    }
   })
 
   // endregion
@@ -737,6 +1614,22 @@ describe('README comprehensive', () => {
     // The important thing is that our mockTime is used, not system time
     expect(nowCalledValue).toBeGreaterThanOrEqual(5000)
     expect(nowCalledValue).toBeLessThan(6000)
+  })
+
+  it('timeControllerInternal: measures timeout', async () => {
+    const mockTime = new TimeControllerMock()
+
+    const testVariants = createTestVariants(() => {
+      mockTime.addTime(20)
+    })
+
+    await expect(
+      testVariants({ a: [1] })({
+        log: false,
+        timeout: 10,
+        timeControllerInternal: mockTime,
+      }),
+    ).rejects.toThrow(TimeoutError)
   })
 
   // endregion
@@ -836,6 +1729,79 @@ describe('README comprehensive', () => {
     expect(errors).toContain(1)
   })
 
+  it('timeout: async test that blocks the thread longer than timeout before its first await throws TimeoutError', async () => {
+    const testVariants = createTestVariants(async () => {
+      blockThread(20)
+      await new Promise(r => setTimeout(r, 10))
+      throw new Error('error after timeout')
+    })
+
+    await expect(
+      testVariants({ a: [1] })({
+        log: false,
+        timeout: 10,
+      }),
+    ).rejects.toThrow(TimeoutError)
+
+    // The test rejects now, vitest fails when nothing handles this rejection
+    await new Promise(r => setTimeout(r, 30))
+  })
+
+  it('timeout: interrupts a variant that runs after a variant that blocked the thread', async () => {
+    let completed = false
+
+    const testVariants = createTestVariants(async ({ a }: { a: number }) => {
+      if (a === 2) {
+        blockThread(20)
+      }
+      await new Promise(r => setTimeout(r, 500))
+      if (a === 1) {
+        completed = true
+      }
+    })
+
+    const result = await testVariants({ a: [1, 2] })({
+      log: false,
+      timeout: 10,
+      // With findBestError, only the variants before the failed one run after it
+      iterationModes: [{ mode: 'backward' }],
+      findBestError: { dontThrowIfError: true },
+    })
+
+    expect(completed).toBe(false)
+    expect(result.bestError?.args).toEqual({ a: 1 })
+    expect(result.bestError?.error).toBeInstanceOf(TimeoutError)
+  })
+
+  it('timeout: async test that ends by itself after timeout throws TimeoutError', async () => {
+    const testVariantsWait = createTestVariants(async () => {
+      await new Promise(r => setTimeout(r, 50))
+    })
+    const testVariantsBlock = createTestVariants(async () => {
+      blockThread(20)
+    })
+
+    await expect(
+      testVariantsWait({ a: [1] })({ log: false, timeout: 10 }),
+    ).rejects.toThrow(TimeoutError)
+    await expect(
+      testVariantsBlock({ a: [1] })({ log: false, timeout: 10 }),
+    ).rejects.toThrow(TimeoutError)
+  })
+
+  it('timeout: test that fails with an error of its own on the abort throws TimeoutError', async () => {
+    const testVariants = createTestVariants(
+      (_: { a: number }, { abortSignal }) =>
+        new Promise<void>((_resolve, reject) => {
+          abortSignal.subscribe(() => reject(new Error('cancelled')))
+        }),
+    )
+
+    await expect(
+      testVariants({ a: [1] })({ log: false, timeout: 10 }),
+    ).rejects.toThrow(TimeoutError)
+  })
+
   it('timeout: null from function form disables timeout for that variant', async () => {
     const calls: number[] = []
 
@@ -867,6 +1833,250 @@ describe('README comprehensive', () => {
     expect(calls).toEqual([1, 2, 3])
   })
 
+  it('timeout: sync test exceeding timeout throws TimeoutError', async () => {
+    const calls: number[] = []
+
+    const testVariants = createTestVariants(({ a }: { a: number }) => {
+      calls.push(a)
+      if (a === 2) {
+        blockThread(20)
+      }
+    })
+
+    await expect(
+      testVariants({ a: [1, 2, 3] })({ log: false, timeout: 10 }),
+    ).rejects.toThrow(TimeoutError)
+    expect(calls).toEqual([1, 2])
+  })
+
+  // endregion
+
+  // region Debug mode
+
+  it('debug mode: a pause on an error repeats the variant up to 5 times, then the first error is thrown', async () => {
+    const calls: number[] = []
+    const timeController = new TimeControllerStalled()
+
+    const testVariants = createTestVariants(({ a }: { a: number }) => {
+      calls.push(a)
+      if (a === 2) {
+        timeController.isStalled = true
+        throw new Error(`error in call ${calls.length}`)
+      }
+    })
+
+    await expect(
+      testVariants({ a: [1, 2, 3] })({
+        log: false,
+        timeControllerInternal: timeController,
+      }),
+    ).rejects.toThrow('error in call 2')
+
+    expect(calls).toEqual([1, 2, 2, 2, 2, 2, 2])
+  })
+
+  it('debug mode: the error is thrown also when a repeat of the variant passes', async () => {
+    const calls: number[] = []
+    const timeController = new TimeControllerStalled()
+
+    const testVariants = createTestVariants(({ a }: { a: number }) => {
+      calls.push(a)
+      timeController.isStalled = calls.length === 2
+      if (calls.length === 2) {
+        throw new Error('error in call 2')
+      }
+    })
+
+    await expect(
+      testVariants({ a: [1, 2, 3] })({
+        log: false,
+        timeControllerInternal: timeController,
+      }),
+    ).rejects.toThrow('error in call 2')
+
+    expect(calls).toEqual([1, 2, 2])
+  })
+
+  it('debug mode: findBestError returns the error whose variant passes when it repeats', async () => {
+    let calls = 0
+    const timeController = new TimeControllerStalled()
+
+    const testVariants = createTestVariants(async (_: { a: number }) => {
+      calls++
+      timeController.isStalled = calls === 2
+      if (calls === 2) {
+        throw new Error('error in call 2')
+      }
+    })
+
+    const result = await testVariants({ a: [1, 2, 3] })({
+      log: false,
+      timeControllerInternal: timeController,
+      findBestError: { dontThrowIfError: true },
+    })
+
+    expect(result.bestError).toEqual({
+      error: new Error('error in call 2'),
+      args: { a: 2 },
+      tests: 1,
+    })
+  })
+
+  it('pauseDebuggerOnError: false never repeats the variant', async () => {
+    const calls: number[] = []
+    const timeController = new TimeControllerStalled()
+
+    const testVariants = createTestVariants(({ a }: { a: number }) => {
+      calls.push(a)
+      if (a === 2) {
+        timeController.isStalled = true
+        throw new Error('error')
+      }
+    })
+
+    await expect(
+      testVariants({ a: [1, 2, 3] })({
+        log: false,
+        timeControllerInternal: timeController,
+        pauseDebuggerOnError: false,
+      }),
+    ).rejects.toThrow('error')
+
+    expect(calls).toEqual([1, 2])
+  })
+
+  it('debug mode: repeats are logged exclusively with log.debug', async () => {
+    async function getLogTypes(debug: boolean): Promise<TestVariantsLogType[]> {
+      const logTypes: TestVariantsLogType[] = []
+      const timeController = new TimeControllerStalled()
+
+      const testVariants = createTestVariants(() => {
+        timeController.isStalled = true
+        throw new Error('error')
+      })
+
+      await expect(
+        testVariants({ a: [1] })({
+          log: {
+            start: false,
+            progress: false,
+            modeChange: false,
+            debug,
+            func: type => logTypes.push(type),
+          },
+          timeControllerInternal: timeController,
+        }),
+      ).rejects.toThrow('error')
+
+      return logTypes
+    }
+
+    expect(await getLogTypes(false)).toEqual(['error'])
+    expect(await getLogTypes(true)).toEqual([
+      'error',
+      'debug',
+      'debug',
+      'debug',
+      'debug',
+      'debug',
+    ])
+  })
+
+  it('debug mode: with parallel, no other variant starts while the failed one repeats', async () => {
+    const calls: number[] = []
+    const timeController = new TimeControllerStalled()
+    let endVariant2!: () => void
+
+    const testVariants = createTestVariants(async ({ a }: { a: number }) => {
+      calls.push(a)
+      if (a === 2) {
+        await new Promise<void>(r => {
+          endVariant2 = r
+        })
+        return
+      }
+      if (calls.length === 4) {
+        // Variant 2 frees its slot during the second repeat of variant 1
+        endVariant2()
+      }
+      await new Promise(r => setTimeout(r, 1))
+      timeController.isStalled = true
+      throw new Error('error')
+    })
+
+    await expect(
+      testVariants({ a: [1, 2, 3, 4] })({
+        log: false,
+        timeControllerInternal: timeController,
+        parallel: 2,
+      }),
+    ).rejects.toThrow('error')
+
+    expect(calls).toEqual([1, 2, 1, 1, 1, 1, 1])
+  })
+
+  it('debug mode: after the repeats the other variants run in parallel again', async () => {
+    let failures = 0
+    let concurrent = 0
+    let concurrentMax = 0
+    const timeController = new TimeControllerStalled()
+
+    const testVariants = createTestVariants(async ({ a }: { a: number }) => {
+      timeController.isStalled = false
+      if (a === 6) {
+        await new Promise(r => setTimeout(r, 1))
+        failures++
+        timeController.isStalled = true
+        throw new Error('error')
+      }
+
+      const isAfterRepeats = failures === 6
+      if (isAfterRepeats) {
+        concurrent++
+        concurrentMax = Math.max(concurrentMax, concurrent)
+      }
+      await new Promise(r => setTimeout(r, 5))
+      if (isAfterRepeats) {
+        concurrent--
+      }
+    })
+
+    await testVariants({ a: [1, 2, 3, 4, 5, 6] })({
+      log: false,
+      timeControllerInternal: timeController,
+      parallel: 2,
+      iterationModes: [{ mode: 'backward' }],
+      findBestError: { dontThrowIfError: true },
+    })
+
+    expect(concurrentMax).toBe(2)
+  })
+
+  it('debug mode: abortSignal ends the repeats, and the error is thrown', async () => {
+    const abortController = new AbortControllerFast()
+    const calls: number[] = []
+    const timeController = new TimeControllerStalled()
+
+    const testVariants = createTestVariants(({ a }: { a: number }) => {
+      calls.push(a)
+      timeController.isStalled = true
+      if (calls.length === 3) {
+        abortController.abort(new Error('aborted by user'))
+      }
+      throw new Error('error')
+    })
+
+    await expect(
+      testVariants({ a: [1, 2] })({
+        log: false,
+        abortSignal: abortController.signal,
+        timeControllerInternal: timeController,
+      }),
+    ).rejects.toThrow('error')
+
+    expect(calls).toEqual([1, 1, 1])
+  })
+
   // endregion
 
   // region Sync mode optimization
@@ -887,3 +2097,28 @@ describe('README comprehensive', () => {
 
   // endregion
 })
+
+/** Holds the thread for the given milliseconds, as a long synchronous calculation does */
+function blockThread(time: number): void {
+  const dateStart = Date.now()
+  while (Date.now() - dateStart < time) {
+    // The loop only waits
+  }
+}
+
+type VariantEvent = { args: { a: number } }
+
+/** Creates callbacks that add an event when they are called, and one when the promise that they return ends */
+function createAsyncCallbacks(events: string[]) {
+  async function addEvents(name: string, event: VariantEvent): Promise<void> {
+    events.push(`${name} ${event.args.a} starts`)
+    await new Promise(r => setTimeout(r, 1))
+    events.push(`${name} ${event.args.a} ends`)
+  }
+
+  return {
+    onStart: (event: VariantEvent) => addEvents('onStart', event),
+    onEnd: (event: VariantEvent) => addEvents('onEnd', event),
+    onError: (event: VariantEvent) => addEvents('onError', event),
+  }
+}

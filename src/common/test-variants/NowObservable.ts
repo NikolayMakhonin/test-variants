@@ -18,17 +18,20 @@ export class NowObservable implements IObservable<number> {
         this.update()
         return () => {
           this._timeController.clearTimeout(this._timer)
+          this._timer = null
         }
       },
     })
   }
 
   private update(): void {
-    this._subject.emit(this._timeController.now())
+    // Before the emit, because a callback can unsubscribe the last subscriber,
+    // which has to clear this timer
     this._timer = this._timeController.setTimeout(
       () => this.update(),
       this._interval,
     )
+    this._subject.emit(this._timeController.now())
   }
 
   get interval(): number {

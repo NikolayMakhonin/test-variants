@@ -6,14 +6,13 @@ import type {
   GetSeedParams,
   LimitArgOnError,
   ModeConfig,
-  OnModeChangeCallback,
 } from 'src/common/test-variants/types'
 
 /** Limit information with args and optional error */
 export type VariantsIteratorLimit<Args extends Obj> = {
   args: ArgsWithSeed<Args>
   error?: unknown
-  /** Number of tests run when this limit was applied */
+  /** Number of tests run when this limit was added */
   tests: number
 }
 
@@ -23,14 +22,6 @@ export type AddLimitOptions<Args extends Obj> = {
   error?: unknown
   /** Number of tests run when this limit is applied */
   tests?: null | number
-}
-
-/** Options for calcIndexes method */
-export type CalcIndexesOptions = {
-  /** Limit per-arg indexes; boolean enables/disables, function for custom per-arg logic */
-  limitArg?: null | boolean | LimitArgOnError
-  /** When true, error variant is included in iteration (for debugging); default false excludes it */
-  includeLimit?: null | boolean
 }
 
 /** Options for creating test variants iterator */
@@ -48,8 +39,6 @@ export type VariantsIteratorOptions<Args extends Obj> = {
   iterationModes?: null | readonly ModeConfig[]
   /** Time controller for internal library timing; null uses timeControllerDefault */
   timeControllerInternal?: null | ITimeController
-  /** Callback invoked when iteration mode changes */
-  onModeChange?: null | OnModeChangeCallback
   /** Global completion count limit; default 1 */
   limitCompletionCount?: null | number
   /** Global tests limit */
@@ -76,7 +65,11 @@ export type ModeState<Args extends Obj> = {
 
 /** Test variants iterator with limiting capabilities */
 export type VariantsIterator<Args extends Obj> = {
-  /** Last applied limit's args and error; null if no args-based limit applied */
+  /**
+   * Last applied limit's args and error.
+   * As long as no limit is applied, args and error of the first addLimit whose args are not in templates.
+   * null if there is neither
+   */
   readonly limit: VariantsIteratorLimit<Args> | null
   /** Current mode index in modes array */
   readonly modeIndex: number
@@ -87,14 +80,13 @@ export type VariantsIterator<Args extends Obj> = {
   /** Add or tighten limit */
   addLimit(options?: null | AddLimitOptions<Args>): void
   /** Calculate indexes for args; returns null if args not in templates or beyond limit */
-  calcIndexes(
-    args: ArgsWithSeed<Args>,
-    options?: null | CalcIndexesOptions,
-  ): number[] | null
+  calcIndexes(args: ArgsWithSeed<Args>): number[] | null
   /** Extend templates with args values that are not in templates */
   extendTemplates(args: Args): void
-  /** Get next variant or null when done */
+  /** Get next variant of the current mode; returns null when nextMode should be called */
   next(): ArgsWithSeed<Args> | null
+  /** Switch to the next mode, after the last one to the first; returns false when the iteration is done */
+  nextMode(): boolean
 }
 
 export type TestVariantsTemplateValues<Value> = readonly Value[]

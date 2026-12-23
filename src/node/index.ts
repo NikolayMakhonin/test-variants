@@ -1,26 +1,4 @@
-export {
-  type ErrorEvent,
-  type GenerateErrorVariantFilePathOptions,
-  type GetSeedParams,
-  type LimitArgOnError,
-  type LimitArgOnErrorOptions,
-  type ModeChangeEvent,
-  type ModeConfig,
-  type OnErrorCallback,
-  type OnModeChangeCallback,
-  type SaveErrorVariantsOptions,
-  type TestVariantsBestError,
-  type FindBestErrorOptions,
-  type TestVariantsLogFormat,
-  type TestVariantsLogOptions,
-  type TestVariantsRunOptions,
-  type TestVariantsResult,
-  type TestVariantsState,
-  type TestVariantsTestResult,
-} from '../common'
-export type { TestVariantsSetArgs } from 'src/common/test-variants/types'
-export type { TestVariantsCall } from 'src/common/test-variants/types'
-export type { TestVariantsTemplatesExt } from 'src/common/test-variants/types'
+export * from '../common'
 
 import type { Obj } from '@flemist/simple-utils'
 import { createTestVariants as createTestVariantsCommon } from '../common/test-variants/createTestVariants'

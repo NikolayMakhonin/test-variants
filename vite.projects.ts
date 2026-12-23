@@ -51,6 +51,10 @@ export default defineConfig(env =>
                 { browser: 'webkit' },
               ],
               api: {
+                // By default the server can listen only on ::1, the first address of localhost.
+                // Firefox can connect to 127.0.0.1 instead, and its page.goto fails
+                // with NS_ERROR_CONNECTION_REFUSED
+                host: '127.0.0.1',
                 port: 4002,
               },
             },

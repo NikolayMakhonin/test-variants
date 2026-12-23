@@ -1,9 +1,5 @@
 import * as path from 'path'
-import {
-  deepEqualJsonLike,
-  isPromiseLike,
-  type Obj,
-} from '@flemist/simple-utils'
+import { isPromiseLike, type Obj } from '@flemist/simple-utils'
 import { fileLock } from '@flemist/simple-utils/node'
 import type {
   ArgsWithSeed,
@@ -32,7 +28,6 @@ class SaveErrorVariantsStoreNode<Args extends Obj, SavedArgs = Args>
 {
   private readonly options: SaveErrorVariantsOptions<Args, SavedArgs>
   private readonly filePath: string
-  private lastSavedArgs: ArgsWithSeed<Args> | null = null
 
   constructor(options: SaveErrorVariantsOptions<Args, SavedArgs>) {
     this.options = options
@@ -45,10 +40,6 @@ class SaveErrorVariantsStoreNode<Args extends Obj, SavedArgs = Args>
   }
 
   async save(args: ArgsWithSeed<Args>): Promise<void> {
-    if (deepEqualJsonLike(args, this.lastSavedArgs)) {
-      return
-    }
-    this.lastSavedArgs = { ...args }
     await fileLock({
       filePath: this.filePath,
       func: () =>
@@ -69,7 +60,6 @@ class SaveErrorVariantsStoreNode<Args extends Obj, SavedArgs = Args>
       timeControllerInternal,
     } = options
     const useToFindBestError = this.options.useToFindBestError
-    const limitArg = this.options.limitArg ?? false
     const extendTemplates = this.options.extendTemplates ?? false
     const attemptsPerVariant = this.options.attemptsPerVariant ?? 1
 
@@ -77,12 +67,7 @@ class SaveErrorVariantsStoreNode<Args extends Obj, SavedArgs = Args>
     function getIndexes(args: ArgsWithSeed<Args>): number[] | null {
       let indexes = indexesCache.get(args)
       if (indexes === undefined) {
-        // Otherwise the last file by save date will just be selected.
-        // There's no point in that here.
-        indexes = variantsIterator.calcIndexes(args, {
-          includeLimit: false,
-          limitArg,
-        })
+        indexes = variantsIterator.calcIndexes(args)
         indexesCache.set(args, indexes)
       }
       return indexes
@@ -159,6 +144,8 @@ class SaveErrorVariantsStoreNode<Args extends Obj, SavedArgs = Args>
     ) {
       const args = filesArgs[argsIndex]
       for (let retry = 0; retry < attemptsPerVariant; retry++) {
+        testOptions.abortSignal.throwIfAborted()
+
         if (progressInterval) {
           const now = timeControllerInternal.now()
           if (now - prevProgressTime >= progressInterval) {
@@ -181,18 +168,23 @@ class SaveErrorVariantsStoreNode<Args extends Obj, SavedArgs = Args>
           }
         }
 
+        const tests = state.tests
+        state.tests++
         try {
-          const tests = state.tests
-          state.tests++
           const promiseOrResult = testRun(args, tests, testOptions)
-          if (isPromiseLike(promiseOrResult)) {
-            await promiseOrResult
+          const result = isPromiseLike(promiseOrResult)
+            ? await promiseOrResult
+            : promiseOrResult
+          // There is no result when the abort of the run interrupted the test
+          if (result) {
+            state.iterationsAsync += result.iterationsAsync
           }
         } catch (error) {
           if (useToFindBestError && findBestErrorEnabled) {
             variantsIterator.addLimit({
               args,
               error,
+              tests,
             })
             break
           }

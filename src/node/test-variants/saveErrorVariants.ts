@@ -8,15 +8,17 @@ import type {
 
 /** Reads saved error variant files from directory, sorted by filename descending (newest first) */
 export async function readErrorVariantFiles(dir: string): Promise<string[]> {
-  const stat = await fs.promises.stat(dir).catch(() => null)
-  if (stat == null) {
-    return []
-  }
-  if (!stat.isDirectory()) {
-    throw new Error(`[saveErrorVariants] path is not a directory: ${dir}`)
+  let files: string[]
+  try {
+    files = await fs.promises.readdir(dir)
+  } catch (err) {
+    // The directory appears with the first saved variant
+    if (err.code === 'ENOENT') {
+      return []
+    }
+    throw err
   }
 
-  const files = await fs.promises.readdir(dir)
   const jsonFiles = files
     .filter(file => file.endsWith('.json'))
     .sort((a, b) => (a > b ? -1 : a < b ? 1 : 0))
@@ -34,7 +36,9 @@ export async function parseErrorVariantFile<Args extends Obj, SavedArgs>(
   try {
     json = JSON.parse(content)
   } catch (err) {
-    throw new Error(`[saveErrorVariants] invalid JSON in file: ${filePath}`)
+    throw new Error(`[saveErrorVariants] invalid JSON in file: ${filePath}`, {
+      cause: err,
+    })
   }
 
   if (jsonToArgs) {
@@ -43,6 +47,7 @@ export async function parseErrorVariantFile<Args extends Obj, SavedArgs>(
     } catch (err) {
       throw new Error(
         `[saveErrorVariants] jsonToArgs failed for file: ${filePath}`,
+        { cause: err },
       )
     }
   }

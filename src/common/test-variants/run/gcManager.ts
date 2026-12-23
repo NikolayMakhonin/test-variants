@@ -1,13 +1,14 @@
 import { garbageCollect } from 'src/common/garbage-collect/garbageCollect'
 import type { RunContext } from './RunContext'
-import type { RunState } from './createRunState'
 
 /** Check if GC should be triggered */
-export function shouldTriggerGC(
-  runContext: RunContext<any>,
-  now: number,
-): boolean {
-  const { GC_Iterations, GC_IterationsAsync, GC_Interval } = runContext.options
+export function shouldTriggerGC(runContext: RunContext<any>): boolean {
+  const {
+    GC_Iterations,
+    GC_IterationsAsync,
+    GC_Interval,
+    timeControllerInternal,
+  } = runContext.options
 
   return (
     (GC_Iterations > 0 &&
@@ -17,14 +18,16 @@ export function shouldTriggerGC(
       runContext.state.iterationsAsync -
         runContext.state.prevGcIterationsAsync >=
         GC_IterationsAsync) ||
-    (GC_Interval > 0 && now - runContext.state.prevGcTime >= GC_Interval)
+    (GC_Interval > 0 &&
+      timeControllerInternal.now() - runContext.state.prevGcTime >= GC_Interval)
   )
 }
 
 /** Trigger GC and update state */
-export async function triggerGC(state: RunState, now: number): Promise<void> {
+export async function triggerGC(runContext: RunContext<any>): Promise<void> {
+  const { options, state } = runContext
   state.prevGcIterations = state.iterations
   state.prevGcIterationsAsync = state.iterationsAsync
-  state.prevGcTime = now
+  state.prevGcTime = options.timeControllerInternal.now()
   await garbageCollect(1)
 }

@@ -69,7 +69,7 @@ export type ModeType = ModeConfig['mode']
 
 /** Parameters passed to getSeed function for generating test seeds */
 export type GetSeedParams = {
-  /** Total number of tests run */
+  /** Total number of tests run, not counting saveErrorVariants replay, so the seeds are the same with any saved variants */
   tests: number
 }
 
@@ -121,7 +121,7 @@ export type TestVariantsLogOptions = {
   completed?: null | boolean
   /** Log error details (variant index, args, error); default true */
   error?: null | boolean
-  /** Log mode changes with all parameters; default true */
+  /** Log mode changes with all parameters, the first mode at the start, later modes only together with a progress message; default true */
   modeChange?: null | boolean
   /** Debug logging for internal behavior; default false */
   debug?: null | boolean
@@ -156,8 +156,6 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
   jsonToArgs?: null | ((json: SavedArgs) => ArgsWithSeed<Args>)
   /** Use saved errors to set findBestError limits instead of throwing on replay */
   useToFindBestError?: null | boolean
-  /** Limit per-arg indexes; boolean enables/disables, function for custom per-arg logic */
-  limitArg?: null | boolean | LimitArgOnError
   /** Extend template with extra args from limit if they are missing */
   extendTemplates?: null | boolean
 }
@@ -179,7 +177,7 @@ export type TestVariantsState = {
 
 /** Options for finding the earliest failing variant across multiple test runs */
 export type FindBestErrorOptions = {
-  /** Custom equality for comparing arg values when finding indexes */
+  /** Custom equality for comparing arg values when finding indexes; default Object.is */
   equals?: null | Equals
   /** Limit per-arg indexes on error; boolean enables/disables, function for custom per-arg logic */
   limitArgOnError?: null | boolean | LimitArgOnError
@@ -203,6 +201,7 @@ export type TestVariantsBestError<Args extends Obj> = {
 
 /** Result of test variants run */
 export type TestVariantsResult<Args extends Obj> = {
+  /** Total number of sync and async iterations, not counting saveErrorVariants replay */
   iterations: number
   bestError: null | TestVariantsBestError<Args>
 }
@@ -273,7 +272,9 @@ export type ModeChangeEvent = {
 }
 
 /** Callback invoked when iteration mode changes */
-export type OnModeChangeCallback = (event: ModeChangeEvent) => void
+export type OnModeChangeCallback = (
+  event: ModeChangeEvent,
+) => PromiseOrValue<void>
 
 // endregion
 
@@ -302,11 +303,11 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   onModeChange?: null | OnModeChangeCallback
   /** Pause debugger on error */
   pauseDebuggerOnError?: null | boolean
-  /** Wait for garbage collection after iterations */
+  /** Wait for garbage collection after iterations; 0 to disable; default 1000000 */
   GC_Iterations?: null | number
-  /** Same as GC_Iterations but only for async test variants, required for 10000 and more of Promise rejections */
+  /** Same as GC_Iterations but only for async test variants, required for 10000 and more of Promise rejections; 0 to disable; default 10000 */
   GC_IterationsAsync?: null | number
-  /** Wait for garbage collection after time interval, required to prevent the karma browserDisconnectTimeout */
+  /** Wait for garbage collection after time interval in ms, required to prevent the karma browserDisconnectTimeout; 0 to disable; default 1000 */
   GC_Interval?: null | number
   /** Logging options; null/true uses defaults; false disables all; object for fine-grained control */
   log?: null | boolean | TestVariantsLogOptions
@@ -322,7 +323,7 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   findBestError?: null | FindBestErrorOptions
   /** Save error-causing args to files and replay them before normal iteration */
   saveErrorVariants?: null | SaveErrorVariantsOptions<Args, SavedArgs>
-  /** Tests only first N variants, ignores the rest. If null or not specified, tests all variants */
+  /** Maximum total number of tests run (including attemptsPerVariant), not counting saveErrorVariants replay; default null - unlimited */
   limitTests?: null | number
   /** Maximum total duration in milliseconds; does not interrupt a running test, only prevents starting the next iteration; use timeout to interrupt individual tests; not applied during saveErrorVariants replay to ensure all previously failing variants are verified */
   limitTime?: null | number

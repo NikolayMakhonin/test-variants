@@ -1,7 +1,4 @@
-import type {
-  IAbortSignalFast,
-  IAbortControllerFast,
-} from '@flemist/abort-controller-fast'
+import type { IAbortControllerFast } from '@flemist/abort-controller-fast'
 import type { Obj } from '@flemist/simple-utils'
 import type { IPool } from '@flemist/time-limits'
 import type { VariantsIterator } from '../iterator/types'
@@ -16,10 +13,8 @@ export type RunContext<Args extends Obj> = {
   testRun: TestVariantsTestRun<Args>
   variantsIterator: VariantsIterator<Args>
   testOptions: TestVariantsState
-  testOptionsParallel: TestVariantsState
-  abortControllerGlobal: IAbortControllerFast
-  abortControllerParallel: IAbortControllerFast
-  abortSignal: IAbortSignalFast
+  /** Ends the run. Aborted also when the abortSignal of the run options aborts */
+  abortController: IAbortControllerFast
   pool: IPool | null
   state: RunState
 }

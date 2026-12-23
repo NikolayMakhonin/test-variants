@@ -1,14 +1,11 @@
 import {
-  abortSignalToPromise,
   combineAbortSignals,
   isPromiseLike,
   type Obj,
   type PromiseOrValue,
-  type Unsubscribe,
 } from '@flemist/simple-utils'
 import {
   type ArgsWithSeed,
-  type ErrorEvent,
   type TestVariantsState,
   type TestVariantsTestResult,
   TimeoutError,
@@ -19,7 +16,6 @@ import type {
   TestVariantsTest,
   TestVariantsTestRun,
 } from './run/types'
-import { AbortErrorSilent } from 'src/common/test-variants/run/AbortErrorSilent'
 import { NowObservable } from './NowObservable'
 import {
   AbortControllerFast,
@@ -30,6 +26,13 @@ import {
 const DEBUG_PAUSE_THRESHOLD_MS = 50
 /** Maximum debug iterations before throwing error */
 const MAX_DEBUG_ITERATIONS = 5
+
+type OnTestError<Args extends Obj> = (
+  error: unknown,
+  args: ArgsWithSeed<Args>,
+  tests: number,
+  testOptions: TestVariantsState,
+) => PromiseOrValue<void>
 
 type CreateTimeoutPromiseOptions = {
   timeout: number
@@ -86,6 +89,10 @@ function resolveTimeout<Args extends Obj>(
   return timeout(args) ?? null
 }
 
+function createTimeoutError(timeout: number): TimeoutError {
+  return new TimeoutError(`[test-variants] test timeout ${timeout}ms exceeded`)
+}
+
 function normalizeTestResult(
   value: TestVariantsTestResult,
   isAsync: boolean,
@@ -109,169 +116,253 @@ export function createTestRun<Args extends Obj>(
   const pauseDebuggerOnError = options.pauseDebuggerOnError ?? true
   const onStart = options.onStart
   const onEnd = options.onEnd
+  const onError = options.onError
   const state = options.state
-
-  // Return original error after debug iterations complete
-  // If no debugging occurred, return the last error
-  // Debugging should not affect other functionality
-  let firstErrorEvent: ErrorEvent<Args> | null = null
-  let debugIterations = 0
+  const timeControllerInternal = options.timeControllerInternal
 
   /**
-   * Handle test error with debugger support.
-   *
-   * Returns void to signal "repeat same variant" when:
-   * - Debugger is attached (pause > threshold)
-   * - Debug iteration limit not reached
-   *
-   * Otherwise, throws the error.
+   * Logs the first error of a variant, then stops in the debugger when one is attached.
+   * Returns true when the user has stepped through the code there, so the variant should repeat.
    */
-  function handleTestError(error: unknown, args: Args, tests: number): void {
-    if (firstErrorEvent == null) {
-      firstErrorEvent = { error, args, tests }
-
-      if (logOptions.error) {
-        logOptions.func(
-          'error',
-          `[test-variants] error variant: ${logOptions.format(args)}\ntests: ${tests}\n${logOptions.format(error)}`,
-        )
-      }
+  function handleTestError(
+    error: unknown,
+    args: ArgsWithSeed<Args>,
+    tests: number,
+    debugIteration: number,
+  ): boolean {
+    if (debugIteration === 0 && logOptions.error) {
+      logOptions.func(
+        'error',
+        `[test-variants] error variant: ${logOptions.format(args)}\ntests: ${tests}\n${logOptions.format(error)}`,
+      )
     }
 
-    const beforeDebugger = Date.now()
-
-    if (pauseDebuggerOnError) {
-      // eslint-disable-next-line no-debugger
-      debugger
+    if (!pauseDebuggerOnError) {
+      return false
     }
-    const pauseDuration = Date.now() - beforeDebugger
 
-    // Debugger was attached and user stepped through - repeat variant for debugging
+    const beforeDebugger = timeControllerInternal.now()
+    // eslint-disable-next-line no-debugger
+    debugger
+    const pauseDuration = timeControllerInternal.now() - beforeDebugger
+
     if (
-      pauseDuration > DEBUG_PAUSE_THRESHOLD_MS &&
-      debugIterations < MAX_DEBUG_ITERATIONS
+      pauseDuration <= DEBUG_PAUSE_THRESHOLD_MS ||
+      debugIteration >= MAX_DEBUG_ITERATIONS
     ) {
+      return false
+    }
+
+    if (logOptions.debug) {
       logOptions.func(
         'debug',
-        `[test-variants] debug iteration: ${debugIterations}`,
+        `[test-variants] debug iteration: ${debugIteration}`,
       )
-      debugIterations++
-      // Return void to signal debug mode (repeat same variant)
-      return
     }
-
-    const errorEvent = firstErrorEvent
-    firstErrorEvent = null
-
-    if (options.onError) {
-      options.onError(errorEvent)
-    }
-
-    throw errorEvent.error
+    return true
   }
 
-  const nowObservable = new NowObservable(100)
+  const nowObservable = new NowObservable(100, timeControllerInternal)
+
+  /** Runs the test, and interrupts an async test with TimeoutError when it runs longer than timeout */
+  function testWithTimeout(
+    args: ArgsWithSeed<Args>,
+    testOptions: TestVariantsState,
+    timeout: number,
+    timeStart: number,
+  ): PromiseOrValue<TestVariantsTestResult> {
+    const abortController = new AbortControllerFast()
+    const promiseOrValue = test(args, {
+      abortSignal: combineAbortSignals(
+        testOptions.abortSignal,
+        abortController.signal,
+      ),
+      timeController: testOptions.timeController,
+    })
+    if (!isPromiseLike(promiseOrValue)) {
+      return promiseOrValue
+    }
+
+    return new Promise((resolve, reject) => {
+      const unsubscribe = nowObservable.subscribe(now => {
+        if (now - timeStart > timeout) {
+          abortController.abort(createTimeoutError(timeout))
+        }
+      })
+      // TimeoutError should end the wait at once, because the test can ignore the abort
+      // or answer it with an error of its own
+      abortController.signal.subscribe(error => {
+        unsubscribe()
+        reject(error)
+      })
+      promiseOrValue.then(
+        value => {
+          unsubscribe()
+          resolve(value)
+        },
+        error => {
+          unsubscribe()
+          reject(error)
+        },
+      )
+    })
+  }
+
+  function updateMaxTestDuration(duration: number): void {
+    if (duration > state.maxTestDuration) {
+      state.maxTestDuration = duration
+    }
+  }
+
+  /** Runs the test once. When the test fails, the result is the result of onTestError */
+  function testRunOnce(
+    args: ArgsWithSeed<Args>,
+    tests: number,
+    testOptions: TestVariantsState,
+    onTestError: OnTestError<Args>,
+  ): PromiseOrValue<void | TestFuncResult> {
+    const promiseOrVoid = onStart?.({ args, tests })
+    if (isPromiseLike(promiseOrVoid)) {
+      return promiseOrVoid.then(() =>
+        testRunAfterStart(args, tests, testOptions, onTestError),
+      )
+    }
+    return testRunAfterStart(args, tests, testOptions, onTestError)
+  }
+
+  /** The part of testRunOnce after onStart */
+  function testRunAfterStart(
+    args: ArgsWithSeed<Args>,
+    tests: number,
+    testOptions: TestVariantsState,
+    onTestError: OnTestError<Args>,
+  ): PromiseOrValue<void | TestFuncResult> {
+    const timeout = resolveTimeout(options.timeout, args)
+    const timeStart = timeControllerInternal.now()
+
+    function onTestSuccess(
+      value: TestVariantsTestResult,
+      isAsync: boolean,
+    ): PromiseOrValue<void | TestFuncResult> {
+      const duration = timeControllerInternal.now() - timeStart
+      // A test can exceed its timeout and still end by itself, because testWithTimeout
+      // checks the time once in 100 ms, and never while the test blocks the thread
+      if (timeout && duration > timeout) {
+        return onTestFail(createTimeoutError(timeout))
+      }
+
+      updateMaxTestDuration(duration)
+      const result = normalizeTestResult(value, isAsync)
+      const promiseOrVoid = onEnd?.({ args, tests, result })
+      if (isPromiseLike(promiseOrVoid)) {
+        return promiseOrVoid.then(() => result)
+      }
+      return result
+    }
+
+    function onTestFail(error: unknown): PromiseOrValue<void> {
+      updateMaxTestDuration(timeControllerInternal.now() - timeStart)
+      // A test that fails after the abort of the run, by the user or by the error of another variant,
+      // fails because of the abort, so its error tells nothing about its own variant.
+      // An abort that comes later, while onEnd lasts, is not the reason of the error
+      const isInterrupted = testOptions.abortSignal.aborted
+
+      function reportTestError(): PromiseOrValue<void> {
+        if (!isInterrupted) {
+          return onTestError(error, args, tests, testOptions)
+        }
+      }
+
+      const promiseOrVoid = onEnd?.({ args, tests, error })
+      return isPromiseLike(promiseOrVoid)
+        ? promiseOrVoid.then(reportTestError)
+        : reportTestError()
+    }
+
+    let promiseOrValue: PromiseOrValue<TestVariantsTestResult>
+    try {
+      promiseOrValue = timeout
+        ? testWithTimeout(args, testOptions, timeout, timeStart)
+        : test(args, testOptions)
+    } catch (error) {
+      return onTestFail(error)
+    }
+
+    if (isPromiseLike(promiseOrValue)) {
+      return promiseOrValue.then(
+        value => onTestSuccess(value, true),
+        onTestFail,
+      )
+    }
+    return onTestSuccess(promiseOrValue, false)
+  }
+
+  /**
+   * Reports the first error of a variant to onError and to the log, then throws it.
+   * The errors of its repeats in the debugger are not reported
+   */
+  function handleFirstError(
+    error: unknown,
+    args: ArgsWithSeed<Args>,
+    tests: number,
+    testOptions: TestVariantsState,
+  ): PromiseOrValue<void> {
+    const promiseOrVoid = onError?.({ error, args, tests })
+    if (isPromiseLike(promiseOrVoid)) {
+      return promiseOrVoid.then(() =>
+        throwFirstError(error, args, tests, testOptions),
+      )
+    }
+    return throwFirstError(error, args, tests, testOptions)
+  }
+
+  /** The part of handleFirstError after onError */
+  function throwFirstError(
+    error: unknown,
+    args: ArgsWithSeed<Args>,
+    tests: number,
+    testOptions: TestVariantsState,
+  ): Promise<never> {
+    if (handleTestError(error, args, tests, 0)) {
+      return debugVariant(error, args, testOptions)
+    }
+    throw error
+  }
+
+  /**
+   * Repeats a failed variant while the user steps through it in the debugger, then throws its first error.
+   * A process that the system stops for a while looks the same as such a user,
+   * so the repeats must not change the result of the run.
+   */
+  async function debugVariant(
+    firstError: unknown,
+    args: ArgsWithSeed<Args>,
+    testOptions: TestVariantsState,
+  ): Promise<never> {
+    state.debugVariants++
+    try {
+      let debugIteration = 0
+      let shouldRepeat = true
+      while (shouldRepeat) {
+        debugIteration++
+        shouldRepeat = false
+        const tests = state.tests
+        state.tests++
+        await testRunOnce(args, tests, testOptions, error => {
+          shouldRepeat = handleTestError(error, args, tests, debugIteration)
+        })
+      }
+    } finally {
+      state.debugVariants--
+    }
+    throw firstError
+  }
 
   return function testRun(
     args: ArgsWithSeed<Args>,
     tests: number,
     testOptions: TestVariantsState,
   ): PromiseOrValue<void | TestFuncResult> {
-    if (onStart) {
-      onStart({ args, tests })
-    }
-
-    const timeoutTime = resolveTimeout(options.timeout, args)
-    const timeStart = Date.now()
-    let actualTestOptions = testOptions
-    let timeoutAbortController: AbortControllerFast | null = null
-    if (timeoutTime) {
-      timeoutAbortController = new AbortControllerFast()
-      const abortSignal = combineAbortSignals(
-        testOptions.abortSignal,
-        timeoutAbortController.signal,
-      )
-      actualTestOptions = {
-        abortSignal,
-        timeController: testOptions.timeController,
-      }
-    }
-
-    function abortTimeout(): void {
-      timeoutAbortController!.abort(
-        new TimeoutError(
-          `[test-variants] test timeout ${timeoutTime}ms exceeded`,
-        ),
-      )
-    }
-
-    function updateMaxTestDuration(): void {
-      const duration = Date.now() - timeStart
-      if (duration > state.maxTestDuration) {
-        state.maxTestDuration = duration
-      }
-    }
-
-    try {
-      let promiseOrResult = test(args, actualTestOptions)
-
-      if (isPromiseLike(promiseOrResult)) {
-        let timeoutUnsubscribe: Unsubscribe | null = null
-        if (timeoutAbortController) {
-          timeoutUnsubscribe = nowObservable.subscribe(() => {
-            if (Date.now() - timeStart > timeoutTime!) {
-              abortTimeout()
-              timeoutUnsubscribe!()
-            }
-          })
-          promiseOrResult = Promise.race([
-            promiseOrResult,
-            abortSignalToPromise(timeoutAbortController.signal),
-          ])
-        }
-
-        return promiseOrResult.then(
-          value => {
-            timeoutUnsubscribe?.()
-            updateMaxTestDuration()
-            const result = normalizeTestResult(value, true)
-            if (onEnd) {
-              onEnd({ args, tests, result })
-            }
-            return result
-          },
-          err => {
-            timeoutUnsubscribe?.()
-            updateMaxTestDuration()
-            if (onEnd && !(err instanceof AbortErrorSilent)) {
-              onEnd({ args, tests, error: err })
-            }
-            return handleTestError(err, args, tests)
-          },
-        )
-      }
-
-      updateMaxTestDuration()
-
-      if (timeoutAbortController && Date.now() - timeStart > timeoutTime!) {
-        abortTimeout()
-        timeoutAbortController!.signal.throwIfAborted()
-      }
-
-      const result = normalizeTestResult(promiseOrResult, false)
-      if (onEnd) {
-        onEnd({ args, tests, result })
-      }
-      return result
-    } catch (err) {
-      updateMaxTestDuration()
-      if (err instanceof AbortErrorSilent) {
-        return
-      }
-      if (onEnd) {
-        onEnd({ args, tests, error: err })
-      }
-      return handleTestError(err, args, tests)
-    }
+    return testRunOnce(args, tests, testOptions, handleFirstError)
   }
 }

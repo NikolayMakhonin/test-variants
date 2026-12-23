@@ -1,10 +1,11 @@
 import { AbortControllerFast } from '@flemist/abort-controller-fast'
-import { combineAbortSignals, type Obj } from '@flemist/simple-utils'
+import { isPromiseLike, type Obj } from '@flemist/simple-utils'
 import { Pool } from '@flemist/time-limits'
 import { garbageCollect } from 'src/common/garbage-collect/garbageCollect'
 import type { VariantsIterator } from './iterator/types'
 import { createRunResult } from './run/createRunResult'
 import type { RunState } from './run/createRunState'
+import { handleModeChange } from './run/handleModeChange'
 import { resolveRunOptions } from './run/resolveRunOptions'
 import type { RunContext } from './run/RunContext'
 import { runIterationLoop } from './run/runIterationLoop'
@@ -34,68 +35,58 @@ export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
     parallel,
   } = optionsResolved
 
-  const abortControllerGlobal = new AbortControllerFast()
-  const abortControllerParallel = new AbortControllerFast()
-  const abortSignalGlobal = combineAbortSignals(
-    abortSignalExternal,
-    abortControllerGlobal.signal,
-  )
-  const abortSignalParallel = combineAbortSignals(
-    abortSignalGlobal,
-    abortControllerParallel.signal,
-  )
+  const abortController = new AbortControllerFast()
 
   const testOptions: TestVariantsState = {
-    abortSignal: abortSignalGlobal,
+    abortSignal: abortController.signal,
     timeController,
   }
-
-  const testOptionsParallel: TestVariantsState = {
-    abortSignal: abortSignalParallel,
-    timeController,
-  }
-
-  if (store) {
-    await store.replay({
-      testRun,
-      variantsIterator,
-      testOptions,
-      findBestErrorEnabled: !!findBestError,
-      state,
-      logOptions,
-      timeControllerInternal,
-    })
-  }
-
-  const pool = parallel <= 1 ? null : new Pool(parallel)
-
-  logStart(logOptions, state.startMemory)
 
   const runContext: RunContext<Args> = {
     options: optionsResolved,
     testRun,
     variantsIterator,
     testOptions,
-    testOptionsParallel,
-    abortControllerGlobal,
-    abortControllerParallel,
-    abortSignal: abortSignalParallel,
-    pool,
+    abortController,
+    pool: parallel <= 1 ? null : new Pool(parallel),
     state,
   }
 
-  logModeChange(runContext)
+  // The loop reads aborted twice per variant. With a signal of combineAbortSignals,
+  // which looks through its sources at every read, a variant took 51 ns longer
+  const unsubscribe = abortSignalExternal?.subscribe(reason => {
+    abortController.abort(reason)
+  })
 
   try {
-    await runIterationLoop(runContext)
-    abortSignalParallel.throwIfAborted()
-  } catch (error) {
-    abortControllerGlobal.abort(new AbortErrorSilent())
-    throw error
-  }
+    if (store) {
+      await store.replay({
+        testRun,
+        variantsIterator,
+        testOptions,
+        findBestErrorEnabled: !!findBestError,
+        state,
+        logOptions,
+        timeControllerInternal,
+      })
+    }
 
-  abortSignalGlobal.throwIfAborted()
-  abortControllerGlobal.abort(new AbortErrorSilent())
+    logStart(logOptions, state.startMemory)
+    abortController.signal.throwIfAborted()
+
+    const modeChangeResult = handleModeChange(runContext)
+    if (isPromiseLike(modeChangeResult)) {
+      await modeChangeResult
+    }
+    logModeChange(runContext)
+
+    await runIterationLoop(runContext)
+    abortController.signal.throwIfAborted()
+  } finally {
+    unsubscribe?.()
+    // Stops everything that the tests started and left running
+    abortController.abort(new AbortErrorSilent())
+  }
 
   logCompleted(runContext)
   await garbageCollect(1)

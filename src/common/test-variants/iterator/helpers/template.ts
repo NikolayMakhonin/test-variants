@@ -7,6 +7,26 @@ import type {
 } from '../types'
 import { findValueIndex } from 'src/common/test-variants/iterator/helpers/findValueIndex'
 
+/**
+ * Copies the templates and their arrays, but not the values in them.
+ * An extension of the copy should not change the arrays of the user,
+ * and the test should get exactly the values that the user gave
+ */
+export function cloneTemplates<Args extends Obj>(
+  templates: TestVariantsTemplates<Args>,
+): TestVariantsTemplates<Args> {
+  const result = { ...templates }
+  for (const argName in result) {
+    if (Object.prototype.hasOwnProperty.call(result, argName)) {
+      const template = result[argName]
+      if (typeof template !== 'function') {
+        result[argName] = template.slice()
+      }
+    }
+  }
+  return result
+}
+
 /** Extend template arg with extra value */
 function extendTemplateWithValue<Args extends Obj>(
   templates: TestVariantsTemplatesWithExtra<Args, any>,

@@ -122,9 +122,13 @@ function estimateCycleTime(
 export function logProgress(runContext: RunContext<any>): boolean {
   const { options, state } = runContext
   const { logOptions, timeControllerInternal } = options
-  const now = timeControllerInternal.now()
 
-  if (!logOptions.progress || now - state.prevLogTime < logOptions.progress) {
+  if (!logOptions.progress) {
+    return false
+  }
+
+  const now = timeControllerInternal.now()
+  if (now - state.prevLogTime < logOptions.progress) {
     return false
   }
 
