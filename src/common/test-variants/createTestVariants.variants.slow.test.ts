@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest'
 import { getRandomSeed } from '@flemist/simple-utils'
 import { testVariants } from './-test/variants'
-import { log } from 'src/common/helpers/log'
+import { log } from './-test/helpers/log'
 
 describe(
   'test-variants > createTestVariants variants',
@@ -44,6 +44,8 @@ describe(
         withLog: [false, true, null],
       })({
         limitTime,
+        // __getStressTestLogLast should give the messages of this run too, because they hold the args of a failed variant
+        log: { func: (_, message) => log(message) },
         getSeed: getRandomSeed,
         cycles: 1e9,
         findBestError: {

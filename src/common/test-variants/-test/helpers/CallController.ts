@@ -6,7 +6,7 @@ import {
 import { TimeControllerMock } from '@flemist/time-controller'
 import { delay, PromiseOrValue } from '@flemist/simple-utils'
 import { isLogEnabled } from '../log'
-import { log } from 'src/common/helpers/log'
+import { log } from './log'
 import type { TestFuncResult } from 'src/common/test-variants/run/types'
 import { ITERATIONS_ASYNC, ITERATIONS_SYNC } from '../constants'
 import { TestError } from '../helpers/TestError'

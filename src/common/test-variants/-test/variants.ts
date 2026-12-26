@@ -89,7 +89,7 @@ import { ErrorVariantController } from './helpers/ErrorVariantController'
 import { CallController } from './helpers/CallController'
 import { getParallelLimit } from './helpers/getParallelLimit'
 import { runWithTimeController } from './helpers/runWithTimeController'
-import { log } from 'src/common/helpers/log'
+import { log } from './helpers/log'
 import { getVariantArgs } from 'src/common/test-variants/-test/helpers/getVariantArgs'
 
 async function executeStressTest(options: StressTestArgs): Promise<void> {

@@ -56,6 +56,15 @@ describe('build', { timeout: 2 * 60 * 1000 }, () => {
     }
   })
 
+  it('cjs and esm code sets no global, as sideEffects of package.json promises', async () => {
+    const files = await readBuiltFiles(/\.(c?js|mjs)$/)
+    expect(files.size).toBeGreaterThanOrEqual(ENTRIES.length * 2)
+    const filesWithGlobals = Array.from(files)
+      .filter(([, code]) => /\bglobalThis\.[\w$]+\s*=(?!=)/.test(code))
+      .map(([file]) => file)
+    expect(filesWithGlobals).toEqual([])
+  })
+
   it('every entry has its declarations', async () => {
     for (let i = 0; i < ENTRIES.length; i++) {
       const text = await fs.promises.readFile(

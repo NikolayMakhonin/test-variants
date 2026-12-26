@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest'
 import { createTestVariants } from 'src/common/test-variants/createTestVariants'
 import {
   AbortControllerFast,
+  AbortError,
   type IAbortSignalFast,
 } from '@flemist/abort-controller-fast'
 import { waitMicrotasks } from '@flemist/simple-utils'
@@ -174,8 +175,9 @@ describe('README comprehensive', () => {
   // region Garbage collection
 
   it('GC_Iterations, GC_IterationsAsync, GC_Interval: each of them triggers garbage collection without the others', async () => {
-    // Before its end, the run waits for a macrotask only to let garbage be collected,
-    // so a macrotask queued before the run counts the tests before the first garbage collection
+    // The run waits for a macrotask at each garbage collection and once before its end.
+    // So a macrotask queued before the run counts the tests before the first garbage collection,
+    // or all tests when there was none
     async function countTestsBeforeGC(
       isAsync: boolean,
       options: TestVariantsRunOptions<{ a: number }>,
@@ -220,6 +222,17 @@ describe('README comprehensive', () => {
       GC_IterationsAsync: 3,
       GC_Interval: 4,
     })
+  })
+
+  it('the run lets waiting events run before its end, so that short runs in a row do not block them', async () => {
+    let isEventHandled = false
+    void waitMicrotasks().then(() => {
+      isEventHandled = true
+    })
+
+    await createTestVariants(() => {})({ a: [1] })({ log: false })
+
+    expect(isEventHandled).toBe(true)
   })
 
   // endregion
@@ -435,6 +448,19 @@ describe('README comprehensive', () => {
       testVariants({ a: [1, 2] })({ log: false, abortSignal }),
     ).rejects.toThrow('error')
     expect(subscriptions).toBe(0)
+  })
+
+  it('abortSignal: the signal of the tests aborts after the end of the run with an AbortError that says so', async () => {
+    let abortSignal!: IAbortSignalFast
+    const testVariants = createTestVariants((_: { a: number }, options) => {
+      abortSignal = options.abortSignal
+    })
+
+    await testVariants({ a: [1] })({ log: false })
+
+    expect(abortSignal.aborted).toBe(true)
+    expect(abortSignal.reason).toBeInstanceOf(AbortError)
+    expect(abortSignal.reason.message).toBe('[test-variants] the run has ended')
   })
 
   // endregion

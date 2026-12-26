@@ -1,4 +1,4 @@
-import { garbageCollect } from 'src/common/garbage-collect/garbageCollect'
+import { waitMicrotasks } from '@flemist/simple-utils'
 import type { RunContext } from './RunContext'
 
 /** Check if GC should be triggered */
@@ -29,5 +29,8 @@ export async function triggerGC(runContext: RunContext<any>): Promise<void> {
   state.prevGcIterations = state.iterations
   state.prevGcIterationsAsync = state.iterationsAsync
   state.prevGcTime = options.timeControllerInternal.now()
-  await garbageCollect(1)
+  // Timers and other events can run during this wait. Without it, failed async tests would also fill the memory
+  // in Node.js 20.0.0, which keeps every promise that rejects before it gets a handler, until no microtasks are left
+  // see: https://github.com/nodejs/node/blob/v20.0.0/lib/internal/process/promises.js#L160
+  await waitMicrotasks()
 }

@@ -3,11 +3,7 @@ import { formatAny } from '@flemist/simple-utils'
 const LOG_LAST_MAX = 1000
 const logLast: string[] = []
 
-export function formatValue(value: unknown): string {
-  return formatAny(value, { maxDepth: 3, maxItems: 20 })
-}
-
-export function formatObject(obj: unknown): string {
+function formatObject(obj: unknown): string {
   return formatAny(obj, { pretty: true, maxDepth: 5, maxItems: 50 })
 }
 
@@ -22,7 +18,7 @@ export function log(...args: unknown[]): void {
   console.log(message)
 }
 
-export function getLogLast(): string {
+function getLogLast(): string {
   return logLast.join('\n')
 }
 
@@ -30,7 +26,7 @@ export function resetLog(): void {
   logLast.length = 0
 }
 
-// Test-only, for stress test log retrieval
+// For the retrieval of the log of a stress test
 ;(
   globalThis as { __getStressTestLogLast?: typeof getLogLast }
 ).__getStressTestLogLast = getLogLast

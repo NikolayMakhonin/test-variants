@@ -4,15 +4,14 @@ import type {
   TestVariantsLogOptions,
   TestVariantsLogType,
 } from 'src/common/test-variants/types'
-import { log } from 'src/common/helpers/log'
 import { formatAny, type RequiredNonNullable } from '@flemist/simple-utils'
 
-/** Default log function - outputs using log helper */
+/** Default log function */
 const logFuncDefault: TestVariantsLogFunc = (
   _type: TestVariantsLogType,
   message: string,
 ): void => {
-  log(message)
+  console.log(message)
 }
 
 /** Default format function */

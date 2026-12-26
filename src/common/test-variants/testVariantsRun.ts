@@ -1,7 +1,6 @@
-import { AbortControllerFast } from '@flemist/abort-controller-fast'
-import { isPromiseLike, type Obj } from '@flemist/simple-utils'
+import { AbortControllerFast, AbortError } from '@flemist/abort-controller-fast'
+import { isPromiseLike, waitMicrotasks, type Obj } from '@flemist/simple-utils'
 import { Pool } from '@flemist/time-limits'
-import { garbageCollect } from 'src/common/garbage-collect/garbageCollect'
 import type { VariantsIterator } from './iterator/types'
 import { createRunResult } from './run/createRunResult'
 import type { RunState } from './run/createRunState'
@@ -15,7 +14,6 @@ import type {
   TestVariantsRunOptionsInternal,
 } from './run/types'
 import type { TestVariantsState, TestVariantsResult } from './types'
-import { AbortErrorSilent } from 'src/common/test-variants/run/AbortErrorSilent'
 
 export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
   testRun: TestVariantsTestRun<Args>,
@@ -85,11 +83,13 @@ export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
   } finally {
     unsubscribe?.()
     // Stops everything that the tests started and left running
-    abortController.abort(new AbortErrorSilent())
+    abortController.abort(new AbortError('[test-variants] the run has ended'))
   }
 
   logCompleted(runContext)
-  await garbageCollect(1)
+  // This wait ends in a later macrotask, so timers and other events can run before it ends. Without it,
+  // short runs of sync tests in a row would block them until the last run ends
+  await waitMicrotasks()
 
   return createRunResult(state, variantsIterator, dontThrowIfError)
 }

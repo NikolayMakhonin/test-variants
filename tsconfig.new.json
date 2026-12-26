@@ -23,5 +23,8 @@
     //   accepts every key in both forms
   },
   // Must match FILES of eslint.config.new.mjs: the rules of ESLint that need type information take it from this config
-  "include": []
+  "include": [
+    "./src/common/test-variants/log/getMemoryUsage.*",
+    "./src/common/test-variants/iterator/helpers/findValueIndex.*"
+  ]
 }

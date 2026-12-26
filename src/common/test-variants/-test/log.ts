@@ -1,7 +1,7 @@
-import { resetLog } from 'src/common/helpers/log'
+import { resetLog } from './helpers/log'
 import { isPromiseLike } from '@flemist/simple-utils'
 
-export let logEnabled = false
+let logEnabled = false
 
 export function isLogEnabled() {
   return logEnabled
