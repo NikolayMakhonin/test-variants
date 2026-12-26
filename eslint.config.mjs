@@ -1,38 +1,34 @@
 import js from '@eslint/js'
 import ts from 'typescript-eslint'
-import prettierConfig from 'eslint-config-prettier'
+import prettierRecommended from 'eslint-plugin-prettier/recommended'
 import jsoncPlugin from 'eslint-plugin-jsonc'
 import globals from 'globals'
-import { FlatCompat } from '@eslint/eslintrc'
 import { includeIgnoreFile } from '@eslint/compat'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import newConfig from './eslint.config.new.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const gitIgnorePath = path.resolve(__dirname, '.gitignore')
 const eslintIgnorePath = path.resolve(__dirname, 'eslintignore')
 
-const compat = new FlatCompat({
-  baseDirectory: __dirname,
-})
-
 export default ts.config([
+  // ESLint reads no .gitignore by itself, and the files that git ignores are no code of the project
   includeIgnoreFile(gitIgnorePath),
+  // The files that ESLint skips beyond those of .gitignore, such as temporary folders inside src
   includeIgnoreFile(eslintIgnorePath),
 
   js.configs.recommended,
-  prettierConfig,
+  prettierRecommended,
 
-  ...compat.extends('plugin:prettier/recommended', 'plugin:jsonc/prettier'),
+  ...jsoncPlugin.configs['flat/base'],
 
   {
     languageOptions: {
-      ecmaVersion: 2020,
-      sourceType: 'module',
-      parserOptions: {
-        extraFileExtensions: ['.svelte'],
-      },
+      // The code of the project runs in browsers and in Node.js.
+      // With their globals, no-global-assign rejects an assignment to one of them, such as document = null.
+      // In JavaScript files, no-undef accepts a read of them
       globals: {
         ...globals.browser,
         ...globals.node,
@@ -40,84 +36,28 @@ export default ts.config([
     },
 
     rules: {
-      semi: ['error', 'never'],
-      'comma-dangle': ['error', 'always-multiline'],
+      // The eslint --fix of lint-staged in package.json formats the staged files at a commit.
+      // So a formatting difference needs no error to stay out of the commits
       'prettier/prettier': 'warn',
-      'no-unsafe-finally': 'off',
-      'prefer-rest-params': 'off',
-      'no-constant-condition': 'off',
-      'prefer-const': 'warn',
-      'no-control-regex': 'warn',
-      'no-useless-escape': 'warn',
-      'no-empty-pattern': 'off',
-      'no-constant-binary-expression': 'off',
+      // typescript-eslint turns this rule on for TypeScript files alone, as an error.
+      // A let that is never assigned again tells the reader that the value changes
+      'prefer-const': 'error',
     },
   },
 
   {
-    files: ['**/*.cjs', '**/*.mjs', '**/*.js'],
-    rules: {
-      '@/no-var-requires': 'off',
-    },
-  },
-
-  {
-    files: ['**/*.ts', '**/*.tsx'],
+    files: ['**/*.ts'],
     extends: ts.configs.recommended,
     // docs: https://typescript-eslint.io/rules/
     rules: {
-      '@/semi': ['error', 'never'],
-      '@/comma-dangle': [
-        'error',
-        {
-          functions: 'always-multiline',
-          imports: 'always-multiline',
-          exports: 'always-multiline',
-          objects: 'always-multiline',
-          arrays: 'always-multiline',
-        },
-      ],
+      // 60 places of the code use any, which ai/project/base/docs/rules/code/TypeScript/rules/lib.md
+      // allows exclusively where no other type fits. Which of them need another type is not sorted out yet
       '@typescript-eslint/no-explicit-any': 'off',
+      // 26 names are declared and never used, 2 of them in the library and 24 in the tests.
+      // Which of them are leftovers, and which belong to code that is not finished, is not sorted out yet
       '@typescript-eslint/no-unused-vars': 'off',
-      '@typescript-eslint/no-empty-function': 'off',
-      '@typescript-eslint/no-inferrable-types': 'off',
-      '@typescript-eslint/ban-ts-comment': 'off',
-      '@typescript-eslint/no-this-alias': 'off',
-      '@typescript-eslint/prefer-as-const': 'off',
-      '@typescript-eslint/ban-types': 'off',
-      '@typescript-eslint/no-empty-object-type': 'off',
     },
   },
 
-  {
-    files: [
-      '**/*.test.*',
-      '**/*.perf.*',
-      '**/*.chrome.*',
-      '**/*.api.*',
-      '**/*.e2e.*',
-      '**/*.config.*',
-      '**/*.*.*',
-    ],
-    rules: {
-      '@/no-unused-vars': 'off',
-    },
-  },
-
-  {
-    files: ['**/*.json', '**/*.json5', '**/*.jsonc'],
-    plugins: {
-      jsonc: jsoncPlugin,
-    },
-    languageOptions: {
-      parser: jsoncPlugin,
-    },
-  },
-
-  {
-    files: ['**/-dev/**'],
-    rules: {
-      '@/no-unused-vars': 'off',
-    },
-  },
+  ...newConfig,
 ])

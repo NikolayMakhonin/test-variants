@@ -15,7 +15,7 @@ describe('README comprehensive node', () => {
     const path = await import('path')
     const testDir = path.join(
       process.cwd(),
-      'tmp/test/readme-comprehensive/save-replay',
+      `-tmp/-test/readme-comprehensive/save-replay/${process.pid}`,
     )
 
     // Clean up before test
@@ -71,7 +71,7 @@ describe('README comprehensive node', () => {
     const path = await import('path')
     const testDir = path.join(
       process.cwd(),
-      'tmp/test/readme-comprehensive/attempts',
+      `-tmp/-test/readme-comprehensive/attempts/${process.pid}`,
     )
 
     await fs.rm(testDir, { recursive: true, force: true })
@@ -120,7 +120,7 @@ describe('README comprehensive node', () => {
     const path = await import('path')
     const testDir = path.join(
       process.cwd(),
-      'tmp/test/readme-comprehensive/custom-serialization',
+      `-tmp/-test/readme-comprehensive/custom-serialization/${process.pid}`,
     )
 
     await fs.rm(testDir, { recursive: true, force: true })
@@ -197,7 +197,7 @@ describe('README comprehensive node', () => {
     const path = await import('path')
     const testDir = path.join(
       process.cwd(),
-      'tmp/test/readme-comprehensive/custom-path',
+      `-tmp/-test/readme-comprehensive/custom-path/${process.pid}`,
     )
 
     await fs.rm(testDir, { recursive: true, force: true })
@@ -227,7 +227,7 @@ describe('README comprehensive node', () => {
     const path = await import('path')
     const testDir = path.join(
       process.cwd(),
-      'tmp/test/readme-comprehensive/use-to-find-best',
+      `-tmp/-test/readme-comprehensive/use-to-find-best/${process.pid}`,
     )
 
     await fs.rm(testDir, { recursive: true, force: true })

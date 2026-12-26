@@ -23,9 +23,10 @@ import {
 } from 'src/common/test-variants/log/format'
 
 /** Node.js implementation of SaveErrorVariantsStore using file system */
-class SaveErrorVariantsStoreNode<Args extends Obj, SavedArgs = Args>
-  implements SaveErrorVariantsStore<Args>
-{
+class SaveErrorVariantsStoreNode<
+  Args extends Obj,
+  SavedArgs = Args,
+> implements SaveErrorVariantsStore<Args> {
   private readonly options: SaveErrorVariantsOptions<Args, SavedArgs>
   private readonly filePath: string
 

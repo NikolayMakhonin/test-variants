@@ -2,8 +2,6 @@ import { describe, it } from 'vitest'
 import { getRandomSeed } from '@flemist/simple-utils'
 import { testVariants } from './-test/variants'
 
-// Manual test file for human usage only
-
 describe(
   'test-variants > createTestVariants variants endless',
   { timeout: 7 * 24 * 60 * 60 * 1000 },

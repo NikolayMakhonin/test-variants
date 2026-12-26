@@ -14,7 +14,7 @@ describe('test-variants > million of Promise reject', () => {
     // })
 
     await createTestVariants(
-      async ({}: {
+      async (_args: {
         a: number
         b: number
         c: number
@@ -24,7 +24,7 @@ describe('test-variants > million of Promise reject', () => {
         g: number
       }) => {
         await Promise.resolve({
-          then(resolve, reject) {
+          then(_resolve: unknown, reject: (error: unknown) => void) {
             reject('err')
           },
         }).then(

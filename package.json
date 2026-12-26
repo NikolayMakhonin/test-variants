@@ -42,16 +42,12 @@
       "default": "./src/common/index.ts"
     }
   },
-  "packageManager": "pnpm@10.18.3",
   "engines": {
     "node": ">=20"
   },
   "lint-staged": {
-    "*.{js,cjs,mjs,ts,cts,mts,svelte,json,json5,jsonc}": [
+    "*.{js,cjs,mjs,ts,cts,mts,json,json5,jsonc}": [
       "eslint --fix"
-    ],
-    "*.{css,pcss,html,svelte}": [
-      "stylelint --fix --allow-empty-input"
     ]
   },
   "repository": {
@@ -79,7 +75,7 @@
   },
   "scripts": {
     "========================= install =========================": "",
-    "_prepublishOnly": "run-p audit lint build test:all",
+    "_prepublishOnly": "run-p audit lint build test",
     "prepare": "node .husky/install.mjs",
     "install:playwright": "pnpm exec playwright install --with-deps",
     "========================= deploy =========================": "",
@@ -88,6 +84,7 @@
     "audit": "pnpm audit --prod",
     "lint:es": "eslint .",
     "lint:es:fix": "eslint --fix .",
+    "lint:fallow": "fallow",
     "lint": "run-p lint:es",
     "lint:fix": "run-s lint:es:fix",
     "lint-staged": "lint-staged",
@@ -95,9 +92,10 @@
     "check": "run-p audit check:types lint",
     "========================= test =========================": "",
     "test:node": "vitest --run --config vite.projects.ts --project node --bail 3",
-    "test:browser": "vitest --run --config vite.projects.ts --project browser --bail 3",
-    "test:chrome": "vitest --run --config vite.projects.ts --project browser --browser chromium --bail 3",
-    "test:all": "vitest --run --config vite.projects.ts --bail 3",
+    "test:browser": "run-s test:chromium test:firefox test:webkit",
+    "test:chromium": "vitest --run --config vite.projects.ts --project browser --browser chromium --bail 3",
+    "test:firefox": "vitest --run --config vite.projects.ts --project browser --browser firefox --bail 3",
+    "test:webkit": "vitest --run --config vite.projects.ts --project browser --browser webkit --bail 3",
     "test": "run-s test:node test:browser",
     "========================= dev =========================": "",
     "kill-node": "taskkill /F /IM node.exe",
@@ -110,42 +108,38 @@
     "dep:fix": "tsx tools/dep-fix.ts"
   },
   "devDependencies": {
-    "@eslint/compat": "1.2.4",
-    "@eslint/eslintrc": "3.2.0",
-    "@eslint/js": "9.17.0",
-    "@flemist/copy-glob-flat": "0.0.5",
-    "@flemist/mcp-project-tools": "3.0.20",
-    "@flemist/test-utils": "1.0.2",
-    "@types/eslint": "9.6.1",
+    "@eslint/compat": "2.1.1",
+    "@eslint/js": "10.0.1",
+    "@flemist/simple-utils-local": "file:./tmp/modules/simple-utils",
     "@types/node": "22.12.0",
-    "@typescript-eslint/eslint-plugin": "8.19.0",
-    "@typescript-eslint/parser": "8.19.0",
-    "@vitest/browser": "3.2.4",
-    "@vitest/coverage-v8": "3.2.4",
-    "eslint": "9.17.0",
-    "eslint-config-prettier": "9.1.0",
-    "eslint-plugin-jsonc": "2.18.2",
-    "eslint-plugin-prettier": "5.2.1",
+    "@typescript/native": "npm:typescript@7.0.2",
+    "@vitest/browser": "4.1.7",
+    "@vitest/browser-playwright": "4.1.7",
+    "@vitest/coverage-v8": "4.1.7",
+    "eslint": "10.14.0",
+    "eslint-config-prettier": "10.1.8",
+    "eslint-plugin-jsonc": "3.4.2",
+    "eslint-plugin-prettier": "5.5.7",
+    "eslint-plugin-sonarjs": "4.2.2",
+    "fallow": "3.42.0",
     "globals": "16.0.0",
     "husky": "9.1.7",
     "lint-staged": "15.3.0",
-    "npm-run-all": "4.1.5",
+    "npm-run-all2": "8.0.4",
     "playwright": "1.57.0",
-    "prettier": "3.4.2",
-    "rdtsc": "5.0.7",
-    "shx": "0.3.4",
-    "tsx": "4.19.3",
-    "typescript": "5.7.2",
-    "typescript-eslint": "8.19.0",
-    "vite": "6.4.1",
+    "prettier": "3.9.10",
+    "rdtsc": "6.0.1",
+    "tsx": "4.22.3",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "typescript-eslint": "8.72.1",
+    "vite": "8.0.14",
     "vite-plugin-dts": "4.5.4",
-    "vitest": "3.2.4"
+    "vitest": "4.1.7"
   },
   "dependencies": {
     "@flemist/abort-controller-fast": "^1.0.0",
     "@flemist/simple-utils": "^2.2.2",
     "@flemist/time-controller": "^1.0.4",
-    "@flemist/time-limits": "^2.0.4",
-    "tslib": ">=2.8.1"
+    "@flemist/time-limits": "^2.0.4"
   }
 }

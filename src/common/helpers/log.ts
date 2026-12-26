@@ -31,4 +31,6 @@ export function resetLog(): void {
 }
 
 // Test-only, for stress test log retrieval
-globalThis.__getStressTestLogLast = getLogLast
+;(
+  globalThis as { __getStressTestLogLast?: typeof getLogLast }
+).__getStressTestLogLast = getLogLast

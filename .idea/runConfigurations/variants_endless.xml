@@ -5,7 +5,7 @@
     <working-dir value="$PROJECT_DIR$" />
     <envs />
     <scope-kind value="TEST_FILE" />
-    <test-file value="$PROJECT_DIR$/src/common/test-variants/createTestVariants.variants.manual.ts" />
+    <test-file value="$PROJECT_DIR$/src/common/test-variants/createTestVariants.stress.node.ts" />
     <method v="2" />
   </configuration>
 </component>

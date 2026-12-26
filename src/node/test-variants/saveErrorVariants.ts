@@ -13,7 +13,7 @@ export async function readErrorVariantFiles(dir: string): Promise<string[]> {
     files = await fs.promises.readdir(dir)
   } catch (err) {
     // The directory appears with the first saved variant
-    if (err.code === 'ENOENT') {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
       return []
     }
     throw err

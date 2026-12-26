@@ -96,8 +96,7 @@ export type TestVariantsTemplateFunc<Args extends Obj, Value> = (
 ) => readonly Value[]
 
 export type TestVariantsTemplate<Args extends Obj, Value> =
-  | TestVariantsTemplateValues<Value>
-  | TestVariantsTemplateFunc<Args, Value>
+  TestVariantsTemplateValues<Value> | TestVariantsTemplateFunc<Args, Value>
 
 export type ArgName<Args extends Obj> = Extract<keyof Args, string>
 

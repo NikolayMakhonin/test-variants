@@ -16,7 +16,7 @@ import {
 import { logOptionsDisabled } from 'src/common/test-variants/log/logOptions'
 import { TimeControllerStalled } from 'src/common/test-variants/-test/helpers/TimeControllerStalled'
 
-const TEST_DIR = path.join(process.cwd(), '-tmp', '-test', 'saveErrorVariants')
+const TEST_DIR = path.resolve(`-tmp/-test/saveErrorVariants/${process.pid}`)
 
 async function cleanTestDir() {
   await fs.promises.rm(TEST_DIR, { recursive: true, force: true })

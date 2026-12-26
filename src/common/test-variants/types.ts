@@ -57,9 +57,7 @@ export type RandomModeConfig = BaseModeConfig & {
 
 /** Mode configuration for iteration phase */
 export type ModeConfig =
-  | ForwardModeConfig
-  | BackwardModeConfig
-  | RandomModeConfig
+  ForwardModeConfig | BackwardModeConfig | RandomModeConfig
 
 export type ModeType = ModeConfig['mode']
 
@@ -148,8 +146,7 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
   attemptsPerVariant?: null | number
   /** Custom file path generator; returns path relative to dir, or absolute path; null - use default path */
   getFilePath?:
-    | null
-    | ((options: GenerateErrorVariantFilePathOptions) => string | null)
+    null | ((options: GenerateErrorVariantFilePathOptions) => string | null)
   /** Transform args before JSON serialization */
   argsToJson?: null | ((args: ArgsWithSeed<Args>) => string | SavedArgs)
   /** Transform parsed JSON back to args */

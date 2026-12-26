@@ -1,10 +1,10 @@
 // @ai ChatGPT
-// TODO: use pool from @flemist/time-limits to limit concurrent fetches
+// TODO: use pool from @flemist/simple-utils to limit concurrent fetches
 // TODO: extract to separate CLI module
 
 import * as fs from 'fs'
 import * as path from 'path'
-// import { pool } from '@flemist/time-limits'
+// import { pool } from '@flemist/simple-utils'
 
 type Options = {
   maxAgeDays: number
@@ -12,75 +12,61 @@ type Options = {
 }
 
 type PackageJson = {
-  dependencies?: Record<string, string>
-  devDependencies?: Record<string, string>
-  peerDependencies?: Record<string, string>
-  optionalDependencies?: Record<string, string>
+  dependencies?: null | Record<string, string>
+  devDependencies?: null | Record<string, string>
+  peerDependencies?: null | Record<string, string>
+  optionalDependencies?: null | Record<string, string>
   [key: string]: unknown
 }
 
-type NpmMeta = {
+type NpmMetadata = {
   time: Record<string, string>
 }
 
-type FixedDeps = Record<string, string>
+type FixedDependencies = Record<string, string>
 
-const PKG_PATH: string = path.join(process.cwd(), 'package.json')
-const debug = true
+const PACKAGE_JSON_PATH: string = path.join(process.cwd(), 'package.json')
+const WORKSPACE_PATH: string = path.join(process.cwd(), 'pnpm-workspace.yaml')
 
-function log(...args: unknown[]): void {
-  if (!debug) {
-    return
+function parseArguments(): Options {
+  const [daysArgument, flag] = process.argv.slice(2)
+  const maxAgeDays = daysArgument == null ? 365 : Number(daysArgument)
+  if (!(Number.isFinite(maxAgeDays) && maxAgeDays >= 0)) {
+    throw new Error(
+      `[dep-fix][parseArguments] the number of days (${daysArgument}) must be a number of 0 or more`,
+    )
   }
-  console.log(...args)
-}
-
-function parseArgs(): Options {
-  const [daysArg, flag] = process.argv.slice(2)
-  const maxAgeDays = Number(daysArg) || 365
+  if (flag != null && flag !== 'all') {
+    throw new Error(
+      `[dep-fix][parseArguments] the second argument (${flag}) can be exclusively all`,
+    )
+  }
   const updateAll = flag === 'all'
-  if (debug) {
-    log('Args parsed:', { maxAgeDays, updateAll })
-  }
+  console.log(
+    `[dep-fix][parseArguments] options of the run; maxAgeDays: ${maxAgeDays}; updateAll: ${updateAll}`,
+  )
   return { maxAgeDays, updateAll }
 }
 
 async function readJson(filePath: string): Promise<PackageJson> {
-  if (debug) {
-    log('Reading JSON:', filePath)
-  }
   const text = await fs.promises.readFile(filePath, 'utf8')
-  const data = JSON.parse(text) as PackageJson
-  if (debug) {
-    log('Read JSON complete:', Object.keys(data))
-  }
-  return data
+  return JSON.parse(text) as PackageJson
 }
 
 async function writeJson(filePath: string, data: PackageJson): Promise<void> {
-  if (debug) {
-    log('Writing JSON:', filePath)
-  }
-  const text = JSON.stringify(data, null, 2)
+  const text = JSON.stringify(data, null, 2) + '\n'
   await fs.promises.writeFile(filePath, text)
-  if (debug) {
-    log('Write complete')
-  }
 }
 
-async function fetchMeta(name: string): Promise<NpmMeta> {
-  if (debug) {
-    log('Fetching meta for', name)
+async function fetchMetadata(name: string): Promise<NpmMetadata> {
+  const response = await fetch(`https://registry.npmjs.org/${name}`)
+  if (!response.ok) {
+    throw new Error(
+      `[dep-fix][fetchMetadata] the registry returned status ${response.status} ${response.statusText}` +
+        ` for package (${name})`,
+    )
   }
-  const res = await fetch(`https://registry.npmjs.org/${name}`)
-  if (!res.ok) {
-    throw new Error(`${name}: ${res.status} ${res.statusText}`)
-  }
-  const meta = (await res.json()) as NpmMeta
-  if (debug) {
-    log('Fetched meta keys for', name, Object.keys(meta.time).length)
-  }
-  return meta
+  return (await response.json()) as NpmMetadata
 }
 
 function isOlderThan(date: string, days: number): boolean {
@@ -88,180 +74,203 @@ function isOlderThan(date: string, days: number): boolean {
 }
 
 function isStableVersion(version: string): boolean {
-  // any version with '-' after digits is pre-release
-  const hasDash = version.includes('-')
-  if (debug && hasDash) {
-    log('Skipping pre-release version:', version)
-  }
-  return !hasDash
+  // A pre-release has a part after a dash, such as 1.0.0-beta.1
+  return !version.includes('-')
 }
 
-function latestOlderThan(meta: NpmMeta, days: number): null | string {
-  if (debug) {
-    log('Selecting latest stable older than', days, 'days')
-  }
-  const entries = Object.entries(meta.time)
-  const filtered: [string, number][] = []
-  let minTimestamp = Infinity
-  let maxTimestamp = 0
-
-  for (let i = 0, len = entries.length; i < len; i++) {
-    const [version, date] = entries[i]
-    if (version === 'created' || version === 'modified') {
-      continue
-    }
-    if (!isStableVersion(version)) {
-      continue
-    }
-    const versionTimestamp = new Date(date).getTime()
-    if (versionTimestamp < minTimestamp) {
-      minTimestamp = versionTimestamp
-    }
-    if (versionTimestamp > maxTimestamp) {
-      maxTimestamp = versionTimestamp
-    }
-    if (versionTimestamp < Date.now() - days * 86_400_000) {
-      filtered.push([version, versionTimestamp])
+function latestOlderThan(metadata: NpmMetadata, days: number): null | string {
+  let latest: null | string = null
+  const versions = Object.keys(metadata.time)
+  for (let i = 0, len = versions.length; i < len; i++) {
+    const version = versions[i]
+    if (
+      version !== 'created' &&
+      version !== 'modified' &&
+      isStableVersion(version) &&
+      isOlderThan(metadata.time[version], days) &&
+      (latest == null || compareVersions(version, latest) > 0)
+    ) {
+      latest = version
     }
   }
-
-  if (debug) {
-    log('Version date range:', {
-      earliest: new Date(minTimestamp).toISOString(),
-      latest: new Date(maxTimestamp).toISOString(),
-    })
-  }
-
-  if (!filtered.length) {
-    if (debug) {
-      log('No stable versions older than', days, 'days')
-    }
-    return null
-  }
-
-  filtered.sort((a, b) => b[1] - a[1])
-  const selected = filtered[0][0]
-  if (debug) {
-    log('Selected older stable version:', selected)
-  }
-  return selected
+  return latest
 }
 
-async function fixDepsGroup(
-  deps: Record<string, string>,
+/**
+ * Compares two stable versions by their numbers, part by part,
+ * because a comparison of the texts puts 1.10.0 below 1.9.0
+ */
+function compareVersions(a: string, b: string): -1 | 0 | 1 {
+  const partsA = a.split('.')
+  const partsB = b.split('.')
+  for (let i = 0; i < 3; i++) {
+    const numberA = Number(partsA[i])
+    const numberB = Number(partsB[i])
+    if (numberA !== numberB) {
+      return numberA > numberB ? 1 : -1
+    }
+  }
+  return 0
+}
+
+async function fixDependenciesGroup(
+  dependencies: Record<string, string>,
   options: Options,
-  groupName: string,
-): Promise<FixedDeps> {
-  if (debug) {
-    log(`Fixing ${groupName}:`, Object.keys(deps))
-  }
-  const fixed: FixedDeps = {}
-  const keys = Object.keys(deps)
+  exclusions: string[],
+): Promise<FixedDependencies> {
+  const fixed: FixedDependencies = {}
+  const keys = Object.keys(dependencies)
 
   for (let i = 0, len = keys.length; i < len; i++) {
     const name = keys[i]
-    const verRaw = deps[name]
-    const current = verRaw.replace(/^[^\d]*/, '')
-    if (debug) {
-      log(`Processing ${groupName} ${name}@${current}`)
+    const versionSpec = dependencies[name]
+    // An alias installs another package under the name, such as npm:typescript@7.0.2 under @typescript/native
+    const alias = /^npm:(.+)@([^@]+)$/.exec(versionSpec)
+    const packageName = alias ? alias[1] : name
+    if (isExcludedFromAge(packageName, exclusions)) {
+      console.log(
+        `[dep-fix][fixDependenciesGroup] ${packageName} is in minimumReleaseAgeExclude` +
+          ' of pnpm-workspace.yaml, so it keeps its version',
+      )
+      continue
     }
-    const meta = await fetchMeta(name)
-    const time = meta.time
-    const currentTime = time?.[current]
+    const current = (alias ? alias[2] : versionSpec).replace(/^[^\d]*/, '')
+    const metadata = await fetchMetadata(packageName)
+    const dateRelease = metadata.time[current]
 
     const isTooNew =
-      !currentTime || !isOlderThan(currentTime, options.maxAgeDays)
-    const needs = options.updateAll || isTooNew
-    if (!needs) {
-      if (debug) {
-        log('No update needed for', name)
-      }
+      dateRelease == null || !isOlderThan(dateRelease, options.maxAgeDays)
+    const isUpdateNeeded = options.updateAll || isTooNew
+    if (!isUpdateNeeded) {
+      console.log(
+        `[dep-fix][fixDependenciesGroup] ${name}@${current} was released` +
+          ` ${options.maxAgeDays} or more days ago, so it keeps its version`,
+      )
       continue
     }
 
-    const latest = latestOlderThan(meta, options.maxAgeDays)
-    if (latest) {
-      fixed[name] = `${latest}`
-      if (debug) {
-        log('Will fix', name, '→', latest)
-      }
+    const latest = latestOlderThan(metadata, options.maxAgeDays)
+    if (latest != null) {
+      fixed[name] = alias ? `npm:${packageName}@${latest}` : latest
+      console.log(
+        `[dep-fix][fixDependenciesGroup] ${name}: ${current} → ${latest}`,
+      )
     } else {
-      const allStable = Object.keys(time)
-        .filter(v => v !== 'created' && v !== 'modified' && isStableVersion(v))
-        .sort(
-          (a, b) => new Date(time[b]).getTime() - new Date(time[a]).getTime(),
-        )
-      const newest = allStable[0]
-      if (debug) {
-        log(
-          'No suitable stable version found for',
-          name,
-          '| Newest stable available:',
-          newest,
-          time[newest],
-        )
-      }
+      console.log(
+        `[dep-fix][fixDependenciesGroup] no stable version of ${name} was released` +
+          ` ${options.maxAgeDays} or more days ago`,
+      )
     }
   }
 
-  if (debug) {
-    log(`Finished ${groupName}. Fixed:`, fixed)
-  }
   return fixed
 }
 
 async function main(): Promise<void> {
-  const start = Date.now()
-  if (debug) {
-    log('--- dep-fix started ---', new Date(start).toISOString())
-  }
+  const options = parseArguments()
+  const packageJson = await readJson(PACKAGE_JSON_PATH)
+  const exclusions = await readAgeExclusions()
 
-  const options = parseArgs()
-  const pkg = await readJson(PKG_PATH)
-
-  const allGroups: Record<string, Record<string, string>> = {
-    dependencies: pkg.dependencies || {},
-    devDependencies: pkg.devDependencies || {},
-    peerDependencies: pkg.peerDependencies || {},
-    optionalDependencies: pkg.optionalDependencies || {},
-  }
-
-  const totalFixed: Record<string, FixedDeps> = {}
-  for (const [group, deps] of Object.entries(allGroups)) {
-    if (!Object.keys(deps).length) {
+  // peerDependencies hold the ranges that the users of the package must satisfy,
+  // never a version that this project installs, so the script leaves them as they are
+  const groups = [
+    'dependencies',
+    'devDependencies',
+    'optionalDependencies',
+  ] as const
+  const totalFixed: Record<string, FixedDependencies> = {}
+  let changed = false
+  for (let i = 0, len = groups.length; i < len; i++) {
+    const group = groups[i]
+    const dependencies = packageJson[group]
+    if (dependencies == null) {
       continue
     }
-    totalFixed[group] = await fixDepsGroup(deps, options, group)
-  }
-
-  let changed = false
-  for (const [group, fixed] of Object.entries(totalFixed)) {
+    const fixed = await fixDependenciesGroup(dependencies, options, exclusions)
     if (Object.keys(fixed).length) {
-      ;(pkg as any)[group] = { ...(pkg as any)[group], ...fixed }
+      packageJson[group] = { ...dependencies, ...fixed }
+      totalFixed[group] = fixed
       changed = true
     }
   }
 
   if (changed) {
-    await writeJson(PKG_PATH, pkg)
-    log('Dependencies fixed:', totalFixed)
+    await writeJson(PACKAGE_JSON_PATH, packageJson)
+    console.log(
+      '[dep-fix][main] package.json updated' +
+        `\nchanges: ${JSON.stringify(totalFixed, null, 2)}\n`,
+    )
   } else {
-    log('No dependencies need fixing')
-  }
-
-  const end = Date.now()
-  if (debug) {
-    log(
-      '--- dep-fix finished ---',
-      new Date(end).toISOString(),
-      '| Duration:',
-      end - start,
-      'ms',
+    console.log(
+      '[dep-fix][main] package.json unchanged, no dependency needs a change',
     )
   }
 }
 
-main().catch((err: Error) => {
-  console.error('Error:', err.message)
+/**
+ * Reads the patterns of minimumReleaseAgeExclude of pnpm-workspace.yaml,
+ * the packages that pnpm installs at their newest versions at once,
+ * so that the script leaves them as they are
+ */
+async function readAgeExclusions(): Promise<string[]> {
+  const text = await fs.promises.readFile(WORKSPACE_PATH, 'utf8')
+  const lines = text.split(/\r?\n/)
+  const index = lines.findIndex(o => o.startsWith('minimumReleaseAgeExclude:'))
+  if (index < 0) {
+    return []
+  }
+  if (lines[index] !== 'minimumReleaseAgeExclude:') {
+    throw new Error(
+      `[dep-fix][readAgeExclusions] minimumReleaseAgeExclude of ${WORKSPACE_PATH}` +
+        ' must be a list with one pattern on each line',
+    )
+  }
+  const exclusions: string[] = []
+  for (let i = index + 1, len = lines.length; i < len; i++) {
+    if (/^\s*#/.test(lines[i])) {
+      continue
+    }
+    const match = /^\s+- (.+)$/.exec(lines[i])
+    if (!match) {
+      break
+    }
+    exclusions.push(match[1].trim().replace(/^'(.*)'$|^"(.*)"$/, '$1$2'))
+  }
+  return exclusions
+}
+
+/**
+ * Whether a pattern of minimumReleaseAgeExclude matches the name of a package.
+ * A pattern is a name, or a name with * for any text, such as @flemist/*
+ */
+function isExcludedFromAge(name: string, exclusions: string[]): boolean {
+  for (let i = 0, len = exclusions.length; i < len; i++) {
+    const pattern = exclusions[i]
+    // pnpm also takes a name with versions, such as nx@21.6.5, which exempts
+    // exclusively those versions, while this script decides for a whole package
+    const versionIndex = pattern.indexOf('@', 1)
+    if (versionIndex >= 0) {
+      if (pattern.substring(0, versionIndex) === name) {
+        throw new Error(
+          `[dep-fix][isExcludedFromAge] the pattern (${pattern}) of minimumReleaseAgeExclude` +
+            ' names versions, which this script does not support',
+        )
+      }
+      continue
+    }
+    const regExp = new RegExp(
+      '^' +
+        pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') +
+        '$',
+    )
+    if (regExp.test(name)) {
+      return true
+    }
+  }
+  return false
+}
+
+main().catch((error: unknown) => {
+  console.error('[dep-fix] failed', error)
   process.exit(1)
 })

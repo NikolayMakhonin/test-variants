@@ -22,11 +22,6 @@
         },
         {
           rule: 'allow',
-          note: 'dir command for output testing',
-          regexp: '^(dir|set)$',
-        },
-        {
-          rule: 'allow',
           note: 'Run vitest tests (vitest --run --bail 3 src/dir/**/file.test.js)',
           regexp: '^pnpm exec vitest --run --bail \\d+\\b',
         },
@@ -84,6 +79,6 @@
       list: false,
     },
 
-    playwrightManager: {},
+    playwrightManager: null,
   },
 }

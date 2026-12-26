@@ -74,10 +74,7 @@ function createTimeoutPromise(
 
 function resolveTimeout<Args extends Obj>(
   timeout:
-    | null
-    | undefined
-    | number
-    | ((args: Args) => number | null | undefined),
+    null | undefined | number | ((args: Args) => number | null | undefined),
   args: Args,
 ): number | null {
   if (timeout == null) {

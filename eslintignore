@@ -1,5 +1,3 @@
-!.*
-
 # For .gitignore
 /.git
 .DS_Store
@@ -33,12 +31,11 @@ vite.config.ts.timestamp-*
 /docs
 /.idea
 /.github
-/.husky
+/.fallow
 **/temp
 **/tmp
 **/-temp
 **/-tmp
-**/-res
 **/generated/*.json
 *.log
 .env.*

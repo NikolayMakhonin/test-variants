@@ -1,7 +1,13 @@
-import { defineConfig } from 'vitest/config'
-import { createLogger, loadEnv } from 'vite'
-import dts from 'vite-plugin-dts'
+import { configDefaults, defineConfig } from 'vitest/config'
+import { createLogger } from 'vite'
 import path from 'path'
+import { constants, setPriority } from 'os'
+
+// Run every Vitest process at the lowest priority: IDLE_PRIORITY_CLASS ("Low" in Task Manager) on Windows,
+// nice 19 on Linux (WSL). Processes started afterwards inherit it
+if (process.env.VITEST) {
+  setPriority(constants.priority.PRIORITY_LOW)
+}
 
 const logger = createLogger()
 const originalWarn = logger.warn
@@ -13,17 +19,28 @@ logger.warn = (message, ...args) => {
   originalWarn(message, ...args)
 }
 
-export default defineConfig(({ mode, isSsrBuild, command }) => {
+// When a test fails, the library stops at its debugger statement, which the minifier removes by default
+const COMPRESS_OPTIONS = { dropDebugger: false }
+
+export default defineConfig(({ command }) => {
   return {
     plugins: [
-      dts({
-        // Without path.resolve of vite aliases the dts plugin will not work
-        rollupTypes: false,
-        include: ['src/**/*.ts'],
-        exclude: ['**/*.{test,node,browser,perf,manual,api,e2e}.ts'],
-        insertTypesEntry: true,
-        staticImport: true,
-      }),
+      // The dts plugin works exclusively in builds, while its import would slow down every run of vitest
+      command === 'build' &&
+        import('vite-plugin-dts').then(({ default: dts }) =>
+          dts({
+            // Without path.resolve of vite aliases the dts plugin will not work
+            rollupTypes: false,
+            include: ['src/**/*.ts'],
+            exclude: ['**/*.{test,node,browser}.ts', '**/-test/**'],
+            // TypeScript 6 writes the declarations relative to rootDir, which defaults to the folder of tsconfig.json,
+            // the parent of src, so without this setting they go to build/src/, and the entries where package.json
+            // points (build/common/index.d.ts, etc) get export {} in place of their declarations
+            compilerOptions: { rootDir: 'src' },
+            insertTypesEntry: true,
+            staticImport: true,
+          }),
+        ),
     ],
     resolve: {
       alias: {
@@ -33,11 +50,6 @@ export default defineConfig(({ mode, isSsrBuild, command }) => {
     build: {
       // minify: mode === 'production',
       // minify: false,
-      terserOptions: {
-        compress: {
-          drop_debugger: false,
-        },
-      },
       lib: {
         entry: {
           'common/index': 'src/common/index.ts',
@@ -50,10 +62,19 @@ export default defineConfig(({ mode, isSsrBuild, command }) => {
           {
             format: 'es',
             entryFileNames: '[name].mjs',
+            // Vite minifies a library in this format with codegen: false too
+            minify: {
+              compress: COMPRESS_OPTIONS,
+              mangle: true,
+              codegen: false,
+            },
           },
           {
             format: 'cjs',
             entryFileNames: '[name].cjs',
+            // Without it, the cjs build runs in sloppy mode, while src and its tests run in strict mode
+            strict: true,
+            minify: { compress: COMPRESS_OPTIONS, mangle: true, codegen: true },
           },
         ],
       },
@@ -66,14 +87,17 @@ export default defineConfig(({ mode, isSsrBuild, command }) => {
     customLogger: logger,
     optimizeDeps: {
       // Prevent playwright error: Could not resolve "chromium-bidi/lib/cjs/bidiMapper/BidiMapper"
-      // @see https://github.com/microsoft/playwright/issues/33031#issuecomment-2405403388
+      // see: https://github.com/microsoft/playwright/issues/33031#issuecomment-2405403388
       exclude: ['chromium-bidi'],
     },
     test: {
-      include: [
-        '**/*.{test,node,browser,chrome,perf,manual,stress,api,e2e}.{js,ts}',
-        '!**/{tmp,temp,-tmp,-temp}/**',
-        '!./*.ts',
+      // Exclusions are in exclude, not negated patterns here: vitest adds include
+      // to coverage.exclude. In coverage.exclude, '!**/tmp/**' excludes every file outside tmp
+      include: ['**/*.{test,node,browser}.{js,ts}'],
+      exclude: [
+        ...configDefaults.exclude,
+        '**/{tmp,temp,-tmp,-temp}/**',
+        './*.ts',
       ],
       testTimeout: 10000,
       hookTimeout: 10000,
@@ -84,13 +108,10 @@ export default defineConfig(({ mode, isSsrBuild, command }) => {
       coverage: {
         provider: 'v8',
         include: ['src/**'],
-        // vitest исключает файлы тестов, принудитеьно возвращаем их обратно
-        exclude: [
-          '!**/*.{test,node,browser,perf,manual,api,e2e}.{js,ts}',
-          '**/{tmp,temp,-tmp,-temp}/**',
-        ],
-        extension: ['.js', '.ts'],
-        all: true,
+        // Test files cannot be included: vitest adds test.include to coverage.exclude.
+        // A negated pattern like '!**/*.test.ts' here would exclude every other file
+        // see: https://github.com/vitest-dev/vitest/commit/b5268965
+        exclude: ['**/{tmp,temp,-tmp,-temp}/**'],
         clean: true,
         cleanOnRerun: true,
         reportOnFailure: true,
