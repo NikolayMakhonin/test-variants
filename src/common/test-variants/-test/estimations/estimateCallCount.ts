@@ -18,8 +18,6 @@ export function estimateCallCount(
     return [0, LIMIT_MAX]
   }
 
-  let sumSequentialTestsPerCompletion = 0
-
   let hasSequentialMode = false
   let hasActiveSequentialMode = false
   let hasActiveRandomMode = false
@@ -48,6 +46,9 @@ export function estimateCallCount(
         const modeCycles = mode.cycles ?? 1
         const attempts = mode.attemptsPerVariant ?? 1
         const testsPerCompletion = variantsCount * modeCycles * attempts
+        if (testsPerCompletion <= 0) {
+          continue
+        }
         const testsPerTurn = min(
           testsPerCompletion,
           mode.limitTests ?? LIMIT_MAX,
@@ -57,10 +58,6 @@ export function estimateCallCount(
           maxTurnsPerCompletion,
           Math.ceil(testsPerCompletion / testsPerTurn),
         )
-        if (testsPerCompletion <= 0) {
-          continue
-        }
-        sumSequentialTestsPerCompletion += testsPerCompletion
         hasActiveSequentialMode = true
         if (mode.limitTime != null) {
           hasTimeLimits = true

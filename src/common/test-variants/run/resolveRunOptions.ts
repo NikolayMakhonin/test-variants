@@ -41,9 +41,8 @@ function resolveParallelCount(
   if (typeof count !== 'number') {
     return count ? PARALLEL_UNLIMITED : 1
   }
-  // The count should be finite, because the run waits for its last tests by taking all slots of the pool,
-  // and a pool of Infinity slots has Infinity free ones also while tests run
-  return count > 0 ? Math.min(count, PARALLEL_UNLIMITED) : 1
+  // Pool throws for a number of slots that is infinite or has a fraction
+  return count >= 1 ? Math.min(Math.floor(count), PARALLEL_UNLIMITED) : 1
 }
 
 /** Resolved configuration for test variants run */

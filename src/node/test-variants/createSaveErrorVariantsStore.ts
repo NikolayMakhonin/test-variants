@@ -1,5 +1,5 @@
 import * as path from 'path'
-import { isPromiseLike, type Obj } from '@flemist/simple-utils'
+import { compareJsonLike, isPromiseLike, type Obj } from '@flemist/simple-utils'
 import { fileLock } from '@flemist/simple-utils/node'
 import type {
   ArgsWithSeed,
@@ -15,7 +15,6 @@ import {
   readErrorVariantFiles,
   saveErrorVariantFile,
 } from './saveErrorVariants'
-import { compareLexicographic } from 'src/common/test-variants/iterator/helpers/compareLexicographic'
 import { getMemoryUsage } from 'src/common/test-variants/log/getMemoryUsage'
 import {
   formatBytes,
@@ -125,8 +124,7 @@ class SaveErrorVariantsStoreNode<
     }
 
     function compareArgs(a: ArgsWithSeed<Args>, b: ArgsWithSeed<Args>): number {
-      // getIndexes returns cached non-null values since we filter before sorting
-      return compareLexicographic(getIndexes(a)!, getIndexes(b)!)
+      return compareJsonLike(getIndexes(a), getIndexes(b))
     }
 
     // Sort by lexicographic order to replay best (smallest) variants first

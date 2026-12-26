@@ -1,6 +1,5 @@
 import type { IAbortControllerFast } from '@flemist/abort-controller-fast'
-import type { Obj } from '@flemist/simple-utils'
-import type { IPool } from '@flemist/time-limits'
+import type { IPool, Obj } from '@flemist/simple-utils'
 import type { VariantsIterator } from '../iterator/types'
 import type { TestVariantsState } from '../types'
 import type { RunState } from './createRunState'

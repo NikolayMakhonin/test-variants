@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calcMinifiedSize } from '@flemist/simple-utils-local/node'
+import { calcMinifiedSize } from '@flemist/simple-utils/node'
 
 describe('findValueIndex', () => {
   it('size', async () => {

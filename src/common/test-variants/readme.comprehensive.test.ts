@@ -487,23 +487,29 @@ describe('README comprehensive', () => {
     expect(maxConcurrent).toBe(6)
   })
 
-  it('parallel: number limits concurrency to that number', async () => {
-    let maxConcurrent = 0
-    let current = 0
+  it('parallel: number limits concurrency to that number, and a fraction to the integer below it', async () => {
+    async function getMaxConcurrent(parallel: number): Promise<number> {
+      let maxConcurrent = 0
+      let current = 0
 
-    const testVariants = createTestVariants(async () => {
-      current++
-      maxConcurrent = Math.max(maxConcurrent, current)
-      await new Promise(r => setTimeout(r, 10))
-      current--
-    })
+      const testVariants = createTestVariants(async () => {
+        current++
+        maxConcurrent = Math.max(maxConcurrent, current)
+        await new Promise(r => setTimeout(r, 5))
+        current--
+      })
 
-    await testVariants({ a: [1, 2, 3, 4, 5, 6] })({
-      log: false,
-      parallel: 2,
-    })
+      await testVariants({ a: [1, 2, 3, 4, 5, 6] })({ log: false, parallel })
 
-    expect(maxConcurrent).toBe(2)
+      return maxConcurrent
+    }
+
+    expect(await getMaxConcurrent(2)).toBe(2)
+    expect(await getMaxConcurrent(2.5)).toBe(2)
+    expect(await getMaxConcurrent(1.5)).toBe(1)
+    // At least one test has to run at a time
+    expect(await getMaxConcurrent(0.5)).toBe(1)
+    expect(await getMaxConcurrent(0)).toBe(1)
   })
 
   it('parallel: Infinity allows unlimited concurrency, and the run waits for the end of its tests', async () => {
@@ -532,6 +538,25 @@ describe('README comprehensive', () => {
     await check(Infinity)
     await check({ count: Infinity })
   })
+
+  it(
+    'parallel: the tests of a parallel run can start parallel runs themselves',
+    { timeout: 5000 },
+    async () => {
+      let calls = 0
+      const testVariantsInner = createTestVariants(async () => {
+        calls++
+        await Promise.resolve()
+      })
+      const testVariants = createTestVariants(async () => {
+        await testVariantsInner({ b: [1, 2, 3] })({ log: false, parallel: 2 })
+      })
+
+      await testVariants({ a: [1, 2, 3] })({ log: false, parallel: 2 })
+
+      expect(calls).toBe(9)
+    },
+  )
 
   it('parallel: false runs sequentially', async () => {
     const order: number[] = []

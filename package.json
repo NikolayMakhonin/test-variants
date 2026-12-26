@@ -110,7 +110,6 @@
   "devDependencies": {
     "@eslint/compat": "2.1.1",
     "@eslint/js": "10.0.1",
-    "@flemist/simple-utils-local": "file:./tmp/modules/simple-utils",
     "@types/node": "22.12.0",
     "@typescript/native": "npm:typescript@7.0.2",
     "@vitest/browser": "4.1.7",
@@ -138,8 +137,7 @@
   },
   "dependencies": {
     "@flemist/abort-controller-fast": "^1.0.0",
-    "@flemist/simple-utils": "^2.2.2",
-    "@flemist/time-controller": "^1.0.4",
-    "@flemist/time-limits": "^2.0.4"
+    "@flemist/simple-utils": "file:./tmp/modules/simple-utils",
+    "@flemist/time-controller": "^1.0.4"
   }
 }

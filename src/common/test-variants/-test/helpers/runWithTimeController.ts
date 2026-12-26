@@ -1,5 +1,5 @@
 import type { TimeControllerMock } from '@flemist/time-controller'
-import { isPromiseLike, waitTimeControllerMock } from '@flemist/simple-utils'
+import { isPromiseLike, waitMicrotasks } from '@flemist/simple-utils'
 import { TestError } from './TestError'
 
 export type AwaitResult<T> = {
@@ -27,4 +27,27 @@ export async function runWithTimeController<T>(
     caughtError = err
   }
   return { result, caughtError }
+}
+
+/** Moves the time from one timer to the next until the promise settles, without waiting for real time */
+async function waitTimeControllerMock<T>(
+  timeController: TimeControllerMock,
+  promise: Promise<T>,
+): Promise<T> {
+  let isSettled = false
+  function onSettled() {
+    isSettled = true
+  }
+  promise.then(onSettled, onSettled)
+
+  while (true) {
+    await waitMicrotasks()
+    if (isSettled) {
+      return promise
+    }
+    const nextTime = timeController.nextQueuedTime
+    if (nextTime != null) {
+      timeController.setTime(nextTime)
+    }
+  }
 }

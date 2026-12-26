@@ -1,9 +1,10 @@
 import {
+  type IPool,
   isPromiseLike,
   type Obj,
+  poolWait,
   type PromiseOrValue,
 } from '@flemist/simple-utils'
-import { type IPool, poolWait } from '@flemist/time-limits'
 import type { ArgsWithSeed } from '../types'
 import { shouldTriggerGC, triggerGC } from './gcManager'
 import { handleError } from './handleError'

@@ -38,3 +38,6 @@ allowBuilds:
 # kinds of nodes otherwise, so sonarjs/assertions-in-tests threw on an object literal
 overrides:
   eslint-plugin-sonarjs>typescript: $typescript
+  # simple-utils and this library take each other from their folders, and pnpm would nest these folders until the install
+  # fails. With this line, the copy of this library inside simple-utils uses the simple-utils of this project
+  '@flemist/test-variants>@flemist/simple-utils': file:./tmp/modules/simple-utils

@@ -1,6 +1,10 @@
 import { AbortControllerFast, AbortError } from '@flemist/abort-controller-fast'
-import { isPromiseLike, waitMicrotasks, type Obj } from '@flemist/simple-utils'
-import { Pool } from '@flemist/time-limits'
+import {
+  isPromiseLike,
+  type Obj,
+  Pool,
+  waitMicrotasks,
+} from '@flemist/simple-utils'
 import type { VariantsIterator } from './iterator/types'
 import { createRunResult } from './run/createRunResult'
 import type { RunState } from './run/createRunState'

@@ -45,8 +45,8 @@ export function parseTemplates(
   const templates: TestVariantsTemplates<any> = {}
   for (let i = 0; i < argsPattern.length; i++) {
     const argName = getArgName(i)
-    const value = parseValues(argsPattern[i])
-    templates[argName] = valuesAsFuncs ? value.map(o => () => o) : value
+    const values = parseValues(argsPattern[i])
+    templates[argName] = valuesAsFuncs ? () => values : values
   }
   return templates
 }

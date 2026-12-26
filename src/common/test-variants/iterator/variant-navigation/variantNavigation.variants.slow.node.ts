@@ -95,16 +95,17 @@ const testVariantsComplex = createTestVariants(
                 )
               : (template as number[])
           const idx = state.indexes[i]
-          assert.isTrue(
-            idx >= 0 && idx < templateValues.length,
-            `${argName}: index ${idx} out of bounds [0, ${templateValues.length})`,
-          )
+          if (!(idx >= 0 && idx < templateValues.length)) {
+            assert.fail(
+              `${argName}: index ${idx} out of bounds [0, ${templateValues.length})`,
+            )
+          }
           const expectedVal = templateValues[idx]
-          assert.strictEqual(
-            state.args[argName],
-            expectedVal,
-            `${argName}: args[${argName}]=${state.args[argName]} but template[${idx}]=${expectedVal}`,
-          )
+          if (state.args[argName] !== expectedVal) {
+            assert.fail(
+              `${argName}: args[${argName}]=${state.args[argName]} but template[${idx}]=${expectedVal}`,
+            )
+          }
           checkArgs[argName] = expectedVal
         }
       }
@@ -127,11 +128,9 @@ const testVariantsComplex = createTestVariants(
           const argName = state.argsNames[i]
           const valueIndex = state.indexes[i]
           const value = state.argValues[i][valueIndex]
-          assert.strictEqual(
-            state.args[argName],
-            value,
-            `args[${argName}] !== argValues[${i}][${valueIndex}]`,
-          )
+          if (state.args[argName] !== value) {
+            assert.fail(`args[${argName}] !== argValues[${i}][${valueIndex}]`)
+          }
         }
 
         // Invariant: order (advance/retreat/random)
@@ -358,7 +357,9 @@ const testVariants = createTestVariants(
             )
           }
         } else {
-          assert.strictEqual(values, prevValues)
+          if (values !== prevValues) {
+            assert.fail(`values(${values}) !== prevValues(${prevValues})`)
+          }
           if (changeMethod === 'advance') {
             if (indexes <= prevIndexes) {
               assert.fail(`indexes(${indexes}) <= prevIndexes(${prevIndexes})`)
