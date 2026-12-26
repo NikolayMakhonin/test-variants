@@ -18,9 +18,6 @@ importers:
       '@flemist/simple-utils':
         specifier: file:tmp/modules/simple-utils
         version: file:tmp/modules/simple-utils(vite@8.0.14(@types/node@22.12.0)(esbuild@0.28.2)(terser@5.43.1)(tsx@4.22.3)(yaml@2.9.1))
-      '@flemist/time-controller':
-        specifier: ^1.0.4
-        version: 1.0.4
     devDependencies:
       '@eslint/compat':
         specifier: 2.1.1
@@ -431,10 +428,6 @@ packages:
   '@flemist/test-variants@file:tmp/modules/simple-utils/tmp/modules/test-variants':
     resolution: {directory: tmp/modules/simple-utils/tmp/modules/test-variants, type: directory}
     engines: {node: '>=20'}
-
-  '@flemist/time-controller@1.0.4':
-    resolution: {integrity: sha512-u/R76Pfq3UOBLXNOMAW+zwL5a9U7UhirAJLFMnmJ3JISmomxb+um0wD3v1l6v6vZi+KbqwEVQYnEpv/o37jQug==}
-    engines: {node: '>=10.4.0'}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -2525,14 +2518,8 @@ snapshots:
     dependencies:
       '@flemist/abort-controller-fast': 1.0.0
       '@flemist/simple-utils': file:tmp/modules/simple-utils(vite@8.0.14(@types/node@22.12.0)(esbuild@0.28.2)(terser@5.43.1)(tsx@4.22.3)(yaml@2.9.1))
-      '@flemist/time-controller': 1.0.4
     transitivePeerDependencies:
       - vite
-
-  '@flemist/time-controller@1.0.4':
-    dependencies:
-      '@flemist/pairing-heap': 1.0.0
-      tslib: 2.8.1
 
   '@humanfs/core@0.19.2':
     dependencies:

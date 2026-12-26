@@ -20,13 +20,13 @@ export function logStart(
 
 export function logCompleted(runContext: RunContext<any>): void {
   const { options, state } = runContext
-  const { logOptions, timeControllerInternal } = options
+  const { logOptions, clockInternal } = options
 
   if (!logOptions.completed) {
     return
   }
 
-  const totalElapsed = timeControllerInternal.now() - state.startTime
+  const totalElapsed = clockInternal.time.value() - state.timeStart
   const stats = formatTestStats(
     state.tests,
     totalElapsed,
@@ -89,8 +89,8 @@ function estimateCycleTime(
 
 // function formatVariantProgress(runContext: RunContext<any>): string {
 //   const { options, variantsIterator, state } = runContext
-//   const { findBestError, timeControllerInternal } = options
-//   const elapsedTime = timeControllerInternal.now() - state.cycleStartTime
+//   const { findBestError, clockInternal } = options
+//   const elapsedTime = clockInternal.time.value() - state.cycleStartTime
 //   const elapsedStr = formatDuration(elapsedTime)
 //
 //   if (!findBestError) {
@@ -121,21 +121,21 @@ function estimateCycleTime(
 /** Returns true if logging was performed */
 export function logProgress(runContext: RunContext<any>): boolean {
   const { options, state } = runContext
-  const { logOptions, timeControllerInternal } = options
+  const { logOptions, clockInternal } = options
 
   if (!logOptions.progress) {
     return false
   }
 
-  const now = timeControllerInternal.now()
-  if (now - state.prevLogTime < logOptions.progress) {
+  const time = clockInternal.time.value()
+  if (time - state.timePrevLog < logOptions.progress) {
     return false
   }
 
   // Log pending mode change together with progress
   logModeChange(runContext)
 
-  const totalElapsed = now - state.startTime
+  const totalElapsed = time - state.timeStart
   // let msg = `[test-variants] ${formatVariantProgress(runContext)}`
   const stats = formatTestStats(
     state.tests,
@@ -149,7 +149,7 @@ export function logProgress(runContext: RunContext<any>): boolean {
   }
 
   logOptions.func('progress', `[test-variants] ${stats.message}`)
-  state.prevLogTime = now
+  state.timePrevLog = time
 
   return true
 }

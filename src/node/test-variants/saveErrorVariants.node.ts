@@ -14,7 +14,7 @@ import {
   saveErrorVariantFile,
 } from './saveErrorVariants'
 import { logOptionsDisabled } from 'src/common/test-variants/log/logOptions'
-import { TimeControllerStalled } from 'src/common/test-variants/-test/helpers/TimeControllerStalled'
+import { ClockStalled } from 'src/common/test-variants/-test/helpers/ClockStalled'
 
 const TEST_DIR = path.resolve(`-tmp/-test/saveErrorVariants/${process.pid}`)
 
@@ -627,10 +627,10 @@ describe('test-variants > saveErrorVariants', () => {
       )
 
       let callCount = 0
-      const timeController = new TimeControllerStalled()
+      const clock = new ClockStalled()
       const testFunc = createTestVariants((_: { a: number }) => {
         callCount++
-        timeController.isStalled = callCount === 1
+        clock.time.isStalled = callCount === 1
         if (callCount === 1) {
           throw new Error('replay error')
         }
@@ -641,7 +641,7 @@ describe('test-variants > saveErrorVariants', () => {
           testFunc({ a: [1, 2] })({
             saveErrorVariants: { dir: TEST_DIR },
             log: logOptionsDisabled,
-            timeControllerInternal: timeController,
+            clockInternal: clock,
           }),
         /replay error/,
       )

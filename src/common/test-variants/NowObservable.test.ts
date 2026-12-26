@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { TimeControllerMock } from '@flemist/time-controller'
+import { ClockMock } from '@flemist/simple-utils'
 import { NowObservable } from './NowObservable'
 
 describe('NowObservable', () => {
   it('stops its timer when the last subscriber unsubscribes inside its callback', () => {
-    const timeController = new TimeControllerMock()
-    const nowObservable = new NowObservable(10, timeController)
+    const clock = new ClockMock()
+    const nowObservable = new NowObservable(10, clock)
 
     let calls = 0
     const unsubscribe = nowObservable.subscribe(() => {
@@ -14,7 +14,7 @@ describe('NowObservable', () => {
         unsubscribe()
       }
     })
-    timeController.addTime(10)
+    clock.time.addValue(10)
     expect(calls).toBe(2)
 
     // A timer left by the first subscriber would call the second one too
@@ -22,14 +22,14 @@ describe('NowObservable', () => {
     nowObservable.subscribe(() => {
       callsNext++
     })
-    timeController.addTime(10)
+    clock.time.addValue(10)
     expect(calls).toBe(2)
     expect(callsNext).toBe(2)
   })
 
   it('starts no timer when interval changes after the last subscriber unsubscribes', () => {
-    const timeController = new TimeControllerMock()
-    const nowObservable = new NowObservable(10, timeController)
+    const clock = new ClockMock()
+    const nowObservable = new NowObservable(10, clock)
 
     const unsubscribe = nowObservable.subscribe(() => {})
     unsubscribe()
@@ -40,7 +40,7 @@ describe('NowObservable', () => {
     nowObservable.subscribe(() => {
       callsNext++
     })
-    timeController.addTime(20)
+    clock.time.addValue(20)
     expect(callsNext).toBe(2)
   })
 })

@@ -1,9 +1,10 @@
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
-import type { RequiredNonNullable, Obj } from '@flemist/simple-utils'
 import {
-  timeControllerDefault,
-  type ITimeController,
-} from '@flemist/time-controller'
+  clockReal,
+  type IClock,
+  type Obj,
+  type RequiredNonNullable,
+} from '@flemist/simple-utils'
 import { resolveLogOptions } from '../log/logOptions'
 import type {
   TestVariantsLogOptions,
@@ -56,8 +57,8 @@ export type RunOptionsResolved<Args extends Obj> = {
   onModeChange: OnModeChangeCallback | null | undefined
   findBestError: FindBestErrorOptions | null | undefined
   dontThrowIfError: boolean | null | undefined
-  timeController: ITimeController
-  timeControllerInternal: ITimeController
+  clock: IClock
+  clockInternal: IClock
   /** Maximum number of parallel threads */
   parallel: number
   /** Switch to sequential mode after first error in findBestError mode */
@@ -90,9 +91,8 @@ export function resolveRunOptions<Args extends Obj, SavedArgs = Args>(
     onModeChange: options?.onModeChange,
     findBestError,
     dontThrowIfError: findBestError?.dontThrowIfError,
-    timeController: options?.timeController ?? timeControllerDefault,
-    timeControllerInternal:
-      options?.timeControllerInternal ?? timeControllerDefault,
+    clock: options?.clock ?? clockReal,
+    clockInternal: options?.clockInternal ?? clockReal,
     parallel,
     sequentialOnError,
   }

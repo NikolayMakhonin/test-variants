@@ -4,15 +4,19 @@
  * Each test verifies actual behavior, not just that options are accepted
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { createTestVariants } from 'src/common/test-variants/createTestVariants'
 import {
   AbortControllerFast,
   AbortError,
   type IAbortSignalFast,
 } from '@flemist/abort-controller-fast'
-import { waitMicrotasks } from '@flemist/simple-utils'
-import { TimeControllerMock } from '@flemist/time-controller'
+import {
+  ClockMock,
+  clockReal,
+  type IClock,
+  waitMicrotasks,
+} from '@flemist/simple-utils'
 import {
   TimeoutError,
   type ModeChangeEvent,
@@ -20,7 +24,7 @@ import {
   type TestVariantsLogType,
   type TestVariantsRunOptions,
 } from 'src/common/test-variants/types'
-import { TimeControllerStalled } from './-test/helpers/TimeControllerStalled'
+import { ClockStalled } from './-test/helpers/ClockStalled'
 
 describe('README comprehensive', () => {
   // region createTestVariants and parameter templates
@@ -145,29 +149,21 @@ describe('README comprehensive', () => {
     expect(result.iterations).toBe(20)
   })
 
-  it('async test receives abortSignal and timeController', async () => {
+  it('async test receives an abortSignal that is not aborted while it runs', async () => {
     let signalWasAbortedDuringTest = true
-    let receivedTimeController: TimeControllerMock | undefined
-
-    const mockTimeController = new TimeControllerMock()
 
     const testVariants = createTestVariants(
       async (_args: { a: number }, options) => {
         // Check signal state DURING execution, not after completion
         // (cleanup aborts the signal after testVariants returns)
         signalWasAbortedDuringTest = options.abortSignal.aborted
-        receivedTimeController = options.timeController as TimeControllerMock
         await Promise.resolve()
       },
     )
 
-    await testVariants({ a: [1] })({
-      log: false,
-      timeController: mockTimeController,
-    })
+    await testVariants({ a: [1] })({ log: false })
 
     expect(signalWasAbortedDuringTest).toBe(false)
-    expect(receivedTimeController).toBe(mockTimeController)
   })
 
   // endregion
@@ -182,13 +178,13 @@ describe('README comprehensive', () => {
       isAsync: boolean,
       options: TestVariantsRunOptions<{ a: number }>,
     ): Promise<number> {
-      const timeControllerInternal = new TimeControllerMock()
+      const clockInternal = new ClockMock()
       let tests = 0
       let testsBeforeGC = 0
 
       const testVariants = createTestVariants((_: { a: number }) => {
         tests++
-        timeControllerInternal.addTime(10)
+        clockInternal.time.addValue(10)
         if (isAsync) {
           return Promise.resolve()
         }
@@ -202,7 +198,7 @@ describe('README comprehensive', () => {
         GC_Iterations: 0,
         GC_IterationsAsync: 0,
         GC_Interval: 0,
-        timeControllerInternal,
+        clockInternal,
         ...options,
       })
 
@@ -296,11 +292,11 @@ describe('README comprehensive', () => {
   })
 
   it('log.modeChange: the first mode is logged at the start, later modes only together with a progress message', async () => {
-    const timeControllerInternal = new TimeControllerMock()
+    const clockInternal = new ClockMock()
     const logs: string[] = []
 
     const testVariants = createTestVariants(() => {
-      timeControllerInternal.addTime(10)
+      clockInternal.time.addValue(10)
     })
 
     // Each test takes 10 ms, so the only progress message comes before the sixth test, in the third mode
@@ -311,7 +307,7 @@ describe('README comprehensive', () => {
           logs.push(type === 'modeChange' ? message : type)
         },
       },
-      timeControllerInternal,
+      clockInternal,
       iterationModes: [
         { mode: 'forward' },
         { mode: 'backward' },
@@ -1644,43 +1640,46 @@ describe('README comprehensive', () => {
 
   // endregion
 
-  // region timeController
+  // region clock
 
-  it('timeController: custom controller is used for time operations', async () => {
-    const mockTime = new TimeControllerMock()
-    let nowCalledValue: number | undefined
+  it('clock: the test gets the clock of the run, and clockReal by default', async () => {
+    async function getClockOfTest(
+      options: TestVariantsRunOptions<{ a: number }>,
+    ): Promise<IClock | undefined> {
+      let clockOfTest: IClock | undefined
+      const testVariants = createTestVariants((_: { a: number }, { clock }) => {
+        clockOfTest = clock
+      })
+      await testVariants({ a: [1] })({ log: false, ...options })
+      return clockOfTest
+    }
 
-    const testVariants = createTestVariants((_: { a: number }, options) => {
-      nowCalledValue = options.timeController.now()
-    })
-
-    mockTime.addTime(5000)
-
-    await testVariants({ a: [1] })({
-      log: false,
-      timeController: mockTime,
-    })
-
-    // Library may call now() internally before test runs, so value may be slightly higher
-    // The important thing is that our mockTime is used, not system time
-    expect(nowCalledValue).toBeGreaterThanOrEqual(5000)
-    expect(nowCalledValue).toBeLessThan(6000)
+    const clock = new ClockMock()
+    expect(await getClockOfTest({ clock })).toBe(clock)
+    // With a timeout, the library creates the options of the test in another place
+    expect(await getClockOfTest({ clock, timeout: 1000 })).toBe(clock)
+    expect(await getClockOfTest({})).toBe(clockReal)
+    expect(await getClockOfTest({ clock: null })).toBe(clockReal)
   })
 
-  it('timeControllerInternal: measures timeout', async () => {
-    const mockTime = new TimeControllerMock()
+  it('clockInternal: measures timeout', async () => {
+    const clockInternal = new ClockMock()
 
     const testVariants = createTestVariants(() => {
-      mockTime.addTime(20)
+      clockInternal.time.addValue(20)
     })
 
     await expect(
-      testVariants({ a: [1] })({
-        log: false,
-        timeout: 10,
-        timeControllerInternal: mockTime,
-      }),
+      testVariants({ a: [1] })({ log: false, timeout: 10, clockInternal }),
     ).rejects.toThrow(TimeoutError)
+  })
+
+  it('limitTime: a jump of the system date does not end the run', async () => {
+    expect(await runWithDateJumps({ limitTime: 60 * 1000 })).toEqual([1, 2, 3])
+  })
+
+  it('timeout: a jump of the system date does not interrupt a test', async () => {
+    expect(await runWithDateJumps({ timeout: 60 * 1000 })).toEqual([1, 2, 3])
   })
 
   // endregion
@@ -1906,12 +1905,12 @@ describe('README comprehensive', () => {
 
   it('debug mode: a pause on an error repeats the variant up to 5 times, then the first error is thrown', async () => {
     const calls: number[] = []
-    const timeController = new TimeControllerStalled()
+    const clock = new ClockStalled()
 
     const testVariants = createTestVariants(({ a }: { a: number }) => {
       calls.push(a)
       if (a === 2) {
-        timeController.isStalled = true
+        clock.time.isStalled = true
         throw new Error(`error in call ${calls.length}`)
       }
     })
@@ -1919,7 +1918,7 @@ describe('README comprehensive', () => {
     await expect(
       testVariants({ a: [1, 2, 3] })({
         log: false,
-        timeControllerInternal: timeController,
+        clockInternal: clock,
       }),
     ).rejects.toThrow('error in call 2')
 
@@ -1928,11 +1927,11 @@ describe('README comprehensive', () => {
 
   it('debug mode: the error is thrown also when a repeat of the variant passes', async () => {
     const calls: number[] = []
-    const timeController = new TimeControllerStalled()
+    const clock = new ClockStalled()
 
     const testVariants = createTestVariants(({ a }: { a: number }) => {
       calls.push(a)
-      timeController.isStalled = calls.length === 2
+      clock.time.isStalled = calls.length === 2
       if (calls.length === 2) {
         throw new Error('error in call 2')
       }
@@ -1941,7 +1940,7 @@ describe('README comprehensive', () => {
     await expect(
       testVariants({ a: [1, 2, 3] })({
         log: false,
-        timeControllerInternal: timeController,
+        clockInternal: clock,
       }),
     ).rejects.toThrow('error in call 2')
 
@@ -1950,11 +1949,11 @@ describe('README comprehensive', () => {
 
   it('debug mode: findBestError returns the error whose variant passes when it repeats', async () => {
     let calls = 0
-    const timeController = new TimeControllerStalled()
+    const clock = new ClockStalled()
 
     const testVariants = createTestVariants(async (_: { a: number }) => {
       calls++
-      timeController.isStalled = calls === 2
+      clock.time.isStalled = calls === 2
       if (calls === 2) {
         throw new Error('error in call 2')
       }
@@ -1962,7 +1961,7 @@ describe('README comprehensive', () => {
 
     const result = await testVariants({ a: [1, 2, 3] })({
       log: false,
-      timeControllerInternal: timeController,
+      clockInternal: clock,
       findBestError: { dontThrowIfError: true },
     })
 
@@ -1975,12 +1974,12 @@ describe('README comprehensive', () => {
 
   it('pauseDebuggerOnError: false never repeats the variant', async () => {
     const calls: number[] = []
-    const timeController = new TimeControllerStalled()
+    const clock = new ClockStalled()
 
     const testVariants = createTestVariants(({ a }: { a: number }) => {
       calls.push(a)
       if (a === 2) {
-        timeController.isStalled = true
+        clock.time.isStalled = true
         throw new Error('error')
       }
     })
@@ -1988,7 +1987,7 @@ describe('README comprehensive', () => {
     await expect(
       testVariants({ a: [1, 2, 3] })({
         log: false,
-        timeControllerInternal: timeController,
+        clockInternal: clock,
         pauseDebuggerOnError: false,
       }),
     ).rejects.toThrow('error')
@@ -1999,10 +1998,10 @@ describe('README comprehensive', () => {
   it('debug mode: repeats are logged exclusively with log.debug', async () => {
     async function getLogTypes(debug: boolean): Promise<TestVariantsLogType[]> {
       const logTypes: TestVariantsLogType[] = []
-      const timeController = new TimeControllerStalled()
+      const clock = new ClockStalled()
 
       const testVariants = createTestVariants(() => {
-        timeController.isStalled = true
+        clock.time.isStalled = true
         throw new Error('error')
       })
 
@@ -2015,7 +2014,7 @@ describe('README comprehensive', () => {
             debug,
             func: type => logTypes.push(type),
           },
-          timeControllerInternal: timeController,
+          clockInternal: clock,
         }),
       ).rejects.toThrow('error')
 
@@ -2035,7 +2034,7 @@ describe('README comprehensive', () => {
 
   it('debug mode: with parallel, no other variant starts while the failed one repeats', async () => {
     const calls: number[] = []
-    const timeController = new TimeControllerStalled()
+    const clock = new ClockStalled()
     let endVariant2!: () => void
 
     const testVariants = createTestVariants(async ({ a }: { a: number }) => {
@@ -2051,14 +2050,14 @@ describe('README comprehensive', () => {
         endVariant2()
       }
       await new Promise(r => setTimeout(r, 1))
-      timeController.isStalled = true
+      clock.time.isStalled = true
       throw new Error('error')
     })
 
     await expect(
       testVariants({ a: [1, 2, 3, 4] })({
         log: false,
-        timeControllerInternal: timeController,
+        clockInternal: clock,
         parallel: 2,
       }),
     ).rejects.toThrow('error')
@@ -2070,14 +2069,14 @@ describe('README comprehensive', () => {
     let failures = 0
     let concurrent = 0
     let concurrentMax = 0
-    const timeController = new TimeControllerStalled()
+    const clock = new ClockStalled()
 
     const testVariants = createTestVariants(async ({ a }: { a: number }) => {
-      timeController.isStalled = false
+      clock.time.isStalled = false
       if (a === 6) {
         await new Promise(r => setTimeout(r, 1))
         failures++
-        timeController.isStalled = true
+        clock.time.isStalled = true
         throw new Error('error')
       }
 
@@ -2094,7 +2093,7 @@ describe('README comprehensive', () => {
 
     await testVariants({ a: [1, 2, 3, 4, 5, 6] })({
       log: false,
-      timeControllerInternal: timeController,
+      clockInternal: clock,
       parallel: 2,
       iterationModes: [{ mode: 'backward' }],
       findBestError: { dontThrowIfError: true },
@@ -2106,11 +2105,11 @@ describe('README comprehensive', () => {
   it('debug mode: abortSignal ends the repeats, and the error is thrown', async () => {
     const abortController = new AbortControllerFast()
     const calls: number[] = []
-    const timeController = new TimeControllerStalled()
+    const clock = new ClockStalled()
 
     const testVariants = createTestVariants(({ a }: { a: number }) => {
       calls.push(a)
-      timeController.isStalled = true
+      clock.time.isStalled = true
       if (calls.length === 3) {
         abortController.abort(new Error('aborted by user'))
       }
@@ -2121,7 +2120,7 @@ describe('README comprehensive', () => {
       testVariants({ a: [1, 2] })({
         log: false,
         abortSignal: abortController.signal,
-        timeControllerInternal: timeController,
+        clockInternal: clock,
       }),
     ).rejects.toThrow('error')
 
@@ -2155,6 +2154,24 @@ function blockThread(time: number): void {
   while (Date.now() - dateStart < time) {
     // The loop only waits
   }
+}
+
+/** Runs three variants, and returns those that ran. The system date jumps one hour forward during each of them */
+async function runWithDateJumps(
+  options: TestVariantsRunOptions<{ a: number }>,
+): Promise<number[]> {
+  const calls: number[] = []
+  const dateNow = vi.spyOn(Date, 'now')
+  const testVariants = createTestVariants(({ a }: { a: number }) => {
+    calls.push(a)
+    dateNow.mockReturnValue(Date.now() + 60 * 60 * 1000)
+  })
+  try {
+    await testVariants({ a: [1, 2, 3] })({ log: false, ...options })
+  } finally {
+    dateNow.mockRestore()
+  }
+  return calls
 }
 
 type VariantEvent = { args: { a: number } }

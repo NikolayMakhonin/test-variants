@@ -137,7 +137,6 @@
   },
   "dependencies": {
     "@flemist/abort-controller-fast": "^1.0.0",
-    "@flemist/simple-utils": "file:./tmp/modules/simple-utils",
-    "@flemist/time-controller": "^1.0.4"
+    "@flemist/simple-utils": "file:./tmp/modules/simple-utils"
   }
 }

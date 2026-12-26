@@ -1,5 +1,4 @@
-import type { Mutable, Obj } from '@flemist/simple-utils'
-import type { ITimeController } from '@flemist/time-controller'
+import type { IClock, Mutable, Obj } from '@flemist/simple-utils'
 import type {
   ArgsWithSeed,
   Equals,
@@ -37,8 +36,8 @@ export type VariantsIteratorOptions<Args extends Obj> = {
   getSeed?: null | ((params: GetSeedParams) => any)
   /** Iteration modes (variant traversal methods); each mode runs until its limits are reached */
   iterationModes?: null | readonly ModeConfig[]
-  /** Time controller for internal library timing; null uses timeControllerDefault */
-  timeControllerInternal?: null | ITimeController
+  /** The clock that measures limitTime and the limitTime of each mode. Default: clockReal */
+  clockInternal?: null | IClock
   /** Global completion count limit; default 1 */
   limitCompletionCount?: null | number
   /** Global tests limit */
@@ -60,7 +59,7 @@ export type ModeState<Args extends Obj> = {
   /** Count of attempts to get next variant in current mode */
   tryNextVariantAttempts: number
   /** Set on first iteration after switching to mode; for per-mode limitTime check */
-  startTime: number | null
+  timeStart: number | null
 }
 
 /** Test variants iterator with limiting capabilities */

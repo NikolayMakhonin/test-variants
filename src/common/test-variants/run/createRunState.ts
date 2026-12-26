@@ -1,9 +1,9 @@
-import type { ITimeController } from '@flemist/time-controller'
+import type { IClock } from '@flemist/simple-utils'
 import type { ModeChangeEvent } from '../types'
 
 /** Runtime state for test variants run */
 export type RunState = {
-  startTime: number
+  timeStart: number
 
   // Memory tracking
   startMemory: number | null
@@ -26,26 +26,26 @@ export type RunState = {
   maxTestDuration: number
 
   // Logging state
-  prevLogTime: number
+  timePrevLog: number
   prevLogMemory: number | null
   /** Mode change event waiting to be logged with next progress */
   pendingModeChange: ModeChangeEvent | null
 
   // GC tracking
-  prevGcTime: number
+  timePrevGc: number
   prevGcIterations: number
   prevGcIterationsAsync: number
 }
 
 /** Create initial run state */
 export function createRunState(
-  timeControllerInternal: ITimeController,
+  clockInternal: IClock,
   startMemory: number | null,
 ): RunState {
-  const startTime = timeControllerInternal.now()
+  const timeStart = clockInternal.time.value()
 
   return {
-    startTime,
+    timeStart,
     startMemory,
     debugVariants: 0,
     hasError: false,
@@ -53,10 +53,10 @@ export function createRunState(
     iterations: 0,
     iterationsAsync: 0,
     maxTestDuration: 0,
-    prevLogTime: startTime,
+    timePrevLog: timeStart,
     prevLogMemory: startMemory,
     pendingModeChange: null,
-    prevGcTime: startTime,
+    timePrevGc: timeStart,
     prevGcIterations: 0,
     prevGcIterationsAsync: 0,
   }

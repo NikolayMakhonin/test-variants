@@ -1,5 +1,5 @@
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
-import type { ITimeController } from '@flemist/time-controller'
+import type { IClock } from '@flemist/simple-utils'
 import type { CallController } from '../helpers/CallController'
 
 /**
@@ -10,7 +10,7 @@ import type { CallController } from '../helpers/CallController'
  *
  * ## Invariants
  * - abortSignal exists and is not null
- * - timeController matches expected instance
+ * - clock matches expected instance
  * - abortSignal not aborted on first call
  * - abortSignal aborted after the end of the run, to stop everything that the tests left running
  *
@@ -19,27 +19,25 @@ import type { CallController } from '../helpers/CallController'
  * - abortSignal.aborted state during execution (depends on errors and sequentialOnError)
  */
 export class CallOptionsInvariant {
-  private readonly _timeController: ITimeController
+  private readonly _clock: IClock
   private readonly _callController: CallController
   private _lastAbortSignal: IAbortSignalFast | null = null
 
-  constructor(timeController: ITimeController, callController: CallController) {
-    this._timeController = timeController
+  constructor(clock: IClock, callController: CallController) {
+    this._clock = clock
     this._callController = callController
   }
 
   /** Use inside test func */
   onCall(callOptions: {
     abortSignal?: IAbortSignalFast
-    timeController?: ITimeController
+    clock?: IClock
   }): void {
     if (callOptions.abortSignal == null) {
       throw new Error(`[test][CallOptionsInvariant] abortSignal == null`)
     }
-    if (callOptions.timeController !== this._timeController) {
-      throw new Error(
-        `[test][CallOptionsInvariant] timeController !== expected`,
-      )
+    if (callOptions.clock !== this._clock) {
+      throw new Error(`[test][CallOptionsInvariant] clock !== expected`)
     }
 
     const callCount = this._callController.callCount

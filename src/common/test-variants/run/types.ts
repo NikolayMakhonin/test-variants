@@ -1,9 +1,9 @@
 import type {
+  IClock,
   Obj,
   PromiseOrValue,
   RequiredNonNullable,
 } from '@flemist/simple-utils'
-import type { ITimeController } from '@flemist/time-controller'
 import type {
   TestVariantsTemplatesExt,
   VariantsIterator,
@@ -79,8 +79,8 @@ export type SaveErrorVariantsStoreReplayOptions<Args extends Obj> = {
   state: RunState
   /** Resolved logging options */
   logOptions: RequiredNonNullable<TestVariantsLogOptions>
-  /** Time controller for internal library timing */
-  timeControllerInternal: ITimeController
+  /** Resolved option clockInternal of the run */
+  clockInternal: IClock
 }
 
 /** Factory function for creating SaveErrorVariantsStore */
@@ -111,8 +111,8 @@ export type TestVariantsCreateTestRunOptions<Args extends Obj> = {
   timeout?: null | number | ((args: Args) => number | null | undefined)
   /** Mutable run state for tracking statistics across all test calls */
   state: RunState
-  /** Time controller for internal library timing */
-  timeControllerInternal: ITimeController
+  /** Resolved option clockInternal of the run */
+  clockInternal: IClock
 }
 
 export type TestVariantsCall<Args extends Obj> = <SavedArgs = Args>(

@@ -3,8 +3,7 @@ import {
   IAbortControllerFast,
   IAbortSignalFast,
 } from '@flemist/abort-controller-fast'
-import { TimeControllerMock } from '@flemist/time-controller'
-import type { PromiseOrValue } from '@flemist/simple-utils'
+import { ClockMock, delay, type PromiseOrValue } from '@flemist/simple-utils'
 import { isLogEnabled } from '../log'
 import { log } from './log'
 import type { TestFuncResult } from 'src/common/test-variants/run/types'
@@ -23,13 +22,13 @@ export class CallController {
   private readonly _isAsync: boolean | null
   private readonly _withDelay: boolean
   private readonly _abortController: IAbortControllerFast
-  private readonly _timeController: TimeControllerMock
+  private readonly _clock: ClockMock
 
   constructor(isAsync: boolean | null, withDelay: boolean) {
     this._isAsync = isAsync
     this._withDelay = withDelay
     this._abortController = new AbortControllerFast()
-    this._timeController = new TimeControllerMock()
+    this._clock = new ClockMock()
   }
 
   /** Use inside test func */
@@ -90,7 +89,10 @@ export class CallController {
 
     if (shouldBeAsync) {
       if (this._withDelay) {
-        return this.delay().then(complete, onError)
+        return delay(1, this._abortController.signal, this._clock).then(
+          complete,
+          onError,
+        )
       }
       return Promise.resolve().then(complete, onError)
     }
@@ -100,20 +102,6 @@ export class CallController {
     } catch (err) {
       return onError(err)
     }
-  }
-
-  /** Waits 1 ms of the mocked time, or rejects when abortSignal aborts first */
-  private delay(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const timer = this._timeController.setTimeout(() => {
-        unsubscribe()
-        resolve()
-      }, 1)
-      const unsubscribe = this._abortController.signal.subscribe(reason => {
-        this._timeController.clearTimeout(timer)
-        reject(reason)
-      })
-    })
   }
 
   get callCount(): number {
@@ -136,8 +124,8 @@ export class CallController {
     return this._abortController.signal
   }
 
-  get timeController(): TimeControllerMock {
-    return this._timeController
+  get clock(): ClockMock {
+    return this._clock
   }
 
   finalize(): void {

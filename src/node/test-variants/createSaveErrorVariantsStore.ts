@@ -57,7 +57,7 @@ class SaveErrorVariantsStoreNode<
       findBestErrorEnabled,
       state,
       logOptions,
-      timeControllerInternal,
+      clockInternal,
     } = options
     const useToFindBestError = this.options.useToFindBestError
     const extendTemplates = this.options.extendTemplates ?? false
@@ -110,7 +110,7 @@ class SaveErrorVariantsStoreNode<
 
     const logReplay = logOptions.replay
     const progressInterval = logOptions.replay && logOptions.progress
-    const replayStartTime = timeControllerInternal.now()
+    const timeStart = clockInternal.time.value()
     const startTests = state.tests
     const startIterationsAsync = state.iterationsAsync
     const startMemory = getMemoryUsage()
@@ -133,7 +133,7 @@ class SaveErrorVariantsStoreNode<
     // specified in the file name.
     filesArgs.sort(compareArgs)
 
-    let prevProgressTime = replayStartTime
+    let timePrevProgress = timeStart
     let prevProgressMemory = startMemory
 
     for (
@@ -146,10 +146,10 @@ class SaveErrorVariantsStoreNode<
         testOptions.abortSignal.throwIfAborted()
 
         if (progressInterval) {
-          const now = timeControllerInternal.now()
-          if (now - prevProgressTime >= progressInterval) {
-            prevProgressTime = now
-            const elapsed = now - replayStartTime
+          const time = clockInternal.time.value()
+          if (time - timePrevProgress >= progressInterval) {
+            timePrevProgress = time
+            const elapsed = time - timeStart
             const stats = formatTestStats(
               state.tests - startTests,
               elapsed,
@@ -193,7 +193,7 @@ class SaveErrorVariantsStoreNode<
     }
 
     if (logReplay) {
-      const elapsed = timeControllerInternal.now() - replayStartTime
+      const elapsed = clockInternal.time.value() - timeStart
       const stats = formatTestStats(
         state.tests - startTests,
         elapsed,

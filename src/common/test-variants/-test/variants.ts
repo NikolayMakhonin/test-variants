@@ -88,7 +88,7 @@ import { LimitTimeInvariant } from './invariants/LimitTimeInvariant'
 import { ErrorVariantController } from './helpers/ErrorVariantController'
 import { CallController } from './helpers/CallController'
 import { getParallelLimit } from './helpers/getParallelLimit'
-import { runWithTimeController } from './helpers/runWithTimeController'
+import { runWithClock } from './helpers/runWithClock'
 import { log } from './helpers/log'
 import { getVariantArgs } from 'src/common/test-variants/-test/helpers/getVariantArgs'
 
@@ -198,7 +198,7 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   )
   const iterationsInvariant = new IterationsInvariant(options)
   const callOptionsInvariant = new CallOptionsInvariant(
-    callController.timeController,
+    callController.clock,
     callController,
   )
   const findBestErrorInvariant = new FindBestErrorInvariant(
@@ -209,7 +209,7 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   )
   const limitTimeInvariant = new LimitTimeInvariant(
     runOptions,
-    callController.timeController,
+    callController.clock,
   )
 
   function logFunc(type: TestVariantsLogType, message: string): void {
@@ -258,15 +258,13 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     )
   })
 
-  const { result, caughtError } = await runWithTimeController(
-    callController.timeController,
-    () =>
-      testFunc(template)({
-        ...runOptions,
-        abortSignal: callController.abortSignal,
-        timeController: callController.timeController,
-        timeControllerInternal: callController.timeController,
-      }),
+  const { result, caughtError } = await runWithClock(callController.clock, () =>
+    testFunc(template)({
+      ...runOptions,
+      abortSignal: callController.abortSignal,
+      clock: callController.clock,
+      clockInternal: callController.clock,
+    }),
   )
 
   if (isLogEnabled()) {

@@ -115,7 +115,7 @@ export function createTestRun<Args extends Obj>(
   const onEnd = options.onEnd
   const onError = options.onError
   const state = options.state
-  const timeControllerInternal = options.timeControllerInternal
+  const clockInternal = options.clockInternal
 
   /**
    * Logs the first error of a variant, then stops in the debugger when one is attached.
@@ -138,10 +138,10 @@ export function createTestRun<Args extends Obj>(
       return false
     }
 
-    const beforeDebugger = timeControllerInternal.now()
+    const timeBeforeDebugger = clockInternal.time.value()
     // eslint-disable-next-line no-debugger
     debugger
-    const pauseDuration = timeControllerInternal.now() - beforeDebugger
+    const pauseDuration = clockInternal.time.value() - timeBeforeDebugger
 
     if (
       pauseDuration <= DEBUG_PAUSE_THRESHOLD_MS ||
@@ -159,7 +159,7 @@ export function createTestRun<Args extends Obj>(
     return true
   }
 
-  const nowObservable = new NowObservable(100, timeControllerInternal)
+  const nowObservable = new NowObservable(100, clockInternal)
 
   /** Runs the test, and interrupts an async test with TimeoutError when it runs longer than timeout */
   function testWithTimeout(
@@ -174,15 +174,15 @@ export function createTestRun<Args extends Obj>(
         testOptions.abortSignal,
         abortController.signal,
       ),
-      timeController: testOptions.timeController,
+      clock: testOptions.clock,
     })
     if (!isPromiseLike(promiseOrValue)) {
       return promiseOrValue
     }
 
     return new Promise((resolve, reject) => {
-      const unsubscribe = nowObservable.subscribe(now => {
-        if (now - timeStart > timeout) {
+      const unsubscribe = nowObservable.subscribe(time => {
+        if (time - timeStart > timeout) {
           abortController.abort(createTimeoutError(timeout))
         }
       })
@@ -235,13 +235,13 @@ export function createTestRun<Args extends Obj>(
     onTestError: OnTestError<Args>,
   ): PromiseOrValue<void | TestFuncResult> {
     const timeout = resolveTimeout(options.timeout, args)
-    const timeStart = timeControllerInternal.now()
+    const timeStart = clockInternal.time.value()
 
     function onTestSuccess(
       value: TestVariantsTestResult,
       isAsync: boolean,
     ): PromiseOrValue<void | TestFuncResult> {
-      const duration = timeControllerInternal.now() - timeStart
+      const duration = clockInternal.time.value() - timeStart
       // A test can exceed its timeout and still end by itself, because testWithTimeout
       // checks the time once in 100 ms, and never while the test blocks the thread
       if (timeout && duration > timeout) {
@@ -258,7 +258,7 @@ export function createTestRun<Args extends Obj>(
     }
 
     function onTestFail(error: unknown): PromiseOrValue<void> {
-      updateMaxTestDuration(timeControllerInternal.now() - timeStart)
+      updateMaxTestDuration(clockInternal.time.value() - timeStart)
       // A test that fails after the abort of the run, by the user or by the error of another variant,
       // fails because of the abort, so its error tells nothing about its own variant.
       // An abort that comes later, while onEnd lasts, is not the reason of the error

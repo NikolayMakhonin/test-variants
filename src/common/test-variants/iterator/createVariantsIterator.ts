@@ -1,5 +1,4 @@
-import type { Obj } from '@flemist/simple-utils'
-import { timeControllerDefault } from '@flemist/time-controller'
+import { clockReal, type Obj } from '@flemist/simple-utils'
 import type {
   AddLimitOptions,
   ModeState,
@@ -50,8 +49,7 @@ export function createVariantsIterator<Args extends Obj>(
     limitTime,
   } = options
 
-  const timeControllerInternal =
-    options.timeControllerInternal ?? timeControllerDefault
+  const clockInternal = options.clockInternal ?? clockReal
 
   // Clone templates to allow mutation (extendTemplatesWithExtraArgs)
   const templates: TestVariantsTemplatesWithExtra<Args, any> = {
@@ -76,7 +74,7 @@ export function createVariantsIterator<Args extends Obj>(
     includeErrorVariant ?? null,
   )
 
-  const startTime = timeControllerInternal.now()
+  const timeStart = clockInternal.time.value()
   let limit: VariantsIteratorLimit<Args> | null = null
   let modeIndex = 0
   let tests = 0
@@ -94,7 +92,7 @@ export function createVariantsIterator<Args extends Obj>(
       completedCount: 0,
       testsInLastTurn: 0,
       tryNextVariantAttempts: 0,
-      startTime: null,
+      timeStart: null,
     }
   }
 
@@ -220,7 +218,7 @@ export function createVariantsIterator<Args extends Obj>(
   function isGlobalLimitTimeReached(): boolean {
     if (
       limitTime != null &&
-      timeControllerInternal.now() - startTime >= limitTime
+      clockInternal.time.value() - timeStart >= limitTime
     ) {
       return true
     }
@@ -354,7 +352,7 @@ export function createVariantsIterator<Args extends Obj>(
     for (let i = 0, len = modeStates.length; i < len; i++) {
       const modeState = modeStates[i]
       modeState.testsInLastTurn = 0
-      modeState.startTime = null
+      modeState.timeStart = null
     }
   }
 
@@ -437,8 +435,8 @@ export function createVariantsIterator<Args extends Obj>(
 
     if (
       modeConfig.limitTime != null &&
-      modeState.startTime != null &&
-      timeControllerInternal.now() - modeState.startTime >= modeConfig.limitTime
+      modeState.timeStart != null &&
+      clockInternal.time.value() - modeState.timeStart >= modeConfig.limitTime
     ) {
       return true
     }
@@ -502,9 +500,9 @@ export function createVariantsIterator<Args extends Obj>(
       }
       const args = nextModeAttempt()
       if (args != null) {
-        if (modeState.startTime == null) {
+        if (modeState.timeStart == null) {
           // Alternative condition is modeState.testsInLastTurn === 0
-          modeState.startTime = timeControllerInternal.now()
+          modeState.timeStart = clockInternal.time.value()
         }
 
         // Produce test args
@@ -523,9 +521,9 @@ export function createVariantsIterator<Args extends Obj>(
       resetModeAttempts()
     }
 
-    if (modeState.startTime == null) {
+    if (modeState.timeStart == null) {
       // Alternative condition is modeState.testsInLastTurn === 0
-      modeState.startTime = timeControllerInternal.now()
+      modeState.timeStart = clockInternal.time.value()
     }
 
     return injectSeed(navigationState.args)

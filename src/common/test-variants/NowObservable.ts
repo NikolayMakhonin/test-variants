@@ -1,23 +1,24 @@
-import { type IObservable, Subject } from '@flemist/simple-utils'
 import {
-  type ITimeController,
-  timeControllerDefault,
-} from '@flemist/time-controller'
+  clockReal,
+  type IClock,
+  type IObservable,
+  Subject,
+} from '@flemist/simple-utils'
 
 export class NowObservable implements IObservable<number> {
-  private readonly _timeController: ITimeController
+  private readonly _clock: IClock
   private readonly _subject: Subject<number>
   private _interval: number
   private _timer: any
 
-  constructor(interval: number, timeController?: null | ITimeController) {
+  constructor(interval: number, clock?: null | IClock) {
     this._interval = interval
-    this._timeController = timeController ?? timeControllerDefault
+    this._clock = clock ?? clockReal
     this._subject = new Subject({
       startStopNotifier: () => {
         this.update()
         return () => {
-          this._timeController.clearTimeout(this._timer)
+          this._clock.time.clearTimeout(this._timer)
           this._timer = null
         }
       },
@@ -27,11 +28,11 @@ export class NowObservable implements IObservable<number> {
   private update(): void {
     // Before the emit, because a callback can unsubscribe the last subscriber,
     // which has to clear this timer
-    this._timer = this._timeController.setTimeout(
+    this._timer = this._clock.time.setTimeout(
       () => this.update(),
       this._interval,
     )
-    this._subject.emit(this._timeController.now())
+    this._subject.emit(this._clock.time.value())
   }
 
   get interval(): number {
@@ -40,7 +41,7 @@ export class NowObservable implements IObservable<number> {
   set interval(value: number) {
     this._interval = value
     if (this._timer) {
-      this._timeController.clearTimeout(this._timer)
+      this._clock.time.clearTimeout(this._timer)
       this.update()
     }
   }

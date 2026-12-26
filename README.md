@@ -25,6 +25,7 @@ TypeScript library for combinatorial randomized testing - runs a test function w
 - `cycle` - full pass through all parameter variants
 - `best error` - error that occurred on the lexicographically smallest parameter variant, i.e., the most convenient for debugging
 - `IAbortSignalFast` - interface for aborting async operations (see @flemist/abort-controller-fast)
+- `IClock` - interface of a clock that gives the date, the elapsed time, and timers. `clockReal` takes them from the system. `ClockMock` stands still until a test moves its time (see @flemist/simple-utils)
 
 ## Public API
 
@@ -51,9 +52,10 @@ const testVariants = createTestVariants(async (
     // created by testVariants, combined with abortSignal from run options if provided
     // use to abort async operations or check abortSignal.aborted
     abortSignal,
-    // from run options timeController, or timeControllerDefault if not specified
-    // use for time-dependent operations: timeController.now(), delays, etc.
-    timeController,
+    // from run options clock, or clockReal if not specified
+    // use for time-dependent operations: clock.time.value(), clock.time.setTimeout(callback, 1000),
+    // delay(1000, abortSignal, clock) of @flemist/simple-utils, etc.
+    clock,
   }: TestVariantsState,
 ) => {
   // test body
@@ -284,13 +286,13 @@ const result = await testVariants({
   // Repeats failing variant up to 5 times in debug mode
   pauseDebuggerOnError: boolean | null, // default: true
 
-  // Time controller for time-dependent operations inside user tests
-  // Passed to test function via testOptions.timeController
-  timeController: ITimeController, // default: null - use timeControllerDefault
+  // The clock that every test gets
+  // Pass a ClockMock to run the tests with a mocked time
+  clock: IClock, // default: null - use clockReal
 
-  // Time controller for internal library timing instead of direct setTimeout, Date.now calls, etc
+  // The clock by which testVariants itself measures limitTime, timeout, and all its other times
   // Intended only for testing and debugging the test-variants library itself
-  timeControllerInternal: ITimeController, // default: null - use timeControllerDefault
+  clockInternal: IClock, // default: null - use clockReal
 
   // Maximum duration for a single test run (milliseconds)
   // Throws TimeoutError if exceeded

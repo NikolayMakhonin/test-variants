@@ -32,8 +32,8 @@ export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
     abortSignalExternal,
     findBestError,
     dontThrowIfError,
-    timeController,
-    timeControllerInternal,
+    clock,
+    clockInternal,
     parallel,
   } = optionsResolved
 
@@ -41,7 +41,7 @@ export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
 
   const testOptions: TestVariantsState = {
     abortSignal: abortController.signal,
-    timeController,
+    clock,
   }
 
   const runContext: RunContext<Args> = {
@@ -69,7 +69,7 @@ export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
         findBestErrorEnabled: !!findBestError,
         state,
         logOptions,
-        timeControllerInternal,
+        clockInternal,
       })
     }
 

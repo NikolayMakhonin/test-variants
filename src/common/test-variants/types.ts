@@ -1,6 +1,5 @@
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
-import type { Obj, PromiseOrValue } from '@flemist/simple-utils'
-import type { ITimeController } from '@flemist/time-controller'
+import type { IClock, Obj, PromiseOrValue } from '@flemist/simple-utils'
 import type { TestFuncResult } from './run/types'
 
 // region Re-exports for public types from submodules
@@ -164,8 +163,8 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
 /** Options passed to test function */
 export type TestVariantsState = {
   abortSignal: IAbortSignalFast
-  /** For time-dependent operations inside user tests; same instance as timeController run option */
-  timeController: ITimeController
+  /** The option `clock` of the run. A test that takes its dates, times, and timers from it can run with a mocked time */
+  clock: IClock
 }
 
 // endregion
@@ -324,10 +323,14 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   limitTests?: null | number
   /** Maximum total duration in milliseconds; does not interrupt a running test, only prevents starting the next iteration; use timeout to interrupt individual tests; not applied during saveErrorVariants replay to ensure all previously failing variants are verified */
   limitTime?: null | number
-  /** Time controller for time-dependent operations inside user tests; null uses timeControllerDefault */
-  timeController?: null | ITimeController
-  /** Time controller for internal library timing; null uses timeControllerDefault */
-  timeControllerInternal?: null | ITimeController
+  /** The clock that every test gets. Pass a ClockMock to run the tests with a mocked time. Default: clockReal */
+  clock?: null | IClock
+  /**
+   * The clock by which the run itself measures limitTime, timeout, and all its other times. It is separate from `clock`,
+   * so that a mocked time of the tests does not stop these times. Pass a mock only to test this library.
+   * Default: clockReal
+   */
+  clockInternal?: null | IClock
   /** Throws TimeoutError if single test run exceeds this timeout */
   timeout?: null | number | ((args: Args) => number | null | undefined)
 }
