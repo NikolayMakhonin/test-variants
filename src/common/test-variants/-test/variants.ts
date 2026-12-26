@@ -128,7 +128,6 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   // endregion
 
   const callCountRange = estimateCallCount(
-    options,
     runOptions,
     variantsCount,
     errorVariantIndex,
@@ -136,7 +135,6 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   )
   const iterationModes = runOptions.iterationModes ?? MODES_DEFAULT
   const modeChangesRange = estimateModeChanges(
-    options,
     runOptions,
     variantsCount,
     errorVariantIndex,

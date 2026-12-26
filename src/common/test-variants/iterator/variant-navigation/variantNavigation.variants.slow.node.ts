@@ -193,6 +193,13 @@ const testVariantsComplex = createTestVariants(
         if (indexes !== indexesEmpty) {
           assert.fail(`indexes(${indexes}) !== indexesEmpty(${indexesEmpty})`)
         }
+
+        // Invariant: random finds a variant whenever one exists
+        if (changeMethod === 'random' && advanceVariantNavigation(state)) {
+          assert.fail(
+            `random found no variant, but ${formatIndexes(state.indexes)} exists`,
+          )
+        }
       }
 
       // Note: The resetSubsequent bug in retreat is covered by the dedicated test

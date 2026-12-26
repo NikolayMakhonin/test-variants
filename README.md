@@ -7,6 +7,8 @@
 
 TypeScript library for combinatorial randomized testing - runs a test function with all possible parameter combinations
 
+[Migration guide](MIGRATION.md) for updates to a new major version
+
 ## Terms
 
 - `test` - function being tested with different parameter combinations

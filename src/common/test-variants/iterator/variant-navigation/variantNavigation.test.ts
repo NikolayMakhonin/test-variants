@@ -441,10 +441,8 @@ describe('variantNavigation complex', () => {
     }
     resetVariantNavigation(state)
     for (let i = 0; i < 1000; i++) {
-      const result = randomVariantNavigation(state)
-      if (result) {
-        randomStates.add(formatState(state))
-      }
+      assert.isTrue(randomVariantNavigation(state))
+      randomStates.add(formatState(state))
     }
 
     assert.deepStrictEqual(

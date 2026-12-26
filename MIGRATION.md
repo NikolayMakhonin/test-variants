@@ -1,0 +1,65 @@
+# Migration guide
+
+This guide lists only the changes after which your code still compiles and passes the type check, but works differently. Search it for the names of the options that you use, and check the places of your code that use them. The first entry concerns every use of `createTestVariants`.
+
+## From version 5 to 6
+
+### Parameter templates
+
+This entry concerns the parameters whose values you list in an array, for example `items: [[3, 1, 2], []]`. If a function returns the values of a parameter, nothing has changed for it.
+
+Your test now gets exactly the values that you list. In version 5 it got copies of the plain objects and arrays among them, which were made once for each run. So check two things:
+
+- If your test changes an object or an array that it gets, it now changes your own one, and the next run that uses the same object gets it changed. Copy it in the test before you change it, for example `const sorted = [...items].sort()`.
+- If you list `undefined`, your test now gets `undefined`. In version 5 it got `null`, also for `undefined` inside of a plain object or an array. If your test checks such a value by `=== null`, check it by `=== undefined`.
+
+If you use `saveErrorVariants`, the second change also concerns some of the files that version 5 has saved. If the test failed for a variant with `undefined`, its file contains `null` instead. The run now skips this file, because you do not list `null`. The log shows `replay skipped, args not in template` and the path of the file. Remove this `null` from the file together with its name, for example change `{ "a": null, "b": 2 }` to `{ "b": 2 }`.
+
+### `parallel`
+
+This entry concerns runs that have no `findBestError`, and `parallel` greater than 1 or `true`. If a test fails, the run now starts no other tests. It waits for the tests that are running, and rejects with the error of the test that failed first. Version 5 went on with the other variants, one at a time, until another test failed or no variants were left. If you need the results of the other variants after an error, catch the errors inside your test and collect them.
+
+### `iterationModes`
+
+This entry concerns the mode `random` in runs where a function returns the values of a parameter, and sometimes returns an empty array. Version 5 could end this mode early by chance. A run then made, for example, 30 tests instead of 1000, and passed. Now the mode makes all tests that the limits allow. So check two things:
+
+- If all modes of a run are `random`, set `limitTests` or `limitTime` in the options of the run, next to `iterationModes`. Without them, the run now never ends as long as the tests pass. The limits inside of a mode do not end the run, they only switch it to the next mode.
+- Such runs can take longer than in version 5. If yours takes too long, lower its limits.
+
+### `onStart`, `onEnd`, `onError`, `onModeChange`
+
+If one of these functions returns a promise, as every async function does, the run now waits for this promise before it goes on. Version 5 did not wait. So if the promise waits for something that comes later in the run, the run now never ends. If the promise rejects, this now has the same effect as an error that the function throws. In version 5 it was an unhandled rejection.
+
+If the run must not wait for your promise, do not return it, and handle its errors yourself:
+
+```ts
+onEnd: ({ args }) => {
+  sendStatistics(args).catch(console.error)
+}
+```
+
+### `onEnd`
+
+If `onEnd` throws after a test that has passed, for example because it checks the result, the run rejects with this error, as in version 5. If the test was not async, version 5 did three more things with this error: it called `onEnd` again, wrote the error with the args of the test into the log, and called `onError`. None of this happens now. If you need the args, put them into the message of your error.
+
+### `onError`
+
+`onError` is no longer called for a test that fails after the run has been aborted. A run is aborted by your `abortSignal`, and also by the first error if it has `parallel` greater than 1 or `true`, and no `findBestError`. This also aborts the signals of the tests that are running at this moment, so a test can fail then although nothing is wrong with it. Version 5 called `onError` for each such failure, and wrote the error into the log.
+
+If your `onError` does something that every failed test needs, for example closes what the test has opened, do it in `onEnd`. The run calls `onEnd` for these tests too, and passes their `error` to it.
+
+### `onModeChange`
+
+- `onModeChange` is called only when a mode begins. If a run ended by itself, not by a limit or an error, version 5 called the function once more at the end, as if the first mode began again. If your code needs this last call, for example to print the results of the last mode, do this after the run instead.
+- If there are variants that `saveErrorVariants` has saved, the run first tests them. The first call now comes after these tests. In version 5 it came before them. If your test or another callback needs something that `onModeChange` creates, create it also before the run.
+- The number `tests` that `onModeChange` gets now includes the tests of the saved variants, like the `tests` that `onStart`, `onEnd`, and `onError` get. In version 5 it did not include them. If you need the number without them, subtract the `tests` of the first call.
+
+### `timeController`, `timeControllerInternal`
+
+These options are now called `clock` and `clockInternal`, and they take a clock of `@flemist/simple-utils`, such as `ClockMock`, instead of a time controller. TypeScript reports an old name only if you write it in the call itself. If you keep your options in a variable, it reports nothing, and the run ignores the old name and uses the real time. So search your code for both names.
+
+### `timeout`
+
+An async test that takes longer than its `timeout` now always fails with a `TimeoutError`. Version 5 checked the time only once in 100 ms, so a test that ended before the next check passed. For example, a test of 90 ms passed with `timeout: 20`. If your tests need more time, raise `timeout`.
+
+If your test throws an error of its own because the timeout has aborted its signal, the run now always rejects with the `TimeoutError`, and your error is lost. In version 5 the run could reject with your error. If your error tells you something, for example at which step the test hangs, write it to the console before you throw it.

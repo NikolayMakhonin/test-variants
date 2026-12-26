@@ -447,12 +447,7 @@ export function calcArgsIndexes<Args extends Obj>(
   return state.indexes.slice()
 }
 
-/**
- * Random pick within limits; returns true if successful
- * If the random variant turned out to be invalid,
- * then we try to perform the advance or retreat operation,
- * and they return the final result.
- */
+/** Random pick within limits; returns false only when no variant exists within them */
 export function randomVariantNavigation<Args extends Obj>(
   state: VariantNavigationState<Args>,
 ): boolean {
@@ -460,17 +455,25 @@ export function randomVariantNavigation<Args extends Obj>(
   if (argsCount === 0) {
     return false
   }
+  // A template function should get only the args that are picked before its own, not those of the previous variant
+  for (let argIndex = 0; argIndex < argsCount; argIndex++) {
+    state.args[state.argsNames[argIndex]] = void 0 as any
+  }
   let belowMax = false
   for (let argIndex = 0; argIndex < argsCount; argIndex++) {
     // Always recalculate argValues since random picks different previous arg values each time
     state.argValues[argIndex] = calcArgValues(state, state.argsNames[argIndex])
     const maxIndex = getArgValueMaxIndex(state, argIndex, belowMax)
     if (maxIndex < 0) {
-      // Fall back to advance/retreat since no valid values for this combination of previous args
+      // The template has no values for the picked previous args, so the nearest variant after or before them is taken.
+      // A search that finds none resets the state. The other search then starts from the opposite end,
+      // so the first variant that it finds is the nearest one too
       if (Math.random() < 0.5) {
-        return advanceVariantNavigation(state)
+        return (
+          advanceVariantNavigation(state) || retreatVariantNavigation(state)
+        )
       }
-      return retreatVariantNavigation(state)
+      return retreatVariantNavigation(state) || advanceVariantNavigation(state)
     }
     state.indexes[argIndex] = Math.floor(Math.random() * (maxIndex + 1))
     state.args[state.argsNames[argIndex]] =

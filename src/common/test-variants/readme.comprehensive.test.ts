@@ -79,6 +79,34 @@ describe('README comprehensive', () => {
     expect(calls).toContainEqual({ a: 2, b: 20, c: 22 })
   })
 
+  it('dynamic templates: get only the parameters that are assigned before them, in every mode', async () => {
+    for (const mode of ['forward', 'backward', 'random'] as const) {
+      const templateArgs: object[] = []
+
+      const testVariants = createTestVariants(
+        (_: { a: number; b: number; c: number }) => {},
+      )
+
+      await testVariants({
+        a: [1, 2],
+        b: args => {
+          templateArgs.push({ ...args })
+          return [3, 4]
+        },
+        c: [5, 6],
+      })({
+        log: false,
+        limitTests: 8,
+        iterationModes: [{ mode }],
+      })
+
+      expect(templateArgs.length).toBeGreaterThan(1)
+      for (const args of templateArgs) {
+        expect(args).toEqual({ a: expect.any(Number) })
+      }
+    }
+  })
+
   it('dynamic template returning empty array: skips that branch', async () => {
     const calls: number[] = []
 
@@ -786,6 +814,28 @@ describe('README comprehensive', () => {
     calls.forEach(c => expect([1, 2, 3, 4, 5]).toContain(c))
     // With 20 calls over 5 values, highly likely all values appear
     expect(new Set(calls).size).toBeGreaterThanOrEqual(4)
+  })
+
+  it('random mode: reaches limitTests when a dynamic template returns an empty array for most values', async () => {
+    const calls: { a: number; b: number }[] = []
+
+    const testVariants = createTestVariants(
+      ({ a, b }: { a: number; b: number }) => {
+        calls.push({ a, b })
+      },
+    )
+
+    await testVariants({
+      a: [1, 2, 3],
+      b: ({ a }) => (a === 1 ? [10] : []),
+    })({
+      log: false,
+      limitTests: 100,
+      iterationModes: [{ mode: 'random' }],
+    })
+
+    expect(calls.length).toBe(100)
+    expect(calls.filter(o => o.a !== 1 || o.b !== 10)).toEqual([])
   })
 
   it('attemptsPerVariant: repeats each variant N times', async () => {

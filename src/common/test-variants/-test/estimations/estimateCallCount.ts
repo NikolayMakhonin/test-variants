@@ -4,15 +4,14 @@ import type {
   TestVariantsRunOptions,
 } from 'src/common'
 import type { NumberRange } from '@flemist/simple-utils'
-import { StressTestArgs, TestArgs } from '../types'
+import { TestArgs } from '../types'
 import { LIMIT_MAX, MODES_DEFAULT } from '../constants'
 
 /**
  * Calculates the minimum and the maximum count of test calls in a run. They are the same number, unless a variant fails,
- * or the time or chance decides how many tests run
+ * or the time decides how many tests run
  */
 export function estimateCallCount(
-  options: StressTestArgs,
   runOptions: TestVariantsRunOptions<TestArgs>,
   variantsCount: number,
   errorVariantIndex: number | null,
@@ -56,11 +55,8 @@ export function estimateCallCount(
   const hasTimeLimits =
     withDelay &&
     (runOptions.limitTime != null || modesAlive.some(o => o.limitTime != null))
-  // With a template function, a random pick can lead to an arg without values. The turn then ends without this test
-  const hasEmptyPicks =
-    options.argType !== 'static' && modesAlive.some(o => o.mode === 'random')
 
-  return [hasTimeLimits || hasEmptyPicks ? 0 : callCountMax, callCountMax]
+  return [hasTimeLimits ? 0 : callCountMax, callCountMax]
 }
 
 /** Whether the limits of the mode let it make a test */
