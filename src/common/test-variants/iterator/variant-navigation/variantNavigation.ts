@@ -151,6 +151,21 @@ export function resetVariantNavigation<Args extends Obj>(
   }
 }
 
+/**
+ * Clears the args from the given index on, before their values are calculated anew.
+ * A template function should get only the args that are assigned before its own, not those of another variant
+ */
+function clearArgs<Args extends Obj>(
+  state: VariantNavigationState<Args>,
+  argIndexFrom: number,
+): void {
+  const argsCount = state.argsNames.length
+  for (let argIndex = argIndexFrom; argIndex < argsCount; argIndex++) {
+    // high performance alternative to delete property
+    state.args[state.argsNames[argIndex]] = void 0 as any
+  }
+}
+
 /** Advance to next variant in cartesian product; returns true if successful */
 export function advanceVariantNavigation<Args extends Obj>(
   state: VariantNavigationState<Args>,
@@ -198,6 +213,7 @@ export function advanceVariantNavigation<Args extends Obj>(
       state.indexes[argIndex] = maxIndex
       state.args[state.argsNames[argIndex]] =
         state.argValues[argIndex][maxIndex]
+      clearArgs(state, argIndex + 1)
       resetSubsequent = true
     }
     if (belowMaxIndex === argsCount && state.indexes[argIndex] < maxIndex) {
@@ -232,11 +248,7 @@ export function advanceVariantNavigation<Args extends Obj>(
         belowMax = true
       }
 
-      // Clear subsequent state.argsNames from args before calculating their template values
-      for (let i = argIndex + 1; i < argsCount; i++) {
-        // high performance alternative to delete property
-        state.args[state.argsNames[i]] = void 0 as any
-      }
+      clearArgs(state, argIndex + 1)
 
       for (argIndex++; argIndex < argsCount; argIndex++) {
         state.argValues[argIndex] = calcArgValues(
@@ -322,6 +334,7 @@ export function retreatVariantNavigation<Args extends Obj>(
       state.indexes[argIndex] = maxIndex
       state.args[state.argsNames[argIndex]] =
         state.argValues[argIndex][maxIndex]
+      clearArgs(state, argIndex + 1)
       resetSubsequent = true
     }
     if (belowMaxIndex === argsCount && state.indexes[argIndex] < maxIndex) {
@@ -361,11 +374,7 @@ export function retreatVariantNavigation<Args extends Obj>(
         belowMax = true
       }
 
-      // Clear subsequent state.argsNames from args before calculating their template values
-      for (let i = argIndex + 1; i < argsCount; i++) {
-        // high performance alternative to delete property
-        state.args[state.argsNames[i]] = void 0 as any
-      }
+      clearArgs(state, argIndex + 1)
 
       for (argIndex++; argIndex < argsCount; argIndex++) {
         state.argValues[argIndex] = calcArgValues(
@@ -455,10 +464,7 @@ export function randomVariantNavigation<Args extends Obj>(
   if (argsCount === 0) {
     return false
   }
-  // A template function should get only the args that are picked before its own, not those of the previous variant
-  for (let argIndex = 0; argIndex < argsCount; argIndex++) {
-    state.args[state.argsNames[argIndex]] = void 0 as any
-  }
+  clearArgs(state, 0)
   let belowMax = false
   for (let argIndex = 0; argIndex < argsCount; argIndex++) {
     // Always recalculate argValues since random picks different previous arg values each time

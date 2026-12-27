@@ -50,7 +50,8 @@ function createComplexTemplates(
 
   return {
     a: [0, 1, 2, 3, ...extraA],
-    b: ({ a }) => {
+    b: ({ a, b, c, d }) => {
+      checkNotAssigned(b ?? c ?? d)
       let values: number[]
       if (a === 0) values = [0, 1]
       else if (a === 1) values = [0, 1, 2]
@@ -58,7 +59,8 @@ function createComplexTemplates(
       else values = []
       return [...values, ...extraB]
     },
-    c: ({ a, b }) => {
+    c: ({ a, b, c, d }) => {
+      checkNotAssigned(c ?? d)
       let values: number[]
       if (a === 0) values = b === 0 ? [0, 1, 2] : [0]
       else if (a === 1) values = b === 2 ? [] : [0, 1]
@@ -66,7 +68,8 @@ function createComplexTemplates(
       else values = []
       return [...values, ...extraC]
     },
-    d: ({ b, c }) => {
+    d: ({ b, c, d }) => {
+      checkNotAssigned(d)
       const sum = (b ?? 0) + (c ?? 0)
       let values: number[]
       if (sum === 0) values = [0, 1, 2]
@@ -76,6 +79,15 @@ function createComplexTemplates(
       else values = [0]
       return [...values, ...extraD]
     },
+  }
+}
+
+/** A template function should get only the args that are assigned before its own. Any other value is left from another variant */
+function checkNotAssigned(value: null | undefined | number): void {
+  if (value != null) {
+    throw new Error(
+      `[test][createComplexTemplates] a template function got the value ${value} of another variant`,
+    )
   }
 }
 

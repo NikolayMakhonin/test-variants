@@ -251,6 +251,12 @@ export class LogInvariant {
       throw new Error(`[test][LogInvariant] error log when disabled`)
     }
 
+    // The callbacks and the template functions of this test fail only when they find a defect. Their error ends the run,
+    // and an error thrown here would replace it
+    if (!message.startsWith('[test-variants] error variant: ')) {
+      return
+    }
+
     this._logErrorCount++
 
     // Skip tests value validation for parallel (race conditions)

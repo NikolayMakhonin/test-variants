@@ -21,6 +21,7 @@ import {
   TimeoutError,
   type ModeChangeEvent,
   type ParallelOptions,
+  type TestVariantsLogOptions,
   type TestVariantsLogType,
   type TestVariantsRunOptions,
 } from 'src/common/test-variants/types'
@@ -302,19 +303,30 @@ describe('README comprehensive', () => {
 
   it('log: false disables all logging', async () => {
     const receivedLogs: string[] = []
-
-    const testVariants = createTestVariants(() => {})
-
-    await testVariants({ a: [1, 2] })({
-      log: {
-        start: false,
-        progress: false,
-        completed: false,
-        error: false,
-        modeChange: false,
-        func: (_, message) => receivedLogs.push(message),
+    const log = {
+      start: false,
+      progress: false,
+      completed: false,
+      error: false,
+      modeChange: false,
+      func: (_: TestVariantsLogType, message: string) => {
+        receivedLogs.push(message)
       },
+    } as const
+
+    await createTestVariants(() => {})({ a: [1, 2] })({ log })
+
+    const testVariantsFailed = createTestVariants(() => {
+      throw new Error('error of test')
     })
+    await expect(
+      testVariantsFailed({ a: [1, 2] })({
+        log,
+        onError: () => {
+          throw new Error('error of onError')
+        },
+      }),
+    ).rejects.toThrow('error of onError')
 
     expect(receivedLogs).toEqual([])
   })
@@ -350,6 +362,117 @@ describe('README comprehensive', () => {
       'progress',
       'completed',
     ])
+  })
+
+  it('log.error: an error of the test and an error of a callback are both logged', async () => {
+    async function getErrorLogs(
+      callbackName: 'onStart' | 'onEnd' | 'onError' | 'onModeChange',
+      isAsync: boolean,
+    ): Promise<string[]> {
+      const messages: string[] = []
+
+      const testVariants = createTestVariants(({ a }: { a: number }) => {
+        if (a === 2) {
+          throw new Error('error of test')
+        }
+      })
+
+      await expect(
+        testVariants({ a: [1, 2] })({
+          log: createErrorLog(messages),
+          [callbackName]: (event: { args?: { a: number } }) => {
+            if (event.args?.a === 1) {
+              return
+            }
+            const error = new Error('error of callback')
+            if (isAsync) {
+              return Promise.reject(error)
+            }
+            throw error
+          },
+        }),
+      ).rejects.toThrow('error of callback')
+
+      return messages
+    }
+
+    const errorOfTest =
+      '[test-variants] error variant: {"a":2}\ntests: 1\n"error of test"'
+
+    for (const isAsync of [false, true]) {
+      expect(await getErrorLogs('onStart', isAsync)).toEqual([
+        '[test-variants] error in onStart: {"args":{"a":2},"tests":1}\n"error of callback"',
+      ])
+      expect(await getErrorLogs('onEnd', isAsync)).toEqual([
+        errorOfTest,
+        '[test-variants] error in onEnd: {"args":{"a":2},"tests":1,"error":"error of test"}\n"error of callback"',
+      ])
+      expect(await getErrorLogs('onError', isAsync)).toEqual([
+        errorOfTest,
+        '[test-variants] error in onError: {"error":"error of test","args":{"a":2},"tests":1}\n"error of callback"',
+      ])
+      expect(await getErrorLogs('onModeChange', isAsync)).toEqual([
+        '[test-variants] error in onModeChange: {"mode":{"mode":"forward"},"modeIndex":0,"tests":0}\n"error of callback"',
+      ])
+    }
+  })
+
+  it('log.error: an error of a callback is logged also after another error has ended the run', async () => {
+    const messages: string[] = []
+
+    const testVariants = createTestVariants(async (_: { a: number }) => {})
+
+    await expect(
+      testVariants({ a: [1, 2] })({
+        parallel: 2,
+        log: createErrorLog(messages),
+        onEnd: ({ args }) => {
+          throw new Error(`error of variant ${args.a}`)
+        },
+      }),
+    ).rejects.toThrow('error of variant 1')
+
+    expect(messages.map(o => o.split('\n')[1])).toEqual([
+      '"error of variant 1"',
+      '"error of variant 2"',
+    ])
+  })
+
+  it('log.error: an error of a dynamic template or of getSeed is logged with the args that are known by then', async () => {
+    const testVariants = createTestVariants((_: { a: number; b: number }) => {})
+
+    for (const parallel of [1, 2]) {
+      const messages: string[] = []
+
+      await expect(
+        testVariants({
+          a: [1, 2],
+          b: ({ a }) => {
+            if (a === 2) {
+              throw new Error('error of b')
+            }
+            return [3]
+          },
+        })({ parallel, log: createErrorLog(messages) }),
+      ).rejects.toThrow('error of b')
+
+      await expect(
+        testVariants({ a: [1, 2], b: [3] })({
+          parallel,
+          log: createErrorLog(messages),
+          getSeed: ({ tests }) => {
+            if (tests === 1) {
+              throw new Error('error of getSeed')
+            }
+          },
+        }),
+      ).rejects.toThrow('error of getSeed')
+
+      expect(messages).toEqual([
+        '[test-variants] cannot create the next variant, args: {"a":2}\n"error of b"',
+        '[test-variants] cannot create the next variant, args: {"a":2,"b":3}\n"error of getSeed"',
+      ])
+    }
   })
 
   // endregion
@@ -631,7 +754,7 @@ describe('README comprehensive', () => {
     ).rejects.toThrow('error at 1')
 
     expect(calls).toEqual([1, 2])
-    expect(reports).toEqual(['onError 1', 'error'])
+    expect(reports).toEqual(['error', 'onError 1'])
   })
 
   it('parallel: the run waits for its tests also when a template function throws', async () => {
@@ -1265,30 +1388,6 @@ describe('README comprehensive', () => {
     expect(errors[0].tests).toBe(2)
   })
 
-  it('onError: called before the error is logged', async () => {
-    const events: string[] = []
-
-    const testVariants = createTestVariants(() => {
-      throw new Error('error')
-    })
-
-    await expect(
-      testVariants({ a: [1] })({
-        log: {
-          start: false,
-          progress: false,
-          modeChange: false,
-          func: type => events.push(type),
-        },
-        onError: () => {
-          events.push('onError')
-        },
-      }),
-    ).rejects.toThrow('error')
-
-    expect(events).toEqual(['onError', 'error'])
-  })
-
   it('onEnd, onError: the error is thrown also when the callback aborts the run', async () => {
     async function checkAbort(
       name: 'onEnd' | 'onError',
@@ -1358,11 +1457,11 @@ describe('README comprehensive', () => {
         'onStart 2 starts',
         'onStart 2 ends',
         'test 2',
+        'error',
         'onEnd 2 starts',
         'onEnd 2 ends',
         'onError 2 starts',
         'onError 2 ends',
-        'error',
       ])
     }
 
@@ -1949,6 +2048,43 @@ describe('README comprehensive', () => {
     expect(calls).toEqual([1, 2])
   })
 
+  it('timeout: an error of its function counts as an error of the test', async () => {
+    const messages: string[] = []
+    const events: string[] = []
+
+    const testVariants = createTestVariants(({ a }: { a: number }) => {
+      events.push(`test ${a}`)
+    })
+
+    await expect(
+      testVariants({ a: [1, 2] })({
+        log: createErrorLog(messages),
+        timeout: ({ a }) => {
+          if (a === 2) {
+            throw new Error('error of timeout')
+          }
+          return null
+        },
+        onEnd: ({ args, error }) => {
+          events.push(`onEnd ${args.a} ${error?.message}`)
+        },
+        onError: ({ args, error }) => {
+          events.push(`onError ${args.a} ${error.message}`)
+        },
+      }),
+    ).rejects.toThrow('error of timeout')
+
+    expect(events).toEqual([
+      'test 1',
+      'onEnd 1 undefined',
+      'onEnd 2 error of timeout',
+      'onError 2 error of timeout',
+    ])
+    expect(messages).toEqual([
+      '[test-variants] error variant: {"a":2}\ntests: 1\n"error of timeout"',
+    ])
+  })
+
   // endregion
 
   // region Debug mode
@@ -2197,6 +2333,22 @@ describe('README comprehensive', () => {
 
   // endregion
 })
+
+/** Creates log options that add the messages about errors to the given ones */
+function createErrorLog(messages: string[]): TestVariantsLogOptions {
+  return {
+    func: (type, message) => {
+      if (type === 'error') {
+        messages.push(message)
+      }
+    },
+    // JSON with the message alone in place of an error, because the stacks differ between browsers
+    format: obj =>
+      JSON.stringify(obj, (_key, value) =>
+        value instanceof Error ? value.message : value,
+      ),
+  }
+}
 
 /** Holds the thread for the given milliseconds, as a long synchronous calculation does */
 function blockThread(time: number): void {

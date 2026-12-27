@@ -116,7 +116,7 @@ export type TestVariantsLogOptions = {
   progress?: null | false | number
   /** Log on completion; default true */
   completed?: null | boolean
-  /** Log error details (variant index, args, error); default true */
+  /** Log the errors of the test, the templates, getSeed, and timeout with the args, and of the callbacks with their event; default true */
   error?: null | boolean
   /** Log mode changes with all parameters, the first mode at the start, later modes only together with a progress message; default true */
   modeChange?: null | boolean

@@ -24,6 +24,27 @@ function updateIterationState(
   }
 }
 
+/** Gets the next variant. An error of a template function or of getSeed is logged with the args that are picked by then */
+function nextVariant<Args extends Obj>(
+  runContext: RunContext<Args>,
+): ArgsWithSeed<Args> | null {
+  const { variantsIterator, options } = runContext
+  try {
+    return variantsIterator.next()
+  } catch (error) {
+    const { logOptions } = options
+    if (logOptions.error) {
+      const { modeStates, modeIndex } = variantsIterator
+      const { args } = modeStates[modeIndex].navigationState
+      logOptions.func(
+        'error',
+        `[test-variants] cannot create the next variant, args: ${logOptions.format(args)}\n${logOptions.format(error)}`,
+      )
+    }
+    throw error
+  }
+}
+
 function runTest<Args extends Obj>(
   runContext: RunContext<Args>,
   args: ArgsWithSeed<Args>,
@@ -119,7 +140,7 @@ async function runCycleAsync<Args extends Obj>(
         }
       }
 
-      const args = pendingArgs ?? variantsIterator.next()
+      const args = pendingArgs ?? nextVariant(runContext)
       pendingArgs = null
       if (args == null) {
         if (!variantsIterator.nextMode()) {
@@ -188,7 +209,7 @@ export function runIterationLoop<Args extends Obj>(
   }
 
   while (!abortSignal.aborted) {
-    const args = variantsIterator.next()
+    const args = nextVariant(runContext)
     if (args == null) {
       if (!variantsIterator.nextMode()) {
         break

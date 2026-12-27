@@ -96,7 +96,8 @@ const result = await testVariants({
     progress: number | false, // default: 5000 (milliseconds)
     // message about test completion
     completed: boolean,       // default: true
-    // full error log with stack trace
+    // errors with stack trace: of the test, the parameter templates, getSeed, and timeout, with the args,
+    // and of onStart, onEnd, onError, and onModeChange, with what the callback got
     error: boolean,           // default: true
     // message about iteration mode change, with info about current mode
     // The first mode is shown at the start, later modes only together with a progress message
@@ -268,8 +269,8 @@ const result = await testVariants({
     error,   // the error caught via try..catch; absent on success
   }) => void | Promise<void>,
 
-  // Called when an error occurs in the test
-  // before logging and throwing exception
+  // Called when an error occurs in the test,
+  // after the error is logged, and before it is thrown
   onError: ({
     error,  // the error caught via try..catch
     args,   // test parameters that caused the error

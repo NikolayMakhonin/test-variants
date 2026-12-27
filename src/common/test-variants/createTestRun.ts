@@ -10,6 +10,7 @@ import {
   type TestVariantsTestResult,
   TimeoutError,
 } from './types'
+import { callWithErrorLog } from './run/callWithErrorLog'
 import type {
   TestFuncResult,
   TestVariantsCreateTestRunOptions,
@@ -26,13 +27,6 @@ import {
 const DEBUG_PAUSE_THRESHOLD_MS = 50
 /** Maximum debug iterations before throwing error */
 const MAX_DEBUG_ITERATIONS = 5
-
-type OnTestError<Args extends Obj> = (
-  error: unknown,
-  args: ArgsWithSeed<Args>,
-  tests: number,
-  testOptions: TestVariantsState,
-) => PromiseOrValue<void>
 
 type CreateTimeoutPromiseOptions = {
   timeout: number
@@ -117,23 +111,24 @@ export function createTestRun<Args extends Obj>(
   const state = options.state
   const clockInternal = options.clockInternal
 
-  /**
-   * Logs the first error of a variant, then stops in the debugger when one is attached.
-   * Returns true when the user has stepped through the code there, so the variant should repeat.
-   */
-  function handleTestError(
+  function logTestError(
     error: unknown,
     args: ArgsWithSeed<Args>,
     tests: number,
-    debugIteration: number,
-  ): boolean {
-    if (debugIteration === 0 && logOptions.error) {
+  ): void {
+    if (logOptions.error) {
       logOptions.func(
         'error',
         `[test-variants] error variant: ${logOptions.format(args)}\ntests: ${tests}\n${logOptions.format(error)}`,
       )
     }
+  }
 
+  /**
+   * Stops in the debugger when one is attached.
+   * Returns true when the user has stepped through the code there, so the variant should repeat.
+   */
+  function pauseInDebugger(debugIteration: number): boolean {
     if (!pauseDebuggerOnError) {
       return false
     }
@@ -211,20 +206,25 @@ export function createTestRun<Args extends Obj>(
     }
   }
 
-  /** Runs the test once. When the test fails, the result is the result of onTestError */
+  /**
+   * Runs the test once. When the test fails, its error is reported and thrown.
+   * A repeat of a failed variant in the debugger passes onRepeatFail, which is called instead
+   */
   function testRunOnce(
     args: ArgsWithSeed<Args>,
     tests: number,
     testOptions: TestVariantsState,
-    onTestError: OnTestError<Args>,
+    onRepeatFail?: null | (() => void),
   ): PromiseOrValue<void | TestFuncResult> {
-    const promiseOrVoid = onStart?.({ args, tests })
+    const promiseOrVoid =
+      onStart &&
+      callWithErrorLog('onStart', onStart, { args, tests }, logOptions)
     if (isPromiseLike(promiseOrVoid)) {
       return promiseOrVoid.then(() =>
-        testRunAfterStart(args, tests, testOptions, onTestError),
+        testRunAfterStart(args, tests, testOptions, onRepeatFail),
       )
     }
-    return testRunAfterStart(args, tests, testOptions, onTestError)
+    return testRunAfterStart(args, tests, testOptions, onRepeatFail)
   }
 
   /** The part of testRunOnce after onStart */
@@ -232,10 +232,10 @@ export function createTestRun<Args extends Obj>(
     args: ArgsWithSeed<Args>,
     tests: number,
     testOptions: TestVariantsState,
-    onTestError: OnTestError<Args>,
+    onRepeatFail: null | undefined | (() => void),
   ): PromiseOrValue<void | TestFuncResult> {
-    const timeout = resolveTimeout(options.timeout, args)
     const timeStart = clockInternal.time.value()
+    let timeout: number | null = null
 
     function onTestSuccess(
       value: TestVariantsTestResult,
@@ -250,7 +250,9 @@ export function createTestRun<Args extends Obj>(
 
       updateMaxTestDuration(duration)
       const result = normalizeTestResult(value, isAsync)
-      const promiseOrVoid = onEnd?.({ args, tests, result })
+      const promiseOrVoid =
+        onEnd &&
+        callWithErrorLog('onEnd', onEnd, { args, tests, result }, logOptions)
       if (isPromiseLike(promiseOrVoid)) {
         return promiseOrVoid.then(() => result)
       }
@@ -264,20 +266,32 @@ export function createTestRun<Args extends Obj>(
       // An abort that comes later, while onEnd lasts, is not the reason of the error
       const isInterrupted = testOptions.abortSignal.aborted
 
-      function reportTestError(): PromiseOrValue<void> {
-        if (!isInterrupted) {
-          return onTestError(error, args, tests, testOptions)
-        }
+      // The log comes before the callbacks, because one of them can fail, never end, or end the process
+      if (!isInterrupted && !onRepeatFail) {
+        logTestError(error, args, tests)
       }
 
-      const promiseOrVoid = onEnd?.({ args, tests, error })
+      function afterOnEnd(): PromiseOrValue<void> {
+        if (isInterrupted) {
+          return
+        }
+        if (onRepeatFail) {
+          return onRepeatFail()
+        }
+        return handleFirstError(error, args, tests, testOptions)
+      }
+
+      const promiseOrVoid =
+        onEnd &&
+        callWithErrorLog('onEnd', onEnd, { args, tests, error }, logOptions)
       return isPromiseLike(promiseOrVoid)
-        ? promiseOrVoid.then(reportTestError)
-        : reportTestError()
+        ? promiseOrVoid.then(afterOnEnd)
+        : afterOnEnd()
     }
 
     let promiseOrValue: PromiseOrValue<TestVariantsTestResult>
     try {
+      timeout = resolveTimeout(options.timeout, args)
       promiseOrValue = timeout
         ? testWithTimeout(args, testOptions, timeout, timeStart)
         : test(args, testOptions)
@@ -295,7 +309,7 @@ export function createTestRun<Args extends Obj>(
   }
 
   /**
-   * Reports the first error of a variant to onError and to the log, then throws it.
+   * Reports the first error of a variant to onError, then throws it.
    * The errors of its repeats in the debugger are not reported
    */
   function handleFirstError(
@@ -304,23 +318,22 @@ export function createTestRun<Args extends Obj>(
     tests: number,
     testOptions: TestVariantsState,
   ): PromiseOrValue<void> {
-    const promiseOrVoid = onError?.({ error, args, tests })
+    const promiseOrVoid =
+      onError &&
+      callWithErrorLog('onError', onError, { error, args, tests }, logOptions)
     if (isPromiseLike(promiseOrVoid)) {
-      return promiseOrVoid.then(() =>
-        throwFirstError(error, args, tests, testOptions),
-      )
+      return promiseOrVoid.then(() => throwFirstError(error, args, testOptions))
     }
-    return throwFirstError(error, args, tests, testOptions)
+    return throwFirstError(error, args, testOptions)
   }
 
   /** The part of handleFirstError after onError */
   function throwFirstError(
     error: unknown,
     args: ArgsWithSeed<Args>,
-    tests: number,
     testOptions: TestVariantsState,
   ): Promise<never> {
-    if (handleTestError(error, args, tests, 0)) {
+    if (pauseInDebugger(0)) {
       return debugVariant(error, args, testOptions)
     }
     throw error
@@ -345,8 +358,8 @@ export function createTestRun<Args extends Obj>(
         shouldRepeat = false
         const tests = state.tests
         state.tests++
-        await testRunOnce(args, tests, testOptions, error => {
-          shouldRepeat = handleTestError(error, args, tests, debugIteration)
+        await testRunOnce(args, tests, testOptions, () => {
+          shouldRepeat = pauseInDebugger(debugIteration)
         })
       }
     } finally {
@@ -355,11 +368,5 @@ export function createTestRun<Args extends Obj>(
     throw firstError
   }
 
-  return function testRun(
-    args: ArgsWithSeed<Args>,
-    tests: number,
-    testOptions: TestVariantsState,
-  ): PromiseOrValue<void | TestFuncResult> {
-    return testRunOnce(args, tests, testOptions, handleFirstError)
-  }
+  return testRunOnce
 }

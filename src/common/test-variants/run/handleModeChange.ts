@@ -1,5 +1,6 @@
 import type { PromiseOrValue } from '@flemist/simple-utils'
 import type { ModeChangeEvent } from '../types'
+import { callWithErrorLog } from './callWithErrorLog'
 import type { RunContext } from './RunContext'
 
 /** Calls onModeChange with the current mode of the iterator, and leaves the event for the log */
@@ -17,5 +18,8 @@ export function handleModeChange(
   }
   state.pendingModeChange = event
 
-  return options.onModeChange?.(event)
+  const { onModeChange, logOptions } = options
+  if (onModeChange) {
+    return callWithErrorLog('onModeChange', onModeChange, event, logOptions)
+  }
 }

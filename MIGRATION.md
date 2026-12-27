@@ -40,7 +40,7 @@ onEnd: ({ args }) => {
 
 ### `onEnd`
 
-If `onEnd` throws after a test that has passed, for example because it checks the result, the run rejects with this error, as in version 5. If the test was not async, version 5 did three more things with this error: it called `onEnd` again, wrote the error with the args of the test into the log, and called `onError`. None of this happens now. If you need the args, put them into the message of your error.
+If `onEnd` throws after a test that has passed, for example because it checks the result, the run rejects with this error, as in version 5. If the test was not async, version 5 also called `onEnd` again, and then `onError`, with this error. This no longer happens. If your `onError` must get such an error, move the check from `onEnd` into your test.
 
 ### `onError`
 
