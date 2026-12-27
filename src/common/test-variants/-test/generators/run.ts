@@ -4,11 +4,13 @@ import type {
   ModeConfig,
   ModeType,
   ParallelOptions,
+  TestVariantsLogType,
   TestVariantsRunOptions,
 } from '../../types'
 import {
   ITERATIONS_SYNC,
   LIMIT_RANDOM_MODE_DEFAULT,
+  LOG_OPTIONS_DEFAULT,
   PARALLEL_MAX,
   TIME_MAX,
 } from '../constants'
@@ -209,14 +211,25 @@ export function generateLogOptions(
   options: StressTestArgs,
 ): LogOptions {
   const { withLog } = options
+  function generateSwitch(
+    type: Exclude<TestVariantsLogType, 'progress'>,
+  ): null | undefined | boolean {
+    const isEnabled = generateBoolean(rnd, withLog)
+    return generateOptional(rnd, isEnabled, LOG_OPTIONS_DEFAULT[type])
+  }
+  const progressDefault = LOG_OPTIONS_DEFAULT.progress
+  // The default comes as often as each of 0, 1, and 2
+  const interval = randomBoolean(rnd, 0.2)
+    ? progressDefault
+    : generateBoundaryInt(rnd, TIME_MAX)
+  const progress = generateBoolean(rnd, withLog) && interval
   return {
-    replay: generateBoolean(rnd, withLog),
-    start: generateBoolean(rnd, withLog),
-    progress:
-      generateBoolean(rnd, withLog) && generateBoundaryInt(rnd, TIME_MAX),
-    completed: generateBoolean(rnd, withLog),
-    error: generateBoolean(rnd, withLog),
-    modeChange: generateBoolean(rnd, withLog),
-    debug: generateBoolean(rnd, withLog),
+    replay: generateSwitch('replay'),
+    start: generateSwitch('start'),
+    progress: generateOptional(rnd, progress, progressDefault),
+    completed: generateSwitch('completed'),
+    error: generateSwitch('error'),
+    modeChange: generateSwitch('modeChange'),
+    debug: generateSwitch('debug'),
   }
 }

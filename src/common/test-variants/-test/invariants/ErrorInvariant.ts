@@ -1,4 +1,4 @@
-import { formatAny } from '@flemist/simple-utils'
+import { type ClockMock, formatAny } from '@flemist/simple-utils'
 import type {
   ErrorEvent,
   TestVariantsResult,
@@ -11,32 +11,35 @@ import type { TestArgs } from '../types'
 
 type ReportedError = {
   event: ErrorEvent<TestArgs>
+  /** The index of the failed variant */
   variantIndex: number
+  /** When onError has got the event */
+  time: number
 }
 
 /** Checks that a run with errors throws the best of them, or returns it with dontThrowIfError */
 export class ErrorInvariant {
   private readonly _runOptions: TestVariantsRunOptions<TestArgs>
   private readonly _runModel: RunModel
+  private readonly _clock: ClockMock
   private readonly _isParallel: boolean
-  /** What onError has got, with the index of the failed variant */
+  /** What onError has got, in the order of the calls */
   private readonly _reported: ReportedError[] = []
 
   constructor(
     runOptions: TestVariantsRunOptions<TestArgs>,
     runModel: RunModel,
+    clock: ClockMock,
   ) {
     this._runOptions = runOptions
     this._runModel = runModel
+    this._clock = clock
     this._isParallel = getParallelLimit(runOptions.parallel) > 1
   }
 
-  get reportedCount(): number {
-    return this._reported.length
-  }
-
   onError(event: ErrorEvent<TestArgs>, variantIndex: number): void {
-    this._reported.push({ event, variantIndex })
+    const time = this._clock.time.value()
+    this._reported.push({ event, variantIndex, time })
   }
 
   /** Call after the end of the run. abortReason is the reason of an abort from outside, if there was one */
@@ -76,16 +79,22 @@ export class ErrorInvariant {
     return findBestError?.dontThrowIfError ? [] : errors
   }
 
-  /** The errors that the run can end with */
+  /** The errors that the run can end with. A parallel run handles the errors of one moment in an unknown order */
   private _getBestErrors(): ErrorEvent<TestArgs>[] {
-    const { findBestError } = this._runOptions
-    // Without parallel, each error is better than the one before it, or it comes from the same variant. A parallel run
-    // handles errors in an unknown order, and without findBestError it ends with the first one that it handles
-    const errors = this._isParallel
-      ? this._reported.filter(
-          o => !findBestError || this._runModel.isBestError(o.variantIndex),
-        )
-      : this._reported.slice(-1)
+    const reported = this._reported
+    const best = this._runOptions.findBestError
+      ? reported.filter(o => this._runModel.isBestError(o.variantIndex))
+      : []
+    let errors: ReportedError[]
+    if (best.length > 0) {
+      // Without parallel, each of them is better than the one before it, or it comes from the same variant
+      errors = this._isParallel ? best : best.slice(-1)
+    } else {
+      // The first error ends a run without findBestError. With it, the first one stays the best while none limits the run
+      errors = this._isParallel
+        ? reported.filter(o => o.time === reported[0].time)
+        : reported.slice(0, 1)
+    }
     return errors.map(o => o.event)
   }
 }

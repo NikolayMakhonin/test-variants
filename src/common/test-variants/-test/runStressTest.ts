@@ -22,6 +22,10 @@ export async function runStressTest(
     argType: ['static', 'dynamic', null],
     retriesToErrorMax: [0, 1, 2],
     argValueType: ['primitive', 'object', null],
+    withNewObjects: ({ argType, argValueType }) =>
+      argType === 'static' || argValueType === 'primitive'
+        ? [false]
+        : [false, true, null],
     modeType: ['forward', 'backward', 'random', null],
     modesCountMax: [1, 2, 3],
     modeCyclesMax: [1, 2],

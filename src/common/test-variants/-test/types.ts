@@ -1,10 +1,7 @@
-import type { RequiredNonNullable } from '@flemist/simple-utils'
 import type { TestVariantsLogOptions } from '../types'
 
-/** What the log of a run shows, with a value for each option */
-export type LogOptions = RequiredNonNullable<
-  Omit<TestVariantsLogOptions, 'func' | 'format'>
->
+/** What the log of a run shows */
+export type LogOptions = Omit<TestVariantsLogOptions, 'func' | 'format'>
 
 export type ObjectValue = {
   value: number
@@ -18,6 +15,8 @@ export type Template = Record<string, TemplateArray | TemplateFunc>
 export type StressTestArgs = {
   argType: 'static' | 'dynamic' | null
   argValueType: 'primitive' | 'object' | null
+  /** Whether a template function makes its objects anew at each call. With null, some of them do */
+  withNewObjects: boolean | null
   argsCountMax: number
   argValuesCountMax: number
   /** The first of the variants that fail, or 'none' when none does. With null, it is a random one */

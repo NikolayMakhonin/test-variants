@@ -21,7 +21,8 @@ describe('build', { timeout: 2 * 60 * 1000 }, () => {
         { env: { ...process.env, NODE_ENV: 'production' } },
       )
     },
-    2 * 60 * 1000,
+    // The build takes 6 s alone, but took more than 2 minutes beside heavy work of other programs
+    10 * 60 * 1000,
   )
 
   afterAll(async () => {

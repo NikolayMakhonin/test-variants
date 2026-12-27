@@ -11,7 +11,6 @@ import type { CallbackName } from './generators/generateCallbackTypes'
 import type { TestCase } from './generators/generateTestCase'
 import type { CallController } from './helpers/CallController'
 import { deepFreezeJsonLike } from './helpers/deepFreezeJsonLike'
-import { getParallelLimit } from './helpers/getParallelLimit'
 import { log } from './helpers/log'
 import { CallbacksInvariant } from './invariants/CallbacksInvariant'
 import { CallOptionsInvariant } from './invariants/CallOptionsInvariant'
@@ -53,12 +52,9 @@ export class RunChecker {
       clock,
     })
     this._callbacksInvariant = new CallbacksInvariant(testCase)
-    this._errorInvariant = new ErrorInvariant(runOptions, this._runModel)
+    this._errorInvariant = new ErrorInvariant(runOptions, this._runModel, clock)
     this._parallelInvariant = new ParallelInvariant(testCase, callController)
-    this._logInvariant = new LogInvariant(
-      logOptions,
-      getParallelLimit(runOptions.parallel),
-    )
+    this._logInvariant = new LogInvariant(logOptions, clock)
     this._callOptionsInvariant = new CallOptionsInvariant(runOptions, clock)
   }
 
@@ -95,6 +91,7 @@ export class RunChecker {
         'onError',
         event => {
           callbacks.begin('onError', event)
+          this._logInvariant.onError(event)
           this._errorInvariant.onError(event, this._variantIndexes[event.tests])
         },
         event => {
@@ -105,7 +102,7 @@ export class RunChecker {
         'onModeChange',
         event => {
           callbacks.beginModeChange()
-          this._logInvariant.onModeChange(event.modeIndex, event.mode.mode)
+          this._logInvariant.onModeChange(event)
           this._runModel.onModeChange(event)
         },
         () => {
@@ -185,10 +182,7 @@ export class RunChecker {
     const isCompletedSkipped =
       caughtError != null &&
       (isAborted || !this._testCase.runOptions.findBestError)
-    this._logInvariant.validateFinal(
-      this._errorInvariant.reportedCount,
-      isCompletedSkipped,
-    )
+    this._logInvariant.validateFinal(isCompletedSkipped)
     this._parallelInvariant.validateFinal(isAborted)
     this._callOptionsInvariant.validateFinal()
   }
@@ -198,13 +192,14 @@ export class RunChecker {
       log(`[${type}] ${message}`)
     }
     this._check(() => {
-      this._logInvariant.onLog(type, message, this._callController.callCount)
+      this._logInvariant.onLog(type, message, this._variantIndexes.length)
     })
   }
 
   /** Call when the run has picked the args of the next test: in onStart, or in a run without it at the start of the test */
   private _onPick(args: TestArgs): void {
     deepFreezeJsonLike(args)
+    this._logInvariant.onTest()
     this._variantIndexes.push(this._runModel.onTest(args))
   }
 

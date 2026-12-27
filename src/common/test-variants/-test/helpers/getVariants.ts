@@ -7,6 +7,8 @@ export type Variant = {
   argValues: readonly TemplateArray[]
   /** The index of the value of the arg among these values */
   indexes: readonly number[]
+  /** Whether the template makes an object of these args anew at each call, so that it never gives the same args twice */
+  hasNewObjects: boolean
 }
 
 /** Lists all variants of a template in the order of the mode forward. A template without args has none */
@@ -15,19 +17,29 @@ export function getVariants(template: Template): Variant[] {
   if (argKeys.length === 0) {
     return []
   }
-  let variants: Variant[] = [{ args: {}, argValues: [], indexes: [] }]
+  let variants: Variant[] = [
+    { args: {}, argValues: [], indexes: [], hasNewObjects: false },
+  ]
   for (let i = 0; i < argKeys.length; i++) {
     const key = argKeys[i]
     const argTemplate = template[key]
-    variants = variants.flatMap(({ args, argValues, indexes }) => {
-      const values =
-        typeof argTemplate === 'function' ? argTemplate(args) : argTemplate
-      return values.map((value, index) => ({
-        args: { ...args, [key]: value },
-        argValues: [...argValues, values],
-        indexes: [...indexes, index],
-      }))
-    })
+    variants = variants.flatMap(
+      ({ args, argValues, indexes, hasNewObjects }) => {
+        function getValues(): TemplateArray {
+          return typeof argTemplate === 'function'
+            ? argTemplate(args)
+            : argTemplate
+        }
+        const values = getValues()
+        const valuesOfNextCall = getValues()
+        return values.map((value, index) => ({
+          args: { ...args, [key]: value },
+          argValues: [...argValues, values],
+          indexes: [...indexes, index],
+          hasNewObjects: hasNewObjects || value !== valuesOfNextCall[index],
+        }))
+      },
+    )
   }
   return variants
 }

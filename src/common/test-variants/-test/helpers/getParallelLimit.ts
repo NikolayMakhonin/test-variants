@@ -1,28 +1,12 @@
-import type { ParallelOptions } from 'src/common/test-variants/types'
+import type { TestVariantsRunOptions } from '../../types'
 
-/**
- * Extracts actual parallel limit from parallel option
- *
- * @returns 1 for sequential, Infinity for unlimited, or the specified count
- */
+/** Gives how many tests can run at the same time by the option parallel of a run. Infinity means any number */
 export function getParallelLimit(
-  parallel: number | boolean | ParallelOptions | null | undefined,
+  parallel: TestVariantsRunOptions['parallel'],
 ): number {
-  if (parallel == null || parallel === false) {
-    return 1
-  }
-  if (parallel === true) {
-    return Infinity
-  }
-  if (typeof parallel === 'number') {
-    return parallel > 1 ? parallel : 1
-  }
-  const count = parallel.count
-  if (count == null || count === false) {
-    return 1
-  }
+  const count = typeof parallel === 'object' ? parallel?.count : parallel
   if (count === true) {
     return Infinity
   }
-  return count > 1 ? count : 1
+  return count ? Math.max(1, count) : 1
 }

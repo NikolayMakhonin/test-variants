@@ -1,33 +1,19 @@
 import { resetLog } from './helpers/log'
-import { isPromiseLike } from '@flemist/simple-utils'
 
 let logEnabled = false
 
-export function isLogEnabled() {
+/** Whether the randomized test logs its steps */
+export function isLogEnabled(): boolean {
   return logEnabled
 }
 
-export function runWithLogs<T>(func: () => T): T {
+/** Runs the function with the log of the randomized test, and drops the messages that came before */
+export async function runWithLogs(func: () => Promise<void>): Promise<void> {
   logEnabled = true
   resetLog()
   try {
-    const result = func()
-    if (isPromiseLike(result)) {
-      return result.then(
-        o => {
-          logEnabled = false
-          return o
-        },
-        err => {
-          logEnabled = false
-          throw err
-        },
-      ) as any
-    }
+    await func()
+  } finally {
     logEnabled = false
-    return result
-  } catch (err) {
-    logEnabled = false
-    throw err
   }
 }

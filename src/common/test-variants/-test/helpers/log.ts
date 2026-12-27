@@ -7,6 +7,7 @@ function formatObject(obj: unknown): string {
   return formatAny(obj, { pretty: true, maxDepth: 5, maxItems: 50 })
 }
 
+/** Logs the values as one message, and keeps the last messages for __getStressTestLogLast */
 export function log(...args: unknown[]): void {
   const message = args
     .map(a => (typeof a === 'string' ? a : formatObject(a)))

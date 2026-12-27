@@ -1,17 +1,10 @@
+/** Freezes an object or an array with every object and array inside of it. Any other value stays as it is */
 export function deepFreezeJsonLike(value: unknown): void {
   if (value == null || typeof value !== 'object') {
     return
   }
   Object.freeze(value)
-  if (Array.isArray(value)) {
-    for (let i = 0, len = value.length; i < len; i++) {
-      deepFreezeJsonLike(value[i])
-    }
-  } else {
-    for (const key in value) {
-      if (Object.prototype.hasOwnProperty.call(value, key)) {
-        deepFreezeJsonLike((value as Record<string, unknown>)[key])
-      }
-    }
+  for (const item of Object.values(value)) {
+    deepFreezeJsonLike(item)
   }
 }

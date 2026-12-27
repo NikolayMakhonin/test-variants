@@ -62,8 +62,8 @@ type Step =
 /**
  * A simple model of a run. It finds the steps of the run by the rules of the README, from the list of all variants. It
  * throws when the run takes another step: begins a mode too early or too late, gives a test other args, or ends at
- * another moment. In a parallel run, it knows the steps only until the first error. After that, it checks the order of
- * the modes, the limits, and that each test gets a variant that the errors allow
+ * another moment. In a parallel run, it knows the steps only until the first error that limits the run. After that, it
+ * checks the order of the modes, the limits, and that each test gets a variant that the errors allow
  */
 export class RunModel {
   private readonly _options: RunModelOptions
@@ -82,7 +82,7 @@ export class RunModel {
   /**
    * The failed variants that no other failed variant is better than, one of which limits the run. Without parallel, this
    * is the last failed one. A parallel run handles errors in an unknown order, and with limitArgOnError two errors can
-   * each exclude the variant of the other, so there can be several
+   * each exclude the variant of the other, so there can be several. A variant whose error limits nothing is left out
    */
   private _bestErrorIndexes: readonly number[] = []
   /** Whether the run was aborted from outside */
@@ -90,8 +90,9 @@ export class RunModel {
   /** Counts the steps also where the model does not know them, to find a run that never ends */
   private _stepsCount = 0
   /**
-   * When a test of a parallel run has failed last. The run handles the error a little later, but before the clock moves.
-   * Other tests can end and begin until then in an unknown order, so after the first error the model knows no steps
+   * When a test of a parallel run has failed last with an error that limits the run. The run handles the error a little
+   * later, but before the clock moves. Other tests can end and begin until then in an unknown order, so after the first
+   * such error the model knows no steps
    */
   private _timeParallelError: number | null = null
 
@@ -144,9 +145,11 @@ export class RunModel {
     const { variants, runOptions } = this._options
     // The function getSeed of the randomized test gives the count of the tests before this one
     const seedArgs: TestArgs = runOptions.getSeed ? { seed: this._tests } : {}
-    const variantIndex = variants.findIndex(o =>
-      isShallowEqual({ ...o.args, ...seedArgs }, args),
-    )
+    const variantIndex = variants.findIndex(o => {
+      // When the template makes the objects anew at each call, the test gets others than the list of variants holds
+      const isEqual = o.hasNewObjects ? deepEqualJsonLike : isShallowEqual
+      return isEqual({ ...o.args, ...seedArgs }, args)
+    })
     if (variantIndex < 0) {
       throw new Error(
         `[test][RunModel] the test ${this._tests} gets the args ${formatAny(args)}; expected: a variant of the template with ${formatAny(seedArgs)}`,
@@ -184,6 +187,17 @@ export class RunModel {
 
   /** Call when a test of the variant fails, before it throws */
   onError(variantIndex: number): void {
+    const { variants, runOptions } = this._options
+    const { findBestError } = runOptions
+    if (
+      findBestError &&
+      !findBestError.equals &&
+      variants[variantIndex].hasNewObjects
+    ) {
+      // The run looks for the variant among objects that the template makes anew, and does not find it. So the error
+      // limits nothing, and changes no step of the run
+      return
+    }
     const indexes = this._bestErrorIndexes
     if (!indexes.some(o => this._isBetter(o, variantIndex))) {
       this._bestErrorIndexes = [
@@ -203,7 +217,7 @@ export class RunModel {
     this._isAborted = true
   }
 
-  /** Whether the run can end with an error of this variant as the best one */
+  /** Whether the errors of this variant are among the best ones that limit the run */
   isBestError(variantIndex: number): boolean {
     return this._bestErrorIndexes.includes(variantIndex)
   }

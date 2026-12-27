@@ -7,7 +7,7 @@ import type {
   TemplateValue,
   TestArgs,
 } from '../types'
-import { generateCount } from './primitives'
+import { generateBoolean, generateCount } from './primitives'
 
 /** Generates a template with args of two kinds, static arrays and functions. Rarely, it has no args or no variants */
 export function generateTemplate(
@@ -55,8 +55,10 @@ function generateArgValues(
 const EMPTY_PROBABILITY = 0.3
 
 /**
- * Generates a template function that gives one of two arrays, by the values of all args before its own.
- * It should get exactly these args, so it throws when it lacks one of them, or gets its own arg or a later one
+ * Generates a template function that gives one of two arrays, by the values of all args before its own. The objects in
+ * the arrays are the same at each call, or made anew.
+ * The function should get exactly the args before its own, so it throws when it lacks one of them, or gets its own arg or
+ * a later one
  */
 function generateDynamicArg(
   rnd: Random,
@@ -70,6 +72,7 @@ function generateDynamicArg(
   const valuesOfOdd = randomBoolean(rnd, EMPTY_PROBABILITY)
     ? Object.freeze([])
     : generateArgValues(rnd, options)
+  const withNewObjects = generateBoolean(rnd, options.withNewObjects)
   return function dynamicArg(args: Partial<TestArgs>): TemplateArray {
     let sum = 0
     for (let i = 0, len = argKeys.length; i < len; i++) {
@@ -84,6 +87,9 @@ function generateDynamicArg(
         sum += typeof value === 'object' ? value.value : value
       }
     }
-    return sum % 2 === 0 ? valuesOfEven : valuesOfOdd
+    const values = sum % 2 === 0 ? valuesOfEven : valuesOfOdd
+    return withNewObjects
+      ? values.map(o => (typeof o === 'object' ? Object.freeze({ ...o }) : o))
+      : values
   }
 }
