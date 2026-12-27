@@ -1242,6 +1242,39 @@ describe('README comprehensive', () => {
     })
   })
 
+  it('findBestError.limitArgOnError: a variant that it excludes gets no further attempts', async () => {
+    for (const limitArgOnError of [true, () => true]) {
+      const calls: string[] = []
+
+      const testVariants = createTestVariants(
+        ({ a, b }: { a: number; b: number }) => {
+          calls.push(`${a}-${b}`)
+          if (calls.length === 7) {
+            throw new Error('error')
+          }
+        },
+      )
+
+      await testVariants({ a: [1, 2], b: [1, 2, 3] })({
+        log: false,
+        limitTests: 9,
+        iterationModes: [
+          { mode: 'forward', attemptsPerVariant: 2, limitTests: 5 },
+          { mode: 'backward', limitTests: 2 },
+        ],
+        findBestError: { limitArgOnError, dontThrowIfError: true },
+      })
+
+      expect(calls).toEqual([
+        // The turn of the mode forward ends after the first attempt of 1-3
+        ...['1-1', '1-1', '1-2', '1-2', '1-3'],
+        // The error at 2-2 excludes 1-3, because its b is greater
+        ...['2-3', '2-2'],
+        ...['2-1', '2-1'],
+      ])
+    }
+  })
+
   it('findBestError.limitArgOnError function: custom per-arg limiting', async () => {
     const limitedArgs: string[] = []
 

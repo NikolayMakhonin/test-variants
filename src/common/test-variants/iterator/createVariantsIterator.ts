@@ -18,7 +18,7 @@ import {
   advanceVariantNavigation,
   calcArgsIndexes,
   createVariantNavigationState,
-  isVariantNavigationAtLimit,
+  isVariantWithinLimits,
   randomVariantNavigation,
   retreatVariantNavigation,
 } from './variant-navigation/variantNavigation'
@@ -550,8 +550,8 @@ export function createVariantsIterator<Args extends Obj>(
       navigationState.attempts > 0 &&
       navigationState.attempts < attemptsPerVariant
     ) {
-      // Skip remaining attempts if variant became excluded (e.g., after error with includeErrorVariant: false)
-      if (isVariantNavigationAtLimit(navigationState)) {
+      // The variant can be excluded while it has attempts left: by its own error, or by an error in another mode
+      if (!isVariantWithinLimits(navigationState)) {
         return null
       }
       navigationState.attempts++

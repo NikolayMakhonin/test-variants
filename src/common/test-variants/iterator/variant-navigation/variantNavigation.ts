@@ -114,7 +114,7 @@ export function getArgValueMaxIndex(
 }
 
 /** Check if variant navigation is at limit or beyond (lexicographic comparison) */
-export function isVariantNavigationAtLimit<Args extends Obj>(
+function isVariantNavigationAtLimit<Args extends Obj>(
   state: VariantNavigationState<Args>,
 ): boolean {
   const argsCount = state.indexes.length
@@ -136,6 +136,22 @@ export function isVariantNavigationAtLimit<Args extends Obj>(
   }
   // All args exactly at their limits
   return !state.includeErrorVariant
+}
+
+/** Check if the limits let the current variant run: the order of the variants, and limitArgOnError for each arg */
+export function isVariantWithinLimits<Args extends Obj>(
+  state: VariantNavigationState<Args>,
+): boolean {
+  if (isVariantNavigationAtLimit(state)) {
+    return false
+  }
+  const argsCount = state.indexes.length
+  for (let argIndex = 0; argIndex < argsCount; argIndex++) {
+    if (state.indexes[argIndex] > getArgValueMaxIndex(state, argIndex, true)) {
+      return false
+    }
+  }
+  return true
 }
 
 /** Reset variant navigation to initial state; variant position will be undefined */
