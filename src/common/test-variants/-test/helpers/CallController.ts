@@ -17,14 +17,14 @@ export class CallController {
   private _maxConcurrent = 0
   /** Whether the tests are async. With null, every second one is */
   private readonly _isAsync: boolean | null
-  /** Whether an async test takes 1 ms of the clock */
-  private readonly _withDelay: boolean
+  /** How long each async test takes, in milliseconds of the clock. With 0, it ends in a microtask */
+  private readonly _testDuration: number
   private readonly _abortController: IAbortControllerFast
   private readonly _clock: ClockMock
 
-  constructor(isAsync: boolean | null, withDelay: boolean) {
+  constructor(isAsync: boolean | null, testDuration: number) {
     this._isAsync = isAsync
-    this._withDelay = withDelay
+    this._testDuration = testDuration
     this._abortController = new AbortControllerFast()
     this._clock = new ClockMock()
   }
@@ -62,10 +62,12 @@ export class CallController {
     }
 
     if (shouldBeAsync) {
-      if (this._withDelay) {
-        return delay(1, this._abortController.signal, this._clock).then(
-          complete,
-        )
+      if (this._testDuration > 0) {
+        return delay(
+          this._testDuration,
+          this._abortController.signal,
+          this._clock,
+        ).then(complete)
       }
       return Promise.resolve().then(complete)
     }

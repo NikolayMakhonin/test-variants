@@ -48,6 +48,12 @@ function generateArgValues(
   return Object.freeze(values)
 }
 
+// The probability that a template function has no values for an odd sum of the args before its own. Chosen by a
+// measurement of how often the randomized test finds a defect put into the library. A defect that made the mode backward
+// skip variants was found 2.6 times as often with 0.3 as with 0, and not measurably more often with 0.5 and 0.7. The
+// other defects were found as often with 0.3 as with 0, and 1.6% less often with 0.5
+const EMPTY_PROBABILITY = 0.3
+
 /**
  * Generates a template function that gives one of two arrays, by the values of all args before its own.
  * It should get exactly these args, so it throws when it lacks one of them, or gets its own arg or a later one
@@ -59,7 +65,11 @@ function generateDynamicArg(
   argIndex: number,
 ): TemplateFunc {
   const valuesOfEven = generateArgValues(rnd, options)
-  const valuesOfOdd = generateArgValues(rnd, options)
+  // Only this array is often empty. The first arg has no args before it, so it always takes the other one, and a template
+  // without values for its first arg has no variants
+  const valuesOfOdd = randomBoolean(rnd, EMPTY_PROBABILITY)
+    ? Object.freeze([])
+    : generateArgValues(rnd, options)
   return function dynamicArg(args: Partial<TestArgs>): TemplateArray {
     let sum = 0
     for (let i = 0, len = argKeys.length; i < len; i++) {

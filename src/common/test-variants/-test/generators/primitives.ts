@@ -10,6 +10,20 @@ export function generateBoolean(rnd: Random, option: null | boolean): boolean {
   return option ?? randomBoolean(rnd)
 }
 
+/**
+ * Gives the value of an option. When it is the default of this option, it can also come as null or undefined, because
+ * both should mean the same
+ */
+export function generateOptional<T>(
+  rnd: Random,
+  value: T,
+  valueDefault: T,
+): T | null | undefined {
+  return value === valueDefault
+    ? randomItem(rnd, [value, null, undefined])
+    : value
+}
+
 /** Picks a number from 0 to max. Each of 0, 1, and 2 comes as often as all the numbers above them together */
 export function generateBoundaryInt(rnd: Random, max: number): number {
   const value = randomInt(rnd, 0, Math.min(max, 3) + 1)

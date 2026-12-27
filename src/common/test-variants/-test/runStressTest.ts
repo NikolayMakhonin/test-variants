@@ -25,7 +25,8 @@ export async function runStressTest(
     modeType: ['forward', 'backward', 'random', null],
     modesCountMax: [1, 2, 3],
     modeCyclesMax: [1, 2],
-    modeAttemptsMax: [1, 2],
+    modeAttemptsMax: [1, 2, 3],
+    withTimeLimits: [false, true, null],
     findBestError: [false, true, null],
     withEquals: ({ findBestError }) =>
       findBestError !== false ? [false, true, null] : [false],
@@ -40,7 +41,9 @@ export async function runStressTest(
     argsCountMax: [1, 2, 3],
     argValuesCountMax: [1, 2, 3],
     parallel: [false, 1, 4, 8, true, null],
-    errorVariantIndex: ['none', 0, 'last', 'after-last', null],
+    sequentialOnError: ({ parallel }) =>
+      parallel === false || parallel === 1 ? [false] : [false, true, null],
+    errorVariantIndex: ['none', 0, 'last', null],
     async: [false, true, null],
     withDelay: [false, true, null],
     withLog: [false, true, null],

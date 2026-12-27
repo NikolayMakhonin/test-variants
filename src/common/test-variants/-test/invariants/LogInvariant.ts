@@ -1,6 +1,5 @@
-import type { TestVariantsLogOptions } from 'src/common'
-import type { TestVariantsLogType } from 'src/common/test-variants/types'
-import { RequiredNonNullable } from '@flemist/simple-utils'
+import type { TestVariantsLogType } from '../../types'
+import type { LogOptions } from '../types'
 
 /**
  * Validates log callback behavior
@@ -83,13 +82,10 @@ export class LogInvariant {
   private _pendingModeInfo: { modeIndex: number; modeName: string } | null =
     null
 
-  private readonly _logOptions: TestVariantsLogOptions
+  private readonly _logOptions: LogOptions
   private readonly _parallelLimit: number
 
-  constructor(
-    logOptions: RequiredNonNullable<TestVariantsLogOptions>,
-    parallelLimit: number,
-  ) {
+  constructor(logOptions: LogOptions, parallelLimit: number) {
     this._logOptions = logOptions
     this._parallelLimit = parallelLimit
   }

@@ -57,21 +57,19 @@
  */
 
 import { createTestVariants } from '#this'
-import { Random, type RequiredNonNullable } from '@flemist/simple-utils'
-import type {
-  ErrorEvent,
-  ModeChangeEvent,
-  TestVariantsLogOptions,
-  TestVariantsLogType,
-} from '../types'
+import { Random } from '@flemist/simple-utils'
+import type { ErrorEvent, ModeChangeEvent, TestVariantsLogType } from '../types'
 import { isLogEnabled, runWithLogs } from './log'
-import type { StressTestArgs, TestArgs } from './types'
+import type { LogOptions, StressTestArgs, TestArgs } from './types'
 import { deepFreezeJsonLike } from './helpers/deepFreezeJsonLike'
 import { getVariants } from './helpers/getVariants'
-import { generateBoolean, generateBoundaryInt } from './generators/primitives'
+import { generateBoundaryInt } from './generators/primitives'
 import { generateTemplate } from './generators/template'
-import { generateRunOptions } from './generators/run'
-import { generateErrorVariantIndex } from './generators/testFunc'
+import { generateLogOptions, generateRunOptions } from './generators/run'
+import {
+  generateErrorVariantIndex,
+  generateTestDuration,
+} from './generators/testFunc'
 import { LogInvariant } from './invariants/LogInvariant'
 import { ErrorInvariant } from './invariants/ErrorInvariant'
 import { ParallelInvariant } from './invariants/ParallelInvariant'
@@ -83,13 +81,22 @@ import { runWithClock } from './helpers/runWithClock'
 import { log } from './helpers/log'
 import { RunModel } from './RunModel'
 
+// When a run fails, the test repeats it with this log. The model logs each step then, so progress messages add nothing
+const LOG_ALL: LogOptions = {
+  replay: true,
+  start: true,
+  progress: false,
+  completed: true,
+  error: true,
+  modeChange: true,
+  debug: true,
+}
+
 async function executeStressTest(options: StressTestArgs): Promise<void> {
   // region generate test parameters
   const rnd = new Random(options.seed)
 
   const template = generateTemplate(rnd, options)
-  const argKeys = Object.keys(template)
-
   const variants = getVariants(template)
   const errorVariantIndex = generateErrorVariantIndex(
     rnd,
@@ -97,18 +104,11 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     variants.length,
   )
   const retriesToError = generateBoundaryInt(rnd, options.retriesToErrorMax)
-  const withDelay = generateBoolean(rnd, options.withDelay)
+  const testDuration = generateTestDuration(rnd, options)
 
-  const runOptions = generateRunOptions(
-    rnd,
-    options,
-    template,
-    argKeys,
-    variants.length,
-    logFunc,
-    onError,
-    onModeChange,
-  )
+  const runOptions = generateRunOptions(rnd, options, template, variants.length)
+  const logOptionsRandom = generateLogOptions(rnd, options)
+  const logOptions = isLogEnabled() ? LOG_ALL : logOptionsRandom
 
   // endregion
 
@@ -126,13 +126,13 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     log('</expected>')
   }
 
-  const callController = new CallController(options.async, withDelay)
+  const callController = new CallController(options.async, testDuration)
 
   // Initialize invariants
   const runModel = new RunModel({
     variants,
     runOptions,
-    withDelay,
+    withDelay: testDuration > 0,
     clock: callController.clock,
   })
   const errorInvariant = new ErrorInvariant(runOptions)
@@ -142,10 +142,7 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     callController,
   )
   const parallelLimit = getParallelLimit(runOptions.parallel)
-  const logInvariant = new LogInvariant(
-    runOptions.log as RequiredNonNullable<TestVariantsLogOptions>,
-    parallelLimit,
-  )
+  const logInvariant = new LogInvariant(logOptions, parallelLimit)
   const callOptionsInvariant = new CallOptionsInvariant(
     callController.clock,
     callController,
@@ -203,7 +200,7 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
           callOptionsInvariant.onCall(callOptions)
           deepFreezeJsonLike(args)
           variantIndex = runModel.onTest(args)
-          parallelInvariant.onCall()
+          parallelInvariant.onTest()
         })
       },
       () => {
@@ -218,6 +215,7 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
         const error = new TestError(`the test ${tests} fails`)
         errorInvariant.onThrow({ error, args, tests })
         runModel.onError(variantIndex)
+        parallelInvariant.onError()
         throw error
       },
     )
@@ -226,6 +224,9 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   const { result, caughtError } = await runWithClock(callController.clock, () =>
     testFunc(template)({
       ...runOptions,
+      log: { ...logOptions, func: logFunc },
+      onError,
+      onModeChange,
       abortSignal: callController.abortSignal,
       clock: callController.clock,
       clockInternal: callController.clock,

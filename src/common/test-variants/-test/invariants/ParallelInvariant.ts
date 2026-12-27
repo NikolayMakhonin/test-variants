@@ -1,97 +1,101 @@
-import type { TestVariantsRunOptions } from 'src/common'
-import type { StressTestArgs, TestArgs } from '../types'
+import type { TestVariantsRunOptions } from '../../types'
 import type { CallController } from '../helpers/CallController'
 import { getParallelLimit } from '../helpers/getParallelLimit'
+import type { StressTestArgs, TestArgs } from '../types'
 
 /**
- * Validates parallel execution behavior
- *
- * ## Applicability
- * Active when parallel execution is configured. Validates concurrency.
- *
- * ## Validated Rules
- * - Concurrent calls never exceed parallelLimit
- * - All calls complete (currentConcurrent === 0) after test execution
- * - Sync-only tests (isAsync=false) have maxConcurrent === 1
- * - With parallelLimit > 1 and enough calls, maxConcurrent === parallelLimit
+ * Checks how many tests run at the same time: never more than the option parallel allows, and as many when enough async
+ * tests come. After an error, only one with sequentialOnError, and still several without it. After the end of the run,
+ * none
  */
 export class ParallelInvariant {
-  private readonly _options: StressTestArgs
-  private readonly _runOptions: TestVariantsRunOptions<TestArgs>
   private readonly _callController: CallController
+  /** Whether the tests are async. With null, some of them are */
+  private readonly _isAsync: boolean | null
+  private readonly _parallelLimit: number
+  private readonly _sequentialOnError: boolean
+  /** When the first test has failed */
+  private _timeError: number | null = null
+  /** The count of the tests that began after the run had handled this error, and how many of them ran at the same time */
+  private _testsAfterError = 0
+  private _maxConcurrentAfterError = 0
 
   constructor(
     options: StressTestArgs,
     runOptions: TestVariantsRunOptions<TestArgs>,
     callController: CallController,
   ) {
-    this._options = options
-    this._runOptions = runOptions
+    const { parallel } = runOptions
     this._callController = callController
+    this._isAsync = options.async
+    this._parallelLimit = getParallelLimit(parallel)
+    this._sequentialOnError =
+      typeof parallel === 'object' && !!parallel?.sequentialOnError
   }
 
-  /** Call inside test func after call starts */
-  onCall(): void {
-    const parallelLimit = getParallelLimit(this._runOptions.parallel)
-    const currentConcurrent = this._callController.currentConcurrent
-    if (currentConcurrent > parallelLimit) {
+  /** Call at the start of a test, after callController has counted it */
+  onTest(): void {
+    const { currentConcurrent, clock } = this._callController
+    // The run handles an error a little later than the test throws it, but before the clock moves
+    const isAfterError =
+      this._timeError != null && clock.time.value() > this._timeError
+    const limit =
+      isAfterError && this._sequentialOnError ? 1 : this._parallelLimit
+    if (currentConcurrent > limit) {
       throw new Error(
-        `[test][ParallelInvariant] currentConcurrent ${currentConcurrent} > parallelLimit ${parallelLimit}`,
+        `[test][ParallelInvariant] ${currentConcurrent} tests run at the same time; expected at most: ${limit}`,
+      )
+    }
+    if (isAfterError) {
+      this._testsAfterError++
+      this._maxConcurrentAfterError = Math.max(
+        this._maxConcurrentAfterError,
+        currentConcurrent,
       )
     }
   }
 
-  /** Run after test variants completion */
-  validateFinal(): void {
-    const parallel = this._runOptions.parallel
-    const parallelLimit = getParallelLimit(parallel)
-    const sequentialOnError =
-      parallel != null && typeof parallel === 'object'
-        ? (parallel.sequentialOnError ?? false)
-        : false
+  /** Call when a test fails, before it throws */
+  onError(): void {
+    this._timeError ??= this._callController.clock.time.value()
+  }
 
-    const currentConcurrent = this._callController.currentConcurrent
+  /** Call after the end of the run */
+  validateFinal(): void {
+    const { currentConcurrent } = this._callController
     if (currentConcurrent !== 0) {
       throw new Error(
-        `[test][ParallelInvariant] currentConcurrent ${currentConcurrent} !== 0 after completion`,
+        `[test][ParallelInvariant] ${currentConcurrent} tests still run after the end of the run`,
       )
     }
-
-    // After an error, such a run makes one test at a time, maybe before it has reached the limit
-    if (sequentialOnError) {
-      return
+    if (this._isAsync && this._parallelLimit > 1) {
+      this._checkIsParallel()
     }
+  }
 
-    const callCount = this._callController.callCount
-    if (callCount === 0) {
-      return
+  /** Checks that async tests really ran at the same time */
+  private _checkIsParallel(): void {
+    const { callCount, maxConcurrent } = this._callController
+    // With sequentialOnError, an error can come before the run has reached its limit
+    const isSwitched = this._sequentialOnError && this._timeError != null
+    if (
+      !isSwitched &&
+      callCount >= this._parallelLimit &&
+      maxConcurrent !== this._parallelLimit
+    ) {
+      throw new Error(
+        `[test][ParallelInvariant] at most ${maxConcurrent} of ${callCount} tests ran at the same time; expected: ${this._parallelLimit}`,
+      )
     }
-
-    const maxConcurrent = this._callController.maxConcurrent
-
-    // If sync-only, no parallelism expected
-    if (this._options.async === false) {
-      if (maxConcurrent !== 1) {
-        throw new Error(
-          `[test][ParallelInvariant] sync tests should have maxConcurrent=1 but got ${maxConcurrent}`,
-        )
-      }
-      return
-    }
-
-    // If not pure async, parallelism may not be achieved
-    // (sync calls complete immediately, mixed mode has some sync calls)
-    if (this._options.async !== true) {
-      return
-    }
-
-    // If parallel > 1 and enough calls, expect full parallelism
-    if (parallelLimit > 1 && callCount >= parallelLimit) {
-      if (maxConcurrent !== parallelLimit) {
-        throw new Error(
-          `[test][ParallelInvariant] maxConcurrent ${maxConcurrent} !== parallelLimit ${parallelLimit} (callCount=${callCount})`,
-        )
-      }
+    // All async tests of a run take the same time, so they begin and end together also after an error
+    if (
+      !this._sequentialOnError &&
+      this._testsAfterError > 1 &&
+      this._maxConcurrentAfterError === 1
+    ) {
+      throw new Error(
+        `[test][ParallelInvariant] ${this._testsAfterError} tests ran one at a time after an error, without sequentialOnError`,
+      )
     }
   }
 }
