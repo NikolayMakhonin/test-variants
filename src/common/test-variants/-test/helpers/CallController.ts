@@ -1,25 +1,23 @@
 import {
   AbortControllerFast,
-  IAbortControllerFast,
-  IAbortSignalFast,
+  type IAbortControllerFast,
+  type IAbortSignalFast,
 } from '@flemist/abort-controller-fast'
 import { ClockMock, delay, type PromiseOrValue } from '@flemist/simple-utils'
+import type { TestFuncResult } from '../../run/types'
+import { ITERATIONS_ASYNC, ITERATIONS_SYNC } from '../constants'
 import { isLogEnabled } from '../log'
 import { log } from './log'
-import type { TestFuncResult } from 'src/common/test-variants/run/types'
-import { ITERATIONS_ASYNC, ITERATIONS_SYNC } from '../constants'
-import { TestError } from '../helpers/TestError'
 
-/**
- * Emulates test function call with sync/async behavior
- * Counts number of calls
- */
+/** Makes the tests of a run. Counts them, their iterations, and how many of them run at the same time */
 export class CallController {
   private _callCount = 0
-  private _completedCount = 0
+  private _iterations = 0
   private _currentConcurrent = 0
   private _maxConcurrent = 0
+  /** Whether the tests are async. With null, every second one is */
   private readonly _isAsync: boolean | null
+  /** Whether an async test takes 1 ms of the clock */
   private readonly _withDelay: boolean
   private readonly _abortController: IAbortControllerFast
   private readonly _clock: ClockMock
@@ -31,7 +29,7 @@ export class CallController {
     this._clock = new ClockMock()
   }
 
-  /** Use inside test func */
+  /** Makes one test, and calls the functions at its start and at its end. The test fails when one of them throws */
   call(start: () => void, end: () => void): PromiseOrValue<TestFuncResult> {
     this._callCount++
     this._currentConcurrent++
@@ -39,20 +37,12 @@ export class CallController {
       this._maxConcurrent = this._currentConcurrent
     }
 
-    try {
-      start()
-    } catch (err) {
-      // The checks in `start` throw when the library does something wrong. The library takes every error of a test for
-      // a failing variant, and with findBestError its run could go on and pass. So this error ends the run
-      this._abortController.abort(err)
-      throw err
-    }
+    start()
 
-    const shouldBeAsync =
-      (this._isAsync == null && this._callCount % 2 === 0) || this._isAsync
+    const shouldBeAsync = this._isAsync ?? this._callCount % 2 === 0
 
     if (isLogEnabled()) {
-      log('[test][CallController][execute]', {
+      log('[test][CallController][call] the test starts', {
         callCount: this._callCount,
         currentConcurrent: this._currentConcurrent,
         maxConcurrent: this._maxConcurrent,
@@ -60,63 +50,36 @@ export class CallController {
       })
     }
 
-    let decremented = false
-    const decrementConcurrent = () => {
-      if (!decremented) {
-        decremented = true
-        this._currentConcurrent--
-      }
-    }
-
     const complete = (): TestFuncResult => {
-      decrementConcurrent()
-      this._completedCount++
+      this._currentConcurrent--
       end()
 
-      if (shouldBeAsync) {
-        return {
-          iterationsSync: 0,
-          iterationsAsync: ITERATIONS_ASYNC,
-        }
-      } else {
-        return {
-          iterationsSync: ITERATIONS_SYNC,
-          iterationsAsync: 0,
-        }
-      }
-    }
-
-    const onError = (err: any): never => {
-      decrementConcurrent()
-      if (!(err instanceof TestError)) {
-        this._abortController.abort(err)
-      }
-      throw err
+      const result = shouldBeAsync
+        ? { iterationsSync: 0, iterationsAsync: ITERATIONS_ASYNC }
+        : { iterationsSync: ITERATIONS_SYNC, iterationsAsync: 0 }
+      this._iterations += result.iterationsSync + result.iterationsAsync
+      return result
     }
 
     if (shouldBeAsync) {
       if (this._withDelay) {
         return delay(1, this._abortController.signal, this._clock).then(
           complete,
-          onError,
         )
       }
-      return Promise.resolve().then(complete, onError)
+      return Promise.resolve().then(complete)
     }
 
-    try {
-      return complete()
-    } catch (err) {
-      return onError(err)
-    }
+    return complete()
   }
 
   get callCount(): number {
     return this._callCount
   }
 
-  get completedCount(): number {
-    return this._completedCount
+  /** The sum of the iterations that the tests have returned */
+  get iterations(): number {
+    return this._iterations
   }
 
   get currentConcurrent(): number {
@@ -135,7 +98,8 @@ export class CallController {
     return this._clock
   }
 
-  finalize(): void {
-    this._abortController.abort()
+  /** Aborts the run, and the delay of every test that still runs */
+  abort(error: unknown): void {
+    this._abortController.abort(error)
   }
 }

@@ -16,7 +16,7 @@
  * - @/ai/project/base/docs/rules/code/test-development/principles.md
  *
  * After completing modifications, execute code review:
- * - @/ai/project/base/docs/rules/common/code-review.md
+ * - @/ai/project/base/docs/rules/common/error-analysis.md
  *
  * ## Stress Test Philosophy
  *
@@ -56,42 +56,32 @@
  * Write all code, comments, and logs in English following all project text writing rules
  */
 
-// import {
-//   createTestVariants as createTestVariantsOld,
-//   type TestVariantsLogOptions,
-// } from '#this'
 import { createTestVariants } from '#this'
-import { TestVariantsLogOptions } from 'src/common/test-variants/types'
-import { Random, RequiredNonNullable } from '@flemist/simple-utils'
-import type { ModeChangeEvent, TestVariantsLogType } from '../types'
+import { Random, type RequiredNonNullable } from '@flemist/simple-utils'
+import type {
+  ErrorEvent,
+  ModeChangeEvent,
+  TestVariantsLogOptions,
+  TestVariantsLogType,
+} from '../types'
 import { isLogEnabled, runWithLogs } from './log'
-import { StressTestArgs, TestArgs } from './types'
-import { checkVariant } from './helpers/checkVariant'
+import type { StressTestArgs, TestArgs } from './types'
 import { deepFreezeJsonLike } from './helpers/deepFreezeJsonLike'
-import { forEachVariant } from './helpers/forEachVariant'
+import { getVariants } from './helpers/getVariants'
 import { generateBoolean, generateBoundaryInt } from './generators/primitives'
 import { generateTemplate } from './generators/template'
 import { generateRunOptions } from './generators/run'
 import { generateErrorVariantIndex } from './generators/testFunc'
-import { estimateCallCount } from './estimations/estimateCallCount'
-import { estimateModeChanges } from './estimations/estimateModeChanges'
-import { MODES_DEFAULT } from './constants'
 import { LogInvariant } from './invariants/LogInvariant'
-import { ErrorBehaviorInvariant } from './invariants/ErrorBehaviorInvariant'
-import { IterationsInvariant } from './invariants/IterationsInvariant'
+import { ErrorInvariant } from './invariants/ErrorInvariant'
 import { ParallelInvariant } from './invariants/ParallelInvariant'
-import { CallCountInvariant } from './invariants/CallCountInvariant'
-import { OnErrorInvariant } from './invariants/OnErrorInvariant'
-import { OnModeChangeInvariant } from './invariants/OnModeChangeInvariant'
 import { CallOptionsInvariant } from './invariants/CallOptionsInvariant'
-import { FindBestErrorInvariant } from './invariants/FindBestErrorInvariant'
-import { LimitTimeInvariant } from './invariants/LimitTimeInvariant'
-import { ErrorVariantController } from './helpers/ErrorVariantController'
 import { CallController } from './helpers/CallController'
+import { TestError } from './helpers/TestError'
 import { getParallelLimit } from './helpers/getParallelLimit'
 import { runWithClock } from './helpers/runWithClock'
 import { log } from './helpers/log'
-import { getVariantArgs } from 'src/common/test-variants/-test/helpers/getVariantArgs'
+import { RunModel } from './RunModel'
 
 async function executeStressTest(options: StressTestArgs): Promise<void> {
   // region generate test parameters
@@ -100,17 +90,11 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   const template = generateTemplate(rnd, options)
   const argKeys = Object.keys(template)
 
-  const variantsCount = forEachVariant(template, argKeys)
+  const variants = getVariants(template)
   const errorVariantIndex = generateErrorVariantIndex(
     rnd,
     options,
-    variantsCount,
-  )
-  const variants = getVariantArgs(
-    template,
-    argKeys,
-    variantsCount,
-    errorVariantIndex,
+    variants.length,
   )
   const retriesToError = generateBoundaryInt(rnd, options.retriesToErrorMax)
   const withDelay = generateBoolean(rnd, options.withDelay)
@@ -120,28 +104,13 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     options,
     template,
     argKeys,
-    variantsCount,
+    variants.length,
     logFunc,
     onError,
     onModeChange,
   )
 
   // endregion
-
-  const callCountRange = estimateCallCount(
-    runOptions,
-    variantsCount,
-    errorVariantIndex,
-    withDelay,
-  )
-  const iterationModes = runOptions.iterationModes ?? MODES_DEFAULT
-  const modeChangesRange = estimateModeChanges(
-    runOptions,
-    variantsCount,
-    errorVariantIndex,
-    withDelay,
-    callCountRange,
-  )
 
   if (isLogEnabled()) {
     log('<template>')
@@ -155,21 +124,18 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     log('errorVariantIndex: ', errorVariantIndex)
     log('variants: ', variants)
     log('</expected>')
-    log('<estimation>')
-    log('callCountRange: ', callCountRange)
-    log('modeChangesRange: ', modeChangesRange)
-    log('</estimation>')
   }
 
-  // Initialize controllers
   const callController = new CallController(options.async, withDelay)
-  const errorVariantController = new ErrorVariantController(
-    variants.error?.args,
-    retriesToError,
-  )
 
   // Initialize invariants
-  const callCountInvariant = new CallCountInvariant(callCountRange)
+  const runModel = new RunModel({
+    variants,
+    runOptions,
+    withDelay,
+    clock: callController.clock,
+  })
+  const errorInvariant = new ErrorInvariant(runOptions)
   const parallelInvariant = new ParallelInvariant(
     options,
     runOptions,
@@ -180,79 +146,79 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     runOptions.log as RequiredNonNullable<TestVariantsLogOptions>,
     parallelLimit,
   )
-  const onErrorInvariant = new OnErrorInvariant(
-    runOptions,
-    errorVariantController.errorVariantArgs,
-  )
-  const onModeChangeInvariant = new OnModeChangeInvariant(
-    runOptions,
-    modeChangesRange,
-  )
-  const errorBehaviorInvariant = new ErrorBehaviorInvariant(
-    options,
-    runOptions,
-    variantsCount,
-    errorVariantIndex,
-    retriesToError,
-  )
-  const iterationsInvariant = new IterationsInvariant(options)
   const callOptionsInvariant = new CallOptionsInvariant(
     callController.clock,
     callController,
   )
-  const findBestErrorInvariant = new FindBestErrorInvariant(
-    options,
-    runOptions,
-    errorVariantIndex,
-    errorVariantController.errorVariantArgs,
-  )
-  const limitTimeInvariant = new LimitTimeInvariant(
-    runOptions,
-    callController.clock,
-  )
+
+  let checkError: unknown
+
+  /**
+   * Runs checks inside of the run, which can lose their error: with findBestError it goes on after an error, and a
+   * parallel run throws only its first one. So the first error of a check is kept here, and it aborts the run
+   */
+  function check(func: () => void): void {
+    try {
+      func()
+    } catch (err) {
+      checkError ??= err
+      callController.abort(err)
+      throw err
+    }
+  }
 
   function logFunc(type: TestVariantsLogType, message: string): void {
     if (isLogEnabled()) {
       log(`[${type}] ${message}`)
     }
-    logInvariant.onLog(type, message, callController.callCount)
+    check(() => {
+      logInvariant.onLog(type, message, callController.callCount)
+    })
   }
 
-  function onError(event: {
-    error: unknown
-    args: TestArgs
-    tests: number
-  }): void {
-    findBestErrorInvariant.onError()
-    onErrorInvariant.onError(
-      event,
-      callController.callCount,
-      errorVariantController.lastThrownError,
-    )
+  function onError(event: ErrorEvent<TestArgs>): void {
+    check(() => {
+      errorInvariant.onError(event)
+    })
   }
 
   function onModeChange(event: ModeChangeEvent): void {
-    logInvariant.onModeChange(event.modeIndex, event.mode.mode)
-    onModeChangeInvariant.onModeChange(event)
-    limitTimeInvariant.onModeChange(event)
+    check(() => {
+      logInvariant.onModeChange(event.modeIndex, event.mode.mode)
+      runModel.onModeChange(event)
+    })
   }
 
   // Create test function
+  let errorVariantTests = 0
   const testFunc = createTestVariants(function innerTest(
     args: TestArgs,
     callOptions,
   ) {
+    const tests = callController.callCount
+    let variantIndex!: number
     return callController.call(
       () => {
-        callOptionsInvariant.onCall(callOptions)
-        deepFreezeJsonLike(args)
-        checkVariant(template, argKeys, args)
-        findBestErrorInvariant.onCall(args)
-        callCountInvariant.onCall(callController.callCount)
-        parallelInvariant.onCall()
+        check(() => {
+          callOptionsInvariant.onCall(callOptions)
+          deepFreezeJsonLike(args)
+          variantIndex = runModel.onTest(args)
+          parallelInvariant.onCall()
+        })
       },
       () => {
-        errorVariantController.onCall(args)
+        if (variantIndex !== errorVariantIndex) {
+          return
+        }
+        // The variant passes retriesToError times before each of its errors
+        errorVariantTests++
+        if (errorVariantTests % (retriesToError + 1) !== 0) {
+          return
+        }
+        const error = new TestError(`the test ${tests} fails`)
+        errorInvariant.onThrow({ error, args, tests })
+        runModel.onError(variantIndex)
+        throw error
       },
     )
   })
@@ -283,31 +249,28 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     }
   }
 
-  // Validate using invariants
-  const callCount = callController.callCount
-  const lastThrownError = errorVariantController.lastThrownError
+  if (checkError != null) {
+    throw checkError
+  }
+  // The test throws nothing but TestError, so any other error comes from a defect of the library
+  if (caughtError != null && !(caughtError instanceof TestError)) {
+    throw caughtError
+  }
 
-  errorBehaviorInvariant.validate(
-    callCount,
-    caughtError,
-    lastThrownError,
-    result,
-  )
-  // TODO: debug this
-  // iterationsInvariant.validateFinal(callController.completedCount, result)
+  // Validate using invariants
+  runModel.validateFinal()
+  errorInvariant.validateFinal(result, caughtError)
+  if (result != null && result.iterations !== callController.iterations) {
+    throw new Error(
+      `[test] the run returns ${result.iterations} iterations; expected: ${callController.iterations}`,
+    )
+  }
   // With findBestError: completed is logged before throwing
   // Without findBestError: error is thrown immediately without completed
   const completedSkipped = caughtError != null && !runOptions.findBestError
-  logInvariant.validateFinal(onErrorInvariant.onErrorCount, completedSkipped)
+  logInvariant.validateFinal(errorInvariant.reportedCount, completedSkipped)
   parallelInvariant.validateFinal()
-  onModeChangeInvariant.validateFinal()
-  onErrorInvariant.validateFinal(lastThrownError)
-  callCountInvariant.validateFinal(callCount)
   callOptionsInvariant.validateFinal()
-  findBestErrorInvariant.validateFinal(caughtError, lastThrownError, result)
-  limitTimeInvariant.validateFinal()
-
-  callController.finalize()
 }
 
 export const testVariants = createTestVariants(

@@ -1,33 +1,27 @@
 import {
   type ClockMock,
   isPromiseLike,
+  type PromiseOrValue,
   waitClockTimeMock,
 } from '@flemist/simple-utils'
-import { TestError } from './TestError'
 
-export type AwaitResult<T> = {
+export type RunWithClockResult<T> = {
   result: T | null
-  caughtError: TestError | null
+  caughtError: unknown
 }
 
+/** Runs the function to its end, and moves the clock from one timer to the next meanwhile. Gives its result or its error */
 export async function runWithClock<T>(
   clock: ClockMock,
-  func: () => T | Promise<T>,
-): Promise<AwaitResult<T>> {
-  let result: T | null = null
-  let caughtError: TestError | null = null
+  func: () => PromiseOrValue<T>,
+): Promise<RunWithClockResult<T>> {
   try {
-    const resultPromise = func()
-    if (isPromiseLike(resultPromise)) {
-      result = await waitClockTimeMock(clock.time, resultPromise)
-    } else {
-      result = resultPromise
-    }
+    const promiseOrResult = func()
+    const result = isPromiseLike(promiseOrResult)
+      ? await waitClockTimeMock(clock.time, promiseOrResult)
+      : promiseOrResult
+    return { result, caughtError: null }
   } catch (err) {
-    if (!(err instanceof TestError)) {
-      throw err
-    }
-    caughtError = err
+    return { result: null, caughtError: err }
   }
-  return { result, caughtError }
 }

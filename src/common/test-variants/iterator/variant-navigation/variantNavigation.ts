@@ -374,41 +374,29 @@ export function retreatVariantNavigation<Args extends Obj>(
     if (state.argValues[argIndex] == null) {
       continue
     }
-    let belowMax = argIndex > belowMaxIndex
-    const maxIndex = getArgValueMaxIndex(state, argIndex, belowMax)
-
-    let valueIndex = state.indexes[argIndex] - 1
-
-    if (valueIndex > maxIndex) {
-      valueIndex = maxIndex
-    }
+    const valueIndex = state.indexes[argIndex] - 1
 
     if (valueIndex >= 0) {
       state.indexes[argIndex] = valueIndex
       state.args[state.argsNames[argIndex]] =
         state.argValues[argIndex][valueIndex]
 
-      if (valueIndex < maxIndex) {
-        belowMax = true
-      }
-
       clearArgs(state, argIndex + 1)
 
+      // After a step back, the variant lies below the limit, so only limitArgOnError still limits the next args.
+      // This also holds when one of them has no values, and the loop steps back once more
       for (argIndex++; argIndex < argsCount; argIndex++) {
         state.argValues[argIndex] = calcArgValues(
           state,
           state.argsNames[argIndex],
         )
-        const maxIndex = getArgValueMaxIndex(state, argIndex, belowMax)
+        const maxIndex = getArgValueMaxIndex(state, argIndex, true)
         if (maxIndex < 0) {
           break
         }
         state.indexes[argIndex] = maxIndex
         state.args[state.argsNames[argIndex]] =
           state.argValues[argIndex][maxIndex]
-        if (maxIndex > 0) {
-          belowMax = true
-        }
       }
       if (argIndex >= argsCount) {
         return true

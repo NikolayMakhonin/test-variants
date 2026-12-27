@@ -51,6 +51,27 @@ const testVariantsComplex = createTestVariants(
     const allVariants = collectAllVariants(extraPattern)
     const allVariantsSet = new Set(allVariants)
 
+    // All variants that the limit allows, in the order of the method. Only an error sets a limit, so a limit is always
+    // one of the variants. For any other pattern, the list stays null
+    let cycleExpected: string | null = null
+    if (limitPattern === limitEmpty || allVariantsSet.has(limitPattern)) {
+      const variants = allVariants.filter(
+        o =>
+          limitPattern === limitEmpty ||
+          isAllowed(
+            o,
+            limitPattern,
+            includeErrorVariant,
+            limitArgOnError === true || limitArgOnError === funcTrue,
+          ),
+      )
+      cycleExpected = (
+        changeMethod === 'retreat' ? variants.reverse() : variants
+      ).join(' ')
+    }
+    // The variants of the present cycle, if the limit was set before it began
+    let cycle: string[] | null = setLimitAtIteration == null ? [] : null
+
     // Invariant: initial state is empty
     assert.deepStrictEqual(formatIndexes(state.indexes), indexesEmpty)
 
@@ -112,6 +133,7 @@ const testVariantsComplex = createTestVariants(
 
       if (result) {
         hitVariants.add(indexes)
+        cycle?.push(indexes)
 
         // Invariant: result variant is not empty
         if (indexes === indexesEmpty) {
@@ -200,12 +222,23 @@ const testVariantsComplex = createTestVariants(
             `random found no variant, but ${formatIndexes(state.indexes)} exists`,
           )
         }
-      }
 
-      // Note: The resetSubsequent bug in retreat is covered by the dedicated test
-      // 'retreat resets subsequent args when prior arg clamped'
-      // A general invariant for retreat correctness is complex due to per-arg limits
-      // affecting the valid position space in non-lexicographic ways
+        // Invariant: a cycle gives every variant that the limit allows, in order
+        if (
+          changeMethod !== 'random' &&
+          cycle != null &&
+          cycleExpected != null &&
+          cycle.join(' ') !== cycleExpected
+        ) {
+          assert.fail(
+            `the cycle gives ${cycle.join(' ')}; expected: ${cycleExpected}`,
+          )
+        }
+        cycle =
+          setLimitAtIteration == null || iteration >= setLimitAtIteration
+            ? []
+            : null
+      }
 
       prevIndexes = indexes
     }
@@ -250,6 +283,20 @@ const testVariantsComplex = createTestVariants(
     }
   },
 )
+
+/** Whether the limit allows the variant. Both are written as the indexes of the args, one digit for each */
+function isAllowed(
+  indexes: string,
+  limit: string,
+  includeErrorVariant: boolean,
+  isEachArgLimited: boolean,
+): boolean {
+  const isBelow = includeErrorVariant ? indexes <= limit : indexes < limit
+  return (
+    isBelow &&
+    (!isEachArgLimited || indexes.split('').every((o, i) => o <= limit[i]))
+  )
+}
 
 // endregion
 
@@ -522,6 +569,8 @@ describe(
         '0102', // middle area
         '1000', // after first arg change
         '1110', // near dead end (b=2 is dead)
+        '2000', // first variant of a=2, a step back leads to the dead end b=2 of a=1
+        '2021', // last variant without extra values
         '2030', // last arg area (a=2)
         '2032', // near the end
         // Patterns to trigger resetSubsequent bug:

@@ -1,0 +1,33 @@
+import type { Template, TemplateArray, TestArgs } from '../types'
+
+/** A variant of a template. Its arrays hold one item for each arg, in the order of the template */
+export type Variant = {
+  args: TestArgs
+  /** All values that the template gives for the arg in this variant */
+  argValues: readonly TemplateArray[]
+  /** The index of the value of the arg among these values */
+  indexes: readonly number[]
+}
+
+/** Lists all variants of a template in the order of the mode forward. A template without args has none */
+export function getVariants(template: Template): Variant[] {
+  const argKeys = Object.keys(template)
+  if (argKeys.length === 0) {
+    return []
+  }
+  let variants: Variant[] = [{ args: {}, argValues: [], indexes: [] }]
+  for (let i = 0; i < argKeys.length; i++) {
+    const key = argKeys[i]
+    const argTemplate = template[key]
+    variants = variants.flatMap(({ args, argValues, indexes }) => {
+      const values =
+        typeof argTemplate === 'function' ? argTemplate(args) : argTemplate
+      return values.map((value, index) => ({
+        args: { ...args, [key]: value },
+        argValues: [...argValues, values],
+        indexes: [...indexes, index],
+      }))
+    })
+  }
+  return variants
+}

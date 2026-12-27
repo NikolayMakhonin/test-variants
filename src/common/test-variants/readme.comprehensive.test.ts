@@ -1242,6 +1242,31 @@ describe('README comprehensive', () => {
     })
   })
 
+  it('findBestError: after an error, the backward mode skips no smaller variant when a dynamic template returns an empty array', async () => {
+    const calls: string[] = []
+
+    const testVariants = createTestVariants(
+      ({ a, b, c }: { a: number; b: number; c: number }) => {
+        calls.push(`${a}-${b}-${c}`)
+        if (a === 2 && b === 1) {
+          throw new Error('error')
+        }
+      },
+    )
+
+    await testVariants({
+      a: [1, 2],
+      b: [1, 2, 3],
+      c: ({ a, b }) => (a === 1 && b === 3 ? [] : [1]),
+    })({
+      log: false,
+      iterationModes: [{ mode: 'backward' }],
+      findBestError: { dontThrowIfError: true },
+    })
+
+    expect(calls).toEqual(['2-3-1', '2-2-1', '2-1-1', '1-2-1', '1-1-1'])
+  })
+
   it('findBestError.limitArgOnError: a variant that it excludes gets no further attempts', async () => {
     for (const limitArgOnError of [true, () => true]) {
       const calls: string[] = []

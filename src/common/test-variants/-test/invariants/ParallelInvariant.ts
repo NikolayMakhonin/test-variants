@@ -57,7 +57,7 @@ export class ParallelInvariant {
       )
     }
 
-    // Skip complex cases (like ErrorBehaviorInvariant approach)
+    // After an error, such a run makes one test at a time, maybe before it has reached the limit
     if (sequentialOnError) {
       return
     }

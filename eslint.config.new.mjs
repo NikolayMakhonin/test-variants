@@ -11,9 +11,13 @@ import ts from 'typescript-eslint'
 const FILES = [
   'src/common/test-variants/log/getMemoryUsage.*',
   'src/common/test-variants/iterator/helpers/findValueIndex.*',
+  'src/common/test-variants/-test/RunModel.*',
   'src/common/test-variants/-test/generators/primitives.*',
   'src/common/test-variants/-test/generators/template.*',
-  'src/common/test-variants/-test/helpers/checkVariant.*',
+  'src/common/test-variants/-test/helpers/CallController.*',
+  'src/common/test-variants/-test/helpers/getVariants.*',
+  'src/common/test-variants/-test/helpers/runWithClock.*',
+  'src/common/test-variants/-test/invariants/ErrorInvariant.*',
 ]
 // The tests, and the data and helpers of tests in -test folders
 const TEST_FILES = ['**/*.{test,node,browser}.ts', '**/-test/**/*.ts']
