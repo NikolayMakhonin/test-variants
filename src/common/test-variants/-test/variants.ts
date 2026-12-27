@@ -57,137 +57,49 @@
  */
 
 import { createTestVariants } from '#this'
-import { Random } from '@flemist/simple-utils'
-import type { ErrorEvent, ModeChangeEvent, TestVariantsLogType } from '../types'
-import { isLogEnabled, runWithLogs } from './log'
-import type { LogOptions, StressTestArgs, TestArgs } from './types'
-import { deepFreezeJsonLike } from './helpers/deepFreezeJsonLike'
-import { getVariants } from './helpers/getVariants'
-import { generateBoundaryInt } from './generators/primitives'
-import { generateTemplate } from './generators/template'
-import { generateLogOptions, generateRunOptions } from './generators/run'
-import {
-  generateErrorVariantIndex,
-  generateTestDuration,
-} from './generators/testFunc'
-import { LogInvariant } from './invariants/LogInvariant'
-import { ErrorInvariant } from './invariants/ErrorInvariant'
-import { ParallelInvariant } from './invariants/ParallelInvariant'
-import { CallOptionsInvariant } from './invariants/CallOptionsInvariant'
+import { generateTestCase } from './generators/generateTestCase'
 import { CallController } from './helpers/CallController'
-import { TestError } from './helpers/TestError'
-import { getParallelLimit } from './helpers/getParallelLimit'
+import { logProperties } from './helpers/log'
 import { runWithClock } from './helpers/runWithClock'
-import { log } from './helpers/log'
-import { RunModel } from './RunModel'
-
-// When a run fails, the test repeats it with this log. The model logs each step then, so progress messages add nothing
-const LOG_ALL: LogOptions = {
-  replay: true,
-  start: true,
-  progress: false,
-  completed: true,
-  error: true,
-  modeChange: true,
-  debug: true,
-}
+import { TestError } from './helpers/TestError'
+import { isLogEnabled, runWithLogs } from './log'
+import { RunChecker } from './RunChecker'
+import type { StressTestArgs, TestArgs } from './types'
 
 async function executeStressTest(options: StressTestArgs): Promise<void> {
-  // region generate test parameters
-  const rnd = new Random(options.seed)
-
-  const template = generateTemplate(rnd, options)
-  const variants = getVariants(template)
-  const errorVariantIndex = generateErrorVariantIndex(
-    rnd,
-    options,
-    variants.length,
-  )
-  const retriesToError = generateBoundaryInt(rnd, options.retriesToErrorMax)
-  const testDuration = generateTestDuration(rnd, options)
-
-  const runOptions = generateRunOptions(rnd, options, template, variants.length)
-  const logOptionsRandom = generateLogOptions(rnd, options)
-  const logOptions = isLogEnabled() ? LOG_ALL : logOptionsRandom
-
-  // endregion
-
+  const testCase = generateTestCase(options)
+  const {
+    isAsync,
+    testDuration,
+    template,
+    errorVariantIndexes,
+    retriesToError,
+    runOptions,
+  } = testCase
   if (isLogEnabled()) {
-    log('<template>')
-    log(template)
-    log('</template>')
-    log('<runOptions>')
-    log(runOptions)
-    log('</runOptions>')
-    log('<expected>')
-    log('retriesToError: ', retriesToError)
-    log('errorVariantIndex: ', errorVariantIndex)
-    log('variants: ', variants)
-    log('</expected>')
+    logProperties(testCase)
   }
 
-  const callController = new CallController(options.async, testDuration)
+  const callController = new CallController(isAsync, testDuration)
+  const { clock, abortSignal } = callController
+  const runChecker = new RunChecker(testCase, callController)
 
-  // Initialize invariants
-  const runModel = new RunModel({
-    variants,
-    runOptions,
-    withDelay: testDuration > 0,
-    clock: callController.clock,
-  })
-  const errorInvariant = new ErrorInvariant(runOptions)
-  const parallelInvariant = new ParallelInvariant(
-    options,
-    runOptions,
-    callController,
-  )
-  const parallelLimit = getParallelLimit(runOptions.parallel)
-  const logInvariant = new LogInvariant(logOptions, parallelLimit)
-  const callOptionsInvariant = new CallOptionsInvariant(
-    callController.clock,
-    callController,
+  /** How many tests each of the failing variants has had */
+  const errorVariantTests = new Map<number, number>(
+    errorVariantIndexes.map(o => [o, 0]),
   )
 
-  let checkError: unknown
-
-  /**
-   * Runs checks inside of the run, which can lose their error: with findBestError it goes on after an error, and a
-   * parallel run throws only its first one. So the first error of a check is kept here, and it aborts the run
-   */
-  function check(func: () => void): void {
-    try {
-      func()
-    } catch (err) {
-      checkError ??= err
-      callController.abort(err)
-      throw err
+  /** Whether this test of the variant fails. A failing variant passes retriesToError times before each of its errors */
+  function shouldFail(variantIndex: number): boolean {
+    let tests = errorVariantTests.get(variantIndex)
+    if (tests == null) {
+      return false
     }
+    tests++
+    errorVariantTests.set(variantIndex, tests)
+    return tests % (retriesToError + 1) === 0
   }
 
-  function logFunc(type: TestVariantsLogType, message: string): void {
-    if (isLogEnabled()) {
-      log(`[${type}] ${message}`)
-    }
-    check(() => {
-      logInvariant.onLog(type, message, callController.callCount)
-    })
-  }
-
-  function onError(event: ErrorEvent<TestArgs>): void {
-    check(() => {
-      errorInvariant.onError(event)
-    })
-  }
-
-  function onModeChange(event: ModeChangeEvent): void {
-    check(() => {
-      logInvariant.onModeChange(event.modeIndex, event.mode.mode)
-      runModel.onModeChange(event)
-    })
-  }
-
-  // Create test function
-  let errorVariantTests = 0
   const testFunc = createTestVariants(function innerTest(
     args: TestArgs,
     callOptions,
@@ -196,82 +108,33 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     let variantIndex!: number
     return callController.call(
       () => {
-        check(() => {
-          callOptionsInvariant.onCall(callOptions)
-          deepFreezeJsonLike(args)
-          variantIndex = runModel.onTest(args)
-          parallelInvariant.onTest()
-        })
+        variantIndex = runChecker.onTestStart({ args, tests }, callOptions)
       },
-      () => {
-        if (variantIndex !== errorVariantIndex) {
-          return
-        }
-        // The variant passes retriesToError times before each of its errors
-        errorVariantTests++
-        if (errorVariantTests % (retriesToError + 1) !== 0) {
+      result => {
+        if (!shouldFail(variantIndex)) {
+          runChecker.onTestEnd({ args, tests, result })
           return
         }
         const error = new TestError(`the test ${tests} fails`)
-        errorInvariant.onThrow({ error, args, tests })
-        runModel.onError(variantIndex)
-        parallelInvariant.onError()
+        runChecker.onTestEnd({ args, tests, error })
         throw error
       },
     )
   })
 
-  const { result, caughtError } = await runWithClock(callController.clock, () =>
+  const { result, caughtError } = await runWithClock(clock, () =>
     testFunc(template)({
       ...runOptions,
-      log: { ...logOptions, func: logFunc },
-      onError,
-      onModeChange,
-      abortSignal: callController.abortSignal,
-      clock: callController.clock,
-      clockInternal: callController.clock,
+      ...runChecker.getRunOptions(),
+      abortSignal,
+      clock,
+      clockInternal: clock,
     }),
   )
-
   if (isLogEnabled()) {
-    if (result != null) {
-      log('<result>')
-      log(result)
-      log('</result>')
-    } else {
-      log('<noResult/>')
-    }
-    if (caughtError) {
-      log('<caughtError>')
-      log(caughtError)
-      log('</caughtError>')
-    } else {
-      log('<noThrownError/>')
-    }
+    logProperties({ result, caughtError })
   }
-
-  if (checkError != null) {
-    throw checkError
-  }
-  // The test throws nothing but TestError, so any other error comes from a defect of the library
-  if (caughtError != null && !(caughtError instanceof TestError)) {
-    throw caughtError
-  }
-
-  // Validate using invariants
-  runModel.validateFinal()
-  errorInvariant.validateFinal(result, caughtError)
-  if (result != null && result.iterations !== callController.iterations) {
-    throw new Error(
-      `[test] the run returns ${result.iterations} iterations; expected: ${callController.iterations}`,
-    )
-  }
-  // With findBestError: completed is logged before throwing
-  // Without findBestError: error is thrown immediately without completed
-  const completedSkipped = caughtError != null && !runOptions.findBestError
-  logInvariant.validateFinal(errorInvariant.reportedCount, completedSkipped)
-  parallelInvariant.validateFinal()
-  callOptionsInvariant.validateFinal()
+  runChecker.validateFinal(result, caughtError)
 }
 
 export const testVariants = createTestVariants(
@@ -284,7 +147,7 @@ export const testVariants = createTestVariants(
           await executeStressTest(options)
         })
       } catch {
-        // ignore because real error is in err variable
+        // The repeat fails in the same way, and the first error is thrown below
       }
       throw err
     }

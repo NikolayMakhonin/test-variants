@@ -20,8 +20,14 @@ export type StressTestArgs = {
   argValueType: 'primitive' | 'object' | null
   argsCountMax: number
   argValuesCountMax: number
+  /** The first of the variants that fail, or 'none' when none does. With null, it is a random one */
   errorVariantIndex: 'none' | 0 | 'last' | null
+  errorVariantsCountMax: number
   retriesToErrorMax: number
+  withOnStart: boolean | null
+  withOnEnd: boolean | null
+  /** Whether the callbacks of a run return promises. With null, some of them do */
+  asyncCallbacks: boolean | null
   findBestError: boolean | null
   limitArgOnError: false | true | 'func' | null
   includeErrorVariant: boolean | null

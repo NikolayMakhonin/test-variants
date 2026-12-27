@@ -44,6 +44,11 @@ export async function runStressTest(
     sequentialOnError: ({ parallel }) =>
       parallel === false || parallel === 1 ? [false] : [false, true, null],
     errorVariantIndex: ['none', 0, 'last', null],
+    errorVariantsCountMax: ({ errorVariantIndex }) =>
+      errorVariantIndex === 'none' ? [1] : [1, 2, 3],
+    withOnStart: [false, true, null],
+    withOnEnd: [false, true, null],
+    asyncCallbacks: [false, true, null],
     async: [false, true, null],
     withDelay: [false, true, null],
     withLog: [false, true, null],

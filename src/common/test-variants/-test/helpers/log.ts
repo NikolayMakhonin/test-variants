@@ -18,6 +18,15 @@ export function log(...args: unknown[]): void {
   console.log(message)
 }
 
+/** Logs each property of the object between tags with its name */
+export function logProperties(obj: object): void {
+  for (const [name, value] of Object.entries(obj)) {
+    log(`<${name}>`)
+    log(value)
+    log(`</${name}>`)
+  }
+}
+
 function getLogLast(): string {
   return logLast.join('\n')
 }

@@ -5,22 +5,29 @@ import type {
   TestVariantsRunOptions,
 } from '../../types'
 import { getParallelLimit } from '../helpers/getParallelLimit'
+import { isShallowEqual } from '../helpers/isShallowEqual'
+import type { RunModel } from '../RunModel'
 import type { TestArgs } from '../types'
 
-/**
- * Checks that onError gets every error of the tests once, and that the run throws the best error, or returns it with
- * dontThrowIfError
- */
+type ReportedError = {
+  event: ErrorEvent<TestArgs>
+  variantIndex: number
+}
+
+/** Checks that a run with errors throws the best of them, or returns it with dontThrowIfError */
 export class ErrorInvariant {
   private readonly _runOptions: TestVariantsRunOptions<TestArgs>
+  private readonly _runModel: RunModel
   private readonly _isParallel: boolean
-  /** The errors that the tests have thrown */
-  private readonly _thrown: ErrorEvent<TestArgs>[] = []
-  /** Those of them that onError has got */
-  private readonly _reported: ErrorEvent<TestArgs>[] = []
+  /** What onError has got, with the index of the failed variant */
+  private readonly _reported: ReportedError[] = []
 
-  constructor(runOptions: TestVariantsRunOptions<TestArgs>) {
+  constructor(
+    runOptions: TestVariantsRunOptions<TestArgs>,
+    runModel: RunModel,
+  ) {
     this._runOptions = runOptions
+    this._runModel = runModel
     this._isParallel = getParallelLimit(runOptions.parallel) > 1
   }
 
@@ -28,20 +35,8 @@ export class ErrorInvariant {
     return this._reported.length
   }
 
-  /** Call before the test throws the error. The event is what onError should get */
-  onThrow(event: ErrorEvent<TestArgs>): void {
-    this._thrown.push(event)
-  }
-
-  onError(event: ErrorEvent<TestArgs>): void {
-    const isThrown = this._thrown.some(o => isEventEqual(o, event))
-    const isRepeated = this._reported.some(o => isEventEqual(o, event))
-    if (!isThrown || isRepeated) {
-      throw new Error(
-        `[test][ErrorInvariant] onError gets ${formatAny(event)}; thrown: ${formatAny(this._thrown)}; reported before: ${formatAny(this._reported)}`,
-      )
-    }
-    this._reported.push(event)
+  onError(event: ErrorEvent<TestArgs>, variantIndex: number): void {
+    this._reported.push({ event, variantIndex })
   }
 
   /** Call after the end of the run */
@@ -49,32 +44,7 @@ export class ErrorInvariant {
     result: null | TestVariantsResult<TestArgs>,
     caughtError: unknown,
   ): void {
-    this._checkReported()
-    this._checkResult(result, caughtError)
-  }
-
-  private _checkReported(): void {
-    // Without findBestError, the first error ends a parallel run, which drops the errors of the tests that still run
-    const canDropErrors =
-      this._isParallel &&
-      !this._runOptions.findBestError &&
-      this._reported.length > 0
-    if (this._reported.length < this._thrown.length && !canDropErrors) {
-      throw new Error(
-        `[test][ErrorInvariant] onError has got ${formatAny(this._reported)}; thrown: ${formatAny(this._thrown)}`,
-      )
-    }
-  }
-
-  private _checkResult(
-    result: null | TestVariantsResult<TestArgs>,
-    caughtError: unknown,
-  ): void {
-    // All errors come from one variant, so none of them is better than another. The run keeps the last one that it
-    // handles, and in a parallel run this order is unknown
-    const bestErrors = this._isParallel
-      ? this._reported
-      : this._reported.slice(-1)
+    const bestErrors = this._getBestErrors()
     const bestError = result?.bestError
     const shouldThrow =
       bestErrors.length > 0 && !this._runOptions.findBestError?.dontThrowIfError
@@ -82,19 +52,25 @@ export class ErrorInvariant {
       ? bestErrors.some(o => o.error === caughtError)
       : caughtError == null &&
         (bestError
-          ? bestErrors.some(o => isEventEqual(o, bestError))
+          ? bestErrors.some(o => isShallowEqual(o, bestError))
           : bestErrors.length === 0)
     if (!isExpected) {
       throw new Error(
-        `[test][ErrorInvariant] the run throws ${formatAny(caughtError)} and returns ${formatAny(bestError)}; expected to ${shouldThrow ? 'throw' : 'return'} the best of ${formatAny(this._reported)}`,
+        `[test][ErrorInvariant] the run throws ${formatAny(caughtError)} and returns ${formatAny(bestError)}; expected to ${shouldThrow ? 'throw' : 'return'} one of ${formatAny(bestErrors)}`,
       )
     }
   }
-}
 
-function isEventEqual(
-  a: ErrorEvent<TestArgs>,
-  b: ErrorEvent<TestArgs>,
-): boolean {
-  return a.error === b.error && a.args === b.args && a.tests === b.tests
+  /** The errors that the run can end with */
+  private _getBestErrors(): ErrorEvent<TestArgs>[] {
+    const { findBestError } = this._runOptions
+    // Without parallel, each error is better than the one before it, or it comes from the same variant. A parallel run
+    // handles errors in an unknown order, and without findBestError it ends with the first one that it handles
+    const errors = this._isParallel
+      ? this._reported.filter(
+          o => !findBestError || this._runModel.isBestError(o.variantIndex),
+        )
+      : this._reported.slice(-1)
+    return errors.map(o => o.event)
+  }
 }

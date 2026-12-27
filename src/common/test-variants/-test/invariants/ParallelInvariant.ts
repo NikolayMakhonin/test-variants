@@ -1,7 +1,6 @@
-import type { TestVariantsRunOptions } from '../../types'
+import type { TestCase } from '../generators/generateTestCase'
 import type { CallController } from '../helpers/CallController'
 import { getParallelLimit } from '../helpers/getParallelLimit'
-import type { StressTestArgs, TestArgs } from '../types'
 
 /**
  * Checks how many tests run at the same time: never more than the option parallel allows, and as many when enough async
@@ -13,6 +12,11 @@ export class ParallelInvariant {
   /** Whether the tests are async. With null, some of them are */
   private readonly _isAsync: boolean | null
   private readonly _parallelLimit: number
+  /**
+   * Whether as many async tests as allowed should run at the same time. While the run waits for the promise of
+   * onModeChange, tests without a timer end, so the others can come too late for that
+   */
+  private readonly _isLimitExpected: boolean
   private readonly _sequentialOnError: boolean
   /** When the first test has failed */
   private _timeError: number | null = null
@@ -20,14 +24,13 @@ export class ParallelInvariant {
   private _testsAfterError = 0
   private _maxConcurrentAfterError = 0
 
-  constructor(
-    options: StressTestArgs,
-    runOptions: TestVariantsRunOptions<TestArgs>,
-    callController: CallController,
-  ) {
+  constructor(testCase: TestCase, callController: CallController) {
+    const { isAsync, testDuration, callbackTypes, runOptions } = testCase
     const { parallel } = runOptions
     this._callController = callController
-    this._isAsync = options.async
+    this._isAsync = isAsync
+    this._isLimitExpected =
+      testDuration > 0 || callbackTypes.onModeChange !== 'async'
     this._parallelLimit = getParallelLimit(parallel)
     this._sequentialOnError =
       typeof parallel === 'object' && !!parallel?.sequentialOnError
@@ -79,6 +82,7 @@ export class ParallelInvariant {
     // With sequentialOnError, an error can come before the run has reached its limit
     const isSwitched = this._sequentialOnError && this._timeError != null
     if (
+      this._isLimitExpected &&
       !isSwitched &&
       callCount >= this._parallelLimit &&
       maxConcurrent !== this._parallelLimit

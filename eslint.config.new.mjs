@@ -11,6 +11,7 @@ import ts from 'typescript-eslint'
 const FILES = [
   'src/common/test-variants/log/getMemoryUsage.*',
   'src/common/test-variants/iterator/helpers/findValueIndex.*',
+  'src/common/test-variants/-test/RunChecker.*',
   'src/common/test-variants/-test/RunModel.*',
   'src/common/test-variants/-test/generators/*',
   'src/common/test-variants/-test/helpers/CallController.*',

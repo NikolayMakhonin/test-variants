@@ -29,8 +29,14 @@ export class CallController {
     this._clock = new ClockMock()
   }
 
-  /** Makes one test, and calls the functions at its start and at its end. The test fails when one of them throws */
-  call(start: () => void, end: () => void): PromiseOrValue<TestFuncResult> {
+  /**
+   * Makes one test, and calls the functions at its start and at its end, the second one with what the test returns. The
+   * test fails when one of them throws
+   */
+  call(
+    start: () => void,
+    end: (result: TestFuncResult) => void,
+  ): PromiseOrValue<TestFuncResult> {
     this._callCount++
     this._currentConcurrent++
     if (this._currentConcurrent > this._maxConcurrent) {
@@ -52,11 +58,10 @@ export class CallController {
 
     const complete = (): TestFuncResult => {
       this._currentConcurrent--
-      end()
-
       const result = shouldBeAsync
         ? { iterationsSync: 0, iterationsAsync: ITERATIONS_ASYNC }
         : { iterationsSync: ITERATIONS_SYNC, iterationsAsync: 0 }
+      end(result)
       this._iterations += result.iterationsSync + result.iterationsAsync
       return result
     }

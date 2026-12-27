@@ -13,6 +13,7 @@ import type {
 import { MODES_DEFAULT } from './constants'
 import { getParallelLimit } from './helpers/getParallelLimit'
 import type { Variant } from './helpers/getVariants'
+import { isShallowEqual } from './helpers/isShallowEqual'
 import { log } from './helpers/log'
 import { isLogEnabled } from './log'
 import type { TestArgs } from './types'
@@ -62,7 +63,7 @@ type Step =
  * A simple model of a run. It finds the steps of the run by the rules of the README, from the list of all variants. It
  * throws when the run takes another step: begins a mode too early or too late, gives a test other args, or ends at
  * another moment. In a parallel run, it knows the steps only until the first error. After that, it checks the order of
- * the modes, the limits, and that each test gets a variant that the error allows
+ * the modes, the limits, and that each test gets a variant that the errors allow
  */
 export class RunModel {
   private readonly _options: RunModelOptions
@@ -78,13 +79,17 @@ export class RunModel {
   private _turnTimeStart: number | null = null
   /** The count of the tests that have begun in the run */
   private _tests = 0
-  /** The variant that has failed last */
-  private _errorVariantIndex: number | null = null
+  /**
+   * The failed variants that no other failed variant is better than, one of which limits the run. Without parallel, this
+   * is the last failed one. A parallel run handles errors in an unknown order, and with limitArgOnError two errors can
+   * each exclude the variant of the other, so there can be several
+   */
+  private _bestErrorIndexes: readonly number[] = []
   /** Counts the steps also where the model does not know them, to find a run that never ends */
   private _stepsCount = 0
   /**
-   * When the first test of a parallel run has failed. The run handles the error a little later, but before the clock
-   * moves. Other tests can end and begin until then in an unknown order, so the model does not know the steps after it
+   * When a test of a parallel run has failed last. The run handles the error a little later, but before the clock moves.
+   * Other tests can end and begin until then in an unknown order, so after the first error the model knows no steps
    */
   private _timeParallelError: number | null = null
 
@@ -132,13 +137,13 @@ export class RunModel {
     this._turnTimeStart = null
   }
 
-  /** Call at the start of a test. Checks its args, and returns the index of its variant */
+  /** Call when the run has picked the args of the next test. Checks them, and returns the index of their variant */
   onTest(args: TestArgs): number {
     const { variants, runOptions } = this._options
     // The function getSeed of the randomized test gives the count of the tests before this one
     const seedArgs: TestArgs = runOptions.getSeed ? { seed: this._tests } : {}
     const variantIndex = variants.findIndex(o =>
-      isArgsEqual({ ...o.args, ...seedArgs }, args),
+      isShallowEqual({ ...o.args, ...seedArgs }, args),
     )
     if (variantIndex < 0) {
       throw new Error(
@@ -157,7 +162,7 @@ export class RunModel {
       !this._isAllowed(variantIndex)
     ) {
       throw new Error(
-        `[test][RunModel] the test ${this._tests} gets the variant ${variantIndex} after the error of the variant ${this._errorVariantIndex}`,
+        `[test][RunModel] the test ${this._tests} gets the variant ${variantIndex} after the errors of the variants ${formatAny(this._bestErrorIndexes)}`,
       )
     }
     this._checkStep(
@@ -177,10 +182,23 @@ export class RunModel {
 
   /** Call when a test of the variant fails, before it throws */
   onError(variantIndex: number): void {
-    this._errorVariantIndex = variantIndex
-    if (this._isParallel) {
-      this._timeParallelError ??= this._options.clock.time.value()
+    const indexes = this._bestErrorIndexes
+    if (!indexes.some(o => this._isBetter(o, variantIndex))) {
+      this._bestErrorIndexes = [
+        ...indexes.filter(
+          o => o !== variantIndex && !this._isBetter(variantIndex, o),
+        ),
+        variantIndex,
+      ]
     }
+    if (this._isParallel) {
+      this._timeParallelError = this._options.clock.time.value()
+    }
+  }
+
+  /** Whether the run can end with an error of this variant as the best one */
+  isBestError(variantIndex: number): boolean {
+    return this._bestErrorIndexes.includes(variantIndex)
   }
 
   /** Call after the end of the run */
@@ -268,7 +286,7 @@ export class RunModel {
     const { findBestError } = this._options.runOptions
     return (
       this._isRunLimitReached() ||
-      (this._errorVariantIndex != null && !findBestError)
+      (this._bestErrorIndexes.length > 0 && !findBestError)
     )
   }
 
@@ -338,21 +356,30 @@ export class RunModel {
     return this._options.variants.some((_, index) => this._isAllowed(index))
   }
 
-  /** Whether the last error lets the run test the variant. Without findBestError, an error ends the run */
+  /** Whether the errors let the run test the variant. Without findBestError, an error ends the run */
   private _isAllowed(variantIndex: number): boolean {
-    const { variants, runOptions } = this._options
-    const { findBestError } = runOptions
-    const errorVariantIndex = this._errorVariantIndex
-    if (errorVariantIndex == null) {
-      return true
+    const { findBestError } = this._options.runOptions
+    const indexes = this._bestErrorIndexes
+    if (indexes.length === 0 || !findBestError) {
+      return indexes.length === 0
     }
-    if (!findBestError) {
+    return indexes.some(
+      o =>
+        this._isBetter(variantIndex, o) ||
+        (o === variantIndex && !!findBestError.includeErrorVariant),
+    )
+  }
+
+  /**
+   * Whether an error of the variant would be better than the error of another variant: it comes before the other one, and
+   * none of its args that limitArgOnError limits has a greater index
+   */
+  private _isBetter(variantIndex: number, errorVariantIndex: number): boolean {
+    if (variantIndex >= errorVariantIndex) {
       return false
     }
-    const { includeErrorVariant, limitArgOnError } = findBestError
-    if (variantIndex >= errorVariantIndex) {
-      return variantIndex === errorVariantIndex && !!includeErrorVariant
-    }
+    const { variants, runOptions } = this._options
+    const limitArgOnError = runOptions.findBestError?.limitArgOnError
     const { args, argValues, indexes } = variants[variantIndex]
     const indexesMax = variants[errorVariantIndex].indexes
     return Object.keys(args).every((name, i) => {
@@ -364,12 +391,6 @@ export class RunModel {
       return !isLimited || indexes[i] <= maxValueIndex
     })
   }
-}
-
-/** Whether both have the same keys with the same values. A copy of an object of the template is another value */
-function isArgsEqual(a: TestArgs, b: TestArgs): boolean {
-  const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length && keys.every(o => a[o] === b[o])
 }
 
 /** Whether the mode ever makes a test */
