@@ -13,7 +13,6 @@ import type { CallController } from './helpers/CallController'
 import { deepFreezeJsonLike } from './helpers/deepFreezeJsonLike'
 import { getParallelLimit } from './helpers/getParallelLimit'
 import { log } from './helpers/log'
-import { TestError } from './helpers/TestError'
 import { CallbacksInvariant } from './invariants/CallbacksInvariant'
 import { CallOptionsInvariant } from './invariants/CallOptionsInvariant'
 import { ErrorInvariant } from './invariants/ErrorInvariant'
@@ -35,18 +34,22 @@ export class RunChecker {
   private readonly _callOptionsInvariant: CallOptionsInvariant
   /** The variant of each test, by the index of the test */
   private readonly _variantIndexes: number[] = []
+  /** The sum of the iterations that the passed tests have returned */
+  private _iterations = 0
+  /** The reason of the abort from outside, after it has come */
+  private _abortReason: unknown
   /** The first error that a check has thrown inside of the run */
   private _checkError: unknown
 
   constructor(testCase: TestCase, callController: CallController) {
-    const { variants, runOptions, logOptions, testDuration } = testCase
+    const { variants, runOptions, logOptions, testDurations } = testCase
     const { clock } = callController
     this._testCase = testCase
     this._callController = callController
     this._runModel = new RunModel({
       variants,
       runOptions,
-      withDelay: testDuration > 0,
+      withDelay: testDurations.some(o => o > 0),
       clock,
     })
     this._callbacksInvariant = new CallbacksInvariant(testCase)
@@ -56,7 +59,7 @@ export class RunChecker {
       logOptions,
       getParallelLimit(runOptions.parallel),
     )
-    this._callOptionsInvariant = new CallOptionsInvariant(clock, callController)
+    this._callOptionsInvariant = new CallOptionsInvariant(runOptions, clock)
   }
 
   /** The log and the callbacks that the run should get */
@@ -122,21 +125,41 @@ export class RunChecker {
       if (this._testCase.callbackTypes.onStart === 'none') {
         this._onPick(event.args)
       }
-      this._callOptionsInvariant.onCall(callOptions)
+      this._callOptionsInvariant.onTestStart(event.args, callOptions)
       this._parallelInvariant.onTest()
       return this._variantIndexes[event.tests]
     })
   }
 
-  /** Call at the end of a test, before it throws its error. The event is what onEnd should get */
+  /**
+   * Call at the end of a test, before it throws its error, with its result or this error. When the abort of its signal has
+   * ended the test, the error is the reason of the abort
+   */
   onTestEnd(event: TestEndEvent<TestArgs>): void {
+    const { args, tests, result } = event
     this._check(() => {
-      this._callbacksInvariant.end('test', event)
+      const { timeoutError, isRunAborted } =
+        this._callOptionsInvariant.onTestEnd(tests)
+      // The run fails a test that passes after its timeout
+      const isTooLate = timeoutError != null && result != null
+      this._callbacksInvariant.end(
+        'test',
+        isTooLate ? { args, tests, error: timeoutError } : event,
+        isRunAborted,
+      )
+      if (result && !isTooLate) {
+        this._iterations += result.iterationsSync + result.iterationsAsync
+      } else if (!isRunAborted) {
+        this._runModel.onError(this._variantIndexes[tests])
+        this._parallelInvariant.onError()
+      }
     })
-    if ('error' in event) {
-      this._runModel.onError(this._variantIndexes[event.tests])
-      this._parallelInvariant.onError()
-    }
+  }
+
+  /** Call before the abort of the run from outside */
+  onAbort(reason: unknown): void {
+    this._abortReason = reason
+    this._runModel.onAbort()
   }
 
   /** Call after the end of the run, with what it has returned or thrown */
@@ -147,27 +170,26 @@ export class RunChecker {
     if (this._checkError != null) {
       throw this._checkError
     }
-    // The test throws nothing but TestError, so any other error comes from a defect of the library
-    if (caughtError != null && !(caughtError instanceof TestError)) {
-      throw caughtError
-    }
+    const abortReason = this._abortReason
+    const isAborted = abortReason != null
+    // First, because an unexpected error of the run is the cause of what the other checks would find
+    this._errorInvariant.validateFinal(result, caughtError, abortReason)
     this._runModel.validateFinal()
-    this._callbacksInvariant.validateFinal()
-    this._errorInvariant.validateFinal(result, caughtError)
-    const { iterations } = this._callController
-    if (result != null && result.iterations !== iterations) {
+    this._callbacksInvariant.validateFinal(isAborted)
+    if (result != null && result.iterations !== this._iterations) {
       throw new Error(
-        `[test][RunChecker] the run returns ${result.iterations} iterations; expected: ${iterations}`,
+        `[test][RunChecker] the run returns ${result.iterations} iterations; expected: ${this._iterations}`,
       )
     }
-    // Without findBestError, the error of a test ends the run before the message about its end
+    // An abort, and without findBestError the error of a test, end the run before the message about its end
     const isCompletedSkipped =
-      caughtError != null && !this._testCase.runOptions.findBestError
+      caughtError != null &&
+      (isAborted || !this._testCase.runOptions.findBestError)
     this._logInvariant.validateFinal(
       this._errorInvariant.reportedCount,
       isCompletedSkipped,
     )
-    this._parallelInvariant.validateFinal()
+    this._parallelInvariant.validateFinal(isAborted)
     this._callOptionsInvariant.validateFinal()
   }
 

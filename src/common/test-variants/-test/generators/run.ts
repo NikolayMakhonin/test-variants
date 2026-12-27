@@ -32,6 +32,7 @@ export function generateRunOptions(
   options: StressTestArgs,
   template: Template,
   variantsCount: number,
+  testDurations: readonly number[],
 ): TestVariantsRunOptions<TestArgs> {
   const withTimeLimits = generateBoolean(rnd, options.withTimeLimits)
   let limitTests = randomBoolean(rnd) ? generateLimit(rnd, variantsCount) : null
@@ -59,11 +60,18 @@ export function generateRunOptions(
   }
 
   const parallel = generateParallel(rnd, options)
+  const timeout = generateBoolean(rnd, options.withTimeout)
+    ? generateTimeout(rnd)
+    : generateOptional(rnd, null, null)
   const isParallel = getParallelLimit(parallel) > 1
+  // A timeout can also end one of two tests that began together
+  const isInStep = new Set(testDurations).size === 1 && timeout == null
+  const valuesOfGC = getValuesOfGC(isParallel, isInStep)
   const runOptions: TestVariantsRunOptions<TestArgs> = {
-    GC_Iterations: generateGC(rnd, isParallel),
-    GC_IterationsAsync: generateGC(rnd, isParallel),
-    GC_Interval: generateGC(rnd, isParallel),
+    GC_Iterations: randomItem(rnd, valuesOfGC),
+    GC_IterationsAsync: randomItem(rnd, valuesOfGC),
+    GC_Interval: randomItem(rnd, valuesOfGC),
+    timeout,
     parallel,
     cycles: generateOptional(rnd, generateCount(rnd, options.cyclesMax), 1),
     getSeed: generateGetSeed(rnd, options),
@@ -137,21 +145,42 @@ function generateParallel(
       }
 }
 
-/**
- * Generates one of the options GC_Iterations, GC_IterationsAsync, and GC_Interval. With a small value, the run waits for
- * the garbage collection between its tests. After its first wait, a sync run goes on as an async one
- */
-function generateGC(
+// A test of up to TEST_DURATION_MAX can exceed only the first two, and a test of TEST_DURATION_LONG exceeds all
+const TIMEOUTS: readonly number[] = [1, 2, 4, 150]
+
+/** Generates the option timeout: a number, or a function that gives different timeouts, or none, to the variants */
+function generateTimeout(
   rnd: Random,
-  isParallel: boolean,
-): null | undefined | number {
-  if (isParallel) {
-    // The run looks at its time limits before such a wait, and RunModel looks at them after it. In a parallel run, the
-    // clock can move meanwhile
-    return randomItem(rnd, [0, null, undefined])
+): TestVariantsRunOptions<TestArgs>['timeout'] {
+  const timeoutOfEven = randomItem(rnd, TIMEOUTS)
+  const timeoutOfOdd = randomItem(rnd, [...TIMEOUTS, null, undefined])
+  function timeout(args: TestArgs): null | undefined | number {
+    let sum = 0
+    for (const value of Object.values(args)) {
+      sum += typeof value === 'object' ? value.value : value
+    }
+    return sum % 2 === 0 ? timeoutOfEven : timeoutOfOdd
   }
-  // With the iterations of three sync tests, a sync run makes some tests before its first wait
-  return randomItem(rnd, [0, 1, 3 * ITERATIONS_SYNC, null, undefined])
+  return randomBoolean(rnd) ? timeoutOfEven : timeout
+}
+
+/**
+ * Gives the values for the options GC_Iterations, GC_IterationsAsync, and GC_Interval. With a small value, the run waits
+ * for the garbage collection between its tests. After its first wait, a sync run goes on as an async one.
+ * isInStep says whether the parallel tests that begin together also end together
+ */
+function getValuesOfGC(
+  isParallel: boolean,
+  isInStep: boolean,
+): readonly (null | undefined | number)[] {
+  if (!isParallel) {
+    // With the iterations of three sync tests, a sync run makes some tests before its first wait
+    return [0, 1, 3 * ITERATIONS_SYNC, null, undefined]
+  }
+  // The run looks at its time limits before such a wait, and RunModel looks at them after it. So no test may run during
+  // the wait, because the clock can move on to its end then. By default, the wait comes after an async test, because of
+  // ITERATIONS_ASYNC. When the tests are in step, the others have ended by then too
+  return isInStep ? [0, null, undefined] : [0]
 }
 
 /** Generates a function that gives the count of the tests before as the seed. It throws when it is not called once for each test */

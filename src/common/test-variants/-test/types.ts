@@ -44,6 +44,13 @@ export type StressTestArgs = {
   sequentialOnError: boolean | null
   async: boolean | null
   withDelay: boolean | null
+  /** With 1, all async tests of a run take the same time */
+  testDurationsCountMax: number
+  withTimeout: boolean | null
+  /** Whether a run is aborted from outside */
+  withAbort: boolean | null
+  /** Whether an async test ends at once when its signal aborts. With a timeout, every test does */
+  abortableTests: boolean | null
   withLog: boolean | null
   seed: number
 }

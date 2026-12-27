@@ -51,6 +51,11 @@ export async function runStressTest(
     asyncCallbacks: [false, true, null],
     async: [false, true, null],
     withDelay: [false, true, null],
+    testDurationsCountMax: ({ withDelay }) =>
+      withDelay === false ? [1] : [1, 2, 3],
+    withTimeout: [false, true, null],
+    withAbort: [false, true, null],
+    abortableTests: [false, true, null],
     withLog: [false, true, null],
   })({
     limitTime: options?.limitTime,

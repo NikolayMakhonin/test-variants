@@ -7,8 +7,8 @@ import {
   withTimeout,
 } from '@flemist/simple-utils'
 
-// About twice the time of the longest run that the generators can make, in the slowest browser. A step took 4.7 ms in
-// WebKit, and STEPS_MAX of RunModel allows 20000 steps
+// 1.5 times as long as the longest of 290000 random runs would take in the slowest browser. This run had 3495 tests and
+// mode changes, each of which can take up to 34 ms in WebKit
 const RUN_TIMEOUT = 3 * 60 * 1000
 
 export type RunWithClockResult<T> = {

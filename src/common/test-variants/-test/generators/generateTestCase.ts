@@ -7,17 +7,29 @@ import {
   type CallbackTypes,
   generateCallbackTypes,
 } from './generateCallbackTypes'
-import { generateBoundaryInt } from './primitives'
+import { generateBoolean, generateBoundaryInt } from './primitives'
 import { generateLogOptions, generateRunOptions } from './run'
 import { generateTemplate } from './template'
-import { generateErrorVariantIndexes, generateTestDuration } from './testFunc'
+import {
+  type AbortMoment,
+  generateAbortMoment,
+  generateErrorVariantIndexes,
+  generateTestDurations,
+} from './testFunc'
 
 /** Everything that the generators choose for one run of the library */
 export type TestCase = {
   /** Whether the tests are async. With null, every second one is */
   isAsync: boolean | null
-  /** How long each async test takes, in milliseconds of the clock. With 0, it ends in a microtask */
-  testDuration: number
+  /**
+   * How long the async tests take, in milliseconds of the clock: the first test the first value, the next one the next
+   * value, and after the last value from the first one again. With 0, a test ends in a microtask
+   */
+  testDurations: readonly number[]
+  /** Whether an async test ends at once when its signal aborts. The others ignore the signal */
+  isAbortable: boolean
+  /** When the run is aborted from outside, or null when it is not */
+  abortMoment: AbortMoment | null
   template: Template
   /** All variants of the template, in the order of the mode forward */
   variants: readonly Variant[]
@@ -34,9 +46,23 @@ export function generateTestCase(options: StressTestArgs): TestCase {
   const rnd = new Random(options.seed)
   const template = generateTemplate(rnd, options)
   const variants = getVariants(template)
+  const testDurations = generateTestDurations(rnd, options)
+  const runOptions = generateRunOptions(
+    rnd,
+    options,
+    template,
+    variants.length,
+    testDurations,
+  )
   return {
     isAsync: options.async,
-    testDuration: generateTestDuration(rnd, options),
+    testDurations,
+    // The run does not wait for a test that has exceeded its timeout. A test that ignored its signal would go on then, and
+    // the checks would count it as still running
+    isAbortable:
+      runOptions.timeout != null ||
+      generateBoolean(rnd, options.abortableTests),
+    abortMoment: generateAbortMoment(rnd, options),
     template,
     variants,
     errorVariantIndexes: generateErrorVariantIndexes(
@@ -46,7 +72,7 @@ export function generateTestCase(options: StressTestArgs): TestCase {
     ),
     retriesToError: generateBoundaryInt(rnd, options.retriesToErrorMax),
     callbackTypes: generateCallbackTypes(rnd, options),
-    runOptions: generateRunOptions(rnd, options, template, variants.length),
+    runOptions,
     // Last, because a repeat with the log takes no random values here
     logOptions: isLogEnabled() ? LOG_ALL : generateLogOptions(rnd, options),
   }

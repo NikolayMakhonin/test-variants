@@ -85,6 +85,8 @@ export class RunModel {
    * each exclude the variant of the other, so there can be several
    */
   private _bestErrorIndexes: readonly number[] = []
+  /** Whether the run was aborted from outside */
+  private _isAborted = false
   /** Counts the steps also where the model does not know them, to find a run that never ends */
   private _stepsCount = 0
   /**
@@ -196,6 +198,11 @@ export class RunModel {
     }
   }
 
+  /** Call before the abort of the run from outside. After it, no mode and no test should begin */
+  onAbort(): void {
+    this._isAborted = true
+  }
+
   /** Whether the run can end with an error of this variant as the best one */
   isBestError(variantIndex: number): boolean {
     return this._bestErrorIndexes.includes(variantIndex)
@@ -230,6 +237,10 @@ export class RunModel {
       throw new Error(
         `[test][RunModel] the run does not end after ${STEPS_MAX} steps`,
       )
+    }
+    // Without a step left, only the end of the run is expected
+    if (this._isAborted && !isExpected(undefined)) {
+      throw new Error(`[test][RunModel] ${event}, after the abort of the run`)
     }
     if (this._timeParallelError != null) {
       return
@@ -281,10 +292,11 @@ export class RunModel {
     }
   }
 
-  /** Whether a limit of the run or an error ends it */
+  /** Whether an abort, a limit of the run, or an error ends it */
   private _isOver(): boolean {
     const { findBestError } = this._options.runOptions
     return (
+      this._isAborted ||
       this._isRunLimitReached() ||
       (this._bestErrorIndexes.length > 0 && !findBestError)
     )

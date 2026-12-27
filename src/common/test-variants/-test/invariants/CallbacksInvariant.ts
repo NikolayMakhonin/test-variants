@@ -1,5 +1,5 @@
 import { formatAny } from '@flemist/simple-utils'
-import type { TestEndEvent } from '../../types'
+import { type TestEndEvent, TimeoutError } from '../../types'
 import type { TestCase } from '../generators/generateTestCase'
 import { getParallelLimit } from '../helpers/getParallelLimit'
 import { isShallowEqual } from '../helpers/isShallowEqual'
@@ -43,6 +43,11 @@ export class CallbacksInvariant {
       this._addRecord(event)
     }
     const record = this._records.get(tests)
+    // When a test has ended too late, the library makes the TimeoutError itself, so the record holds only one with the same
+    // message. It takes over the error of the library here, because isShallowEqual compares the errors by identity
+    if (record && isSameTimeout(record.event.error, event.error)) {
+      record.event = { ...record.event, error: event.error }
+    }
     if (
       record == null ||
       record.isStepRunning ||
@@ -56,8 +61,15 @@ export class CallbacksInvariant {
     record.isStepRunning = true
   }
 
-  /** Call when the step ends. After the test itself, the event is what onEnd should get */
-  end(step: TestStep, event: TestEndEvent<TestArgs>): void {
+  /**
+   * Call when the step ends. After the test itself, the event is what onEnd should get, and isRunAborted says whether the
+   * run was aborted before. Then onError should not get the error of the test
+   */
+  end(
+    step: TestStep,
+    event: TestEndEvent<TestArgs>,
+    isRunAborted?: boolean,
+  ): void {
     const record = this._records.get(event.tests)
     if (!record?.isStepRunning || record.steps[0] !== step) {
       throw new Error(
@@ -68,7 +80,7 @@ export class CallbacksInvariant {
     record.steps.shift()
     if (step === 'test') {
       record.event = event
-      if ('error' in event) {
+      if ('error' in event && !isRunAborted) {
         record.steps.push('onError')
       }
     }
@@ -99,13 +111,14 @@ export class CallbacksInvariant {
     this._isModeChanging = false
   }
 
-  /** Call after the end of the run */
-  validateFinal(): void {
-    // Without findBestError, the first error ends a parallel run, which drops the errors of the tests that still run
+  /** Call after the end of the run. isAborted says whether the run was aborted from outside */
+  validateFinal(isAborted: boolean): void {
+    // An abort from outside ends a parallel run, and without findBestError its first error does too. The run then drops
+    // the errors of its other tests, also of those that have failed at the same moment
     const canDropErrors =
-      this._isErrorReported &&
       this._parallelLimit > 1 &&
-      !this._testCase.runOptions.findBestError
+      (isAborted ||
+        (this._isErrorReported && !this._testCase.runOptions.findBestError))
     this._records.forEach(record => {
       const isDropped =
         canDropErrors && record.steps[0] === 'onError' && !record.isStepRunning
@@ -149,4 +162,13 @@ export class CallbacksInvariant {
       ? 'before onModeChange has ended'
       : `while ${this._activeCount} tests have steps left; expected at most ${this._parallelLimit} tests at the same time`
   }
+}
+
+/** Whether both errors tell of the same timeout */
+function isSameTimeout(a: unknown, b: unknown): boolean {
+  return (
+    a instanceof TimeoutError &&
+    b instanceof TimeoutError &&
+    a.message === b.message
+  )
 }

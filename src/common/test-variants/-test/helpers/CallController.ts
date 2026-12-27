@@ -3,40 +3,52 @@ import {
   type IAbortControllerFast,
   type IAbortSignalFast,
 } from '@flemist/abort-controller-fast'
-import { ClockMock, delay, type PromiseOrValue } from '@flemist/simple-utils'
+import {
+  ClockMock,
+  delay,
+  EMPTY_FUNC,
+  type PromiseOrValue,
+} from '@flemist/simple-utils'
 import type { TestFuncResult } from '../../run/types'
 import { ITERATIONS_ASYNC, ITERATIONS_SYNC } from '../constants'
+import type { TestCase } from '../generators/generateTestCase'
 import { isLogEnabled } from '../log'
 import { log } from './log'
 
-/** Makes the tests of a run. Counts them, their iterations, and how many of them run at the same time */
+type CallControllerCallOptions = {
+  /** The signal that the library gives the test */
+  abortSignal: IAbortSignalFast
+  /** Called at the start of the test */
+  start: () => void
+  /** Called when the test ends by itself. The test returns what this function returns, and fails when it throws */
+  end: (result: TestFuncResult) => TestFuncResult
+  /** Called when the abort of the signal ends the test. The test then fails with the reason of the abort */
+  interrupt: (reason: unknown) => void
+}
+
+/** Makes the tests of a run. Counts them, and how many of them run at the same time */
 export class CallController {
   private _callCount = 0
-  private _iterations = 0
   private _currentConcurrent = 0
   private _maxConcurrent = 0
-  /** Whether the tests are async. With null, every second one is */
-  private readonly _isAsync: boolean | null
-  /** How long each async test takes, in milliseconds of the clock. With 0, it ends in a microtask */
-  private readonly _testDuration: number
+  private readonly _testCase: TestCase
   private readonly _abortController: IAbortControllerFast
   private readonly _clock: ClockMock
 
-  constructor(isAsync: boolean | null, testDuration: number) {
-    this._isAsync = isAsync
-    this._testDuration = testDuration
+  constructor(testCase: TestCase) {
+    this._testCase = testCase
     this._abortController = new AbortControllerFast()
     this._clock = new ClockMock()
   }
 
   /**
-   * Makes one test, and calls the functions at its start and at its end, the second one with what the test returns. The
-   * test fails when one of them throws
+   * Makes one test. An async test ends by itself after its duration, and an abortable one also at once when its signal
+   * aborts
    */
-  call(
-    start: () => void,
-    end: (result: TestFuncResult) => void,
-  ): PromiseOrValue<TestFuncResult> {
+  call(options: CallControllerCallOptions): PromiseOrValue<TestFuncResult> {
+    const { abortSignal, start, end, interrupt } = options
+    const { isAsync, isAbortable, testDurations } = this._testCase
+    const tests = this._callCount
     this._callCount++
     this._currentConcurrent++
     if (this._currentConcurrent > this._maxConcurrent) {
@@ -45,48 +57,47 @@ export class CallController {
 
     start()
 
-    const shouldBeAsync = this._isAsync ?? this._callCount % 2 === 0
-
+    const shouldBeAsync = isAsync ?? tests % 2 === 1
+    const duration = testDurations[tests % testDurations.length]
     if (isLogEnabled()) {
       log('[test][CallController][call] the test starts', {
-        callCount: this._callCount,
+        tests,
         currentConcurrent: this._currentConcurrent,
         maxConcurrent: this._maxConcurrent,
         shouldBeAsync,
+        duration,
       })
     }
 
-    const complete = (): TestFuncResult => {
+    if (!shouldBeAsync) {
       this._currentConcurrent--
-      const result = shouldBeAsync
-        ? { iterationsSync: 0, iterationsAsync: ITERATIONS_ASYNC }
-        : { iterationsSync: ITERATIONS_SYNC, iterationsAsync: 0 }
-      end(result)
-      this._iterations += result.iterationsSync + result.iterationsAsync
-      return result
+      return end({ iterationsSync: ITERATIONS_SYNC, iterationsAsync: 0 })
     }
 
-    if (shouldBeAsync) {
-      if (this._testDuration > 0) {
-        return delay(
-          this._testDuration,
-          this._abortController.signal,
-          this._clock,
-        ).then(complete)
-      }
-      return Promise.resolve().then(complete)
-    }
-
-    return complete()
+    let isInterrupted = false
+    // After an abort, the library can go on before the promise of the test rejects. So interrupt is called during the abort
+    const unsubscribe = isAbortable
+      ? abortSignal.subscribe(reason => {
+          isInterrupted = true
+          this._currentConcurrent--
+          interrupt(reason)
+        })
+      : EMPTY_FUNC
+    return delay(duration, isAbortable ? abortSignal : null, this._clock).then(
+      () => {
+        // The abort can come between the end of the delay and this function
+        if (isInterrupted) {
+          throw abortSignal.reason
+        }
+        unsubscribe()
+        this._currentConcurrent--
+        return end({ iterationsSync: 0, iterationsAsync: ITERATIONS_ASYNC })
+      },
+    )
   }
 
   get callCount(): number {
     return this._callCount
-  }
-
-  /** The sum of the iterations that the tests have returned */
-  get iterations(): number {
-    return this._iterations
   }
 
   get currentConcurrent(): number {
@@ -97,6 +108,7 @@ export class CallController {
     return this._maxConcurrent
   }
 
+  /** The option abortSignal of the run */
   get abortSignal(): IAbortSignalFast {
     return this._abortController.signal
   }
@@ -105,8 +117,8 @@ export class CallController {
     return this._clock
   }
 
-  /** Aborts the run, and the delay of every test that still runs */
-  abort(error: unknown): void {
-    this._abortController.abort(error)
+  /** Aborts the run from outside */
+  abort(reason: unknown): void {
+    this._abortController.abort(reason)
   }
 }

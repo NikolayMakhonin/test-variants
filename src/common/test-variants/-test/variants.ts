@@ -69,20 +69,28 @@ import type { StressTestArgs, TestArgs } from './types'
 async function executeStressTest(options: StressTestArgs): Promise<void> {
   const testCase = generateTestCase(options)
   const {
-    isAsync,
-    testDuration,
     template,
     errorVariantIndexes,
     retriesToError,
+    abortMoment,
     runOptions,
   } = testCase
   if (isLogEnabled()) {
     logProperties(testCase)
   }
 
-  const callController = new CallController(isAsync, testDuration)
-  const { clock, abortSignal } = callController
+  const callController = new CallController(testCase)
+  const { clock } = callController
   const runChecker = new RunChecker(testCase, callController)
+
+  /** Aborts the run from outside, if the test case has this moment for it */
+  function abortAtMoment(tests: number, place: 'start' | 'end'): void {
+    if (abortMoment?.tests === tests && abortMoment.place === place) {
+      const reason = new Error('the run is aborted from outside')
+      runChecker.onAbort(reason)
+      callController.abort(reason)
+    }
+  }
 
   /** How many tests each of the failing variants has had */
   const errorVariantTests = new Map<number, number>(
@@ -106,27 +114,34 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   ) {
     const tests = callController.callCount
     let variantIndex!: number
-    return callController.call(
-      () => {
+
+    return callController.call({
+      abortSignal: callOptions.abortSignal,
+      start: () => {
         variantIndex = runChecker.onTestStart({ args, tests }, callOptions)
+        abortAtMoment(tests, 'start')
       },
-      result => {
-        if (!shouldFail(variantIndex)) {
-          runChecker.onTestEnd({ args, tests, result })
-          return
+      end: result => {
+        abortAtMoment(tests, 'end')
+        if (shouldFail(variantIndex)) {
+          const error = new TestError(`the test ${tests} fails`)
+          runChecker.onTestEnd({ args, tests, error })
+          throw error
         }
-        const error = new TestError(`the test ${tests} fails`)
-        runChecker.onTestEnd({ args, tests, error })
-        throw error
+        runChecker.onTestEnd({ args, tests, result })
+        return result
       },
-    )
+      interrupt: reason => {
+        runChecker.onTestEnd({ args, tests, error: reason })
+      },
+    })
   })
 
   const { result, caughtError } = await runWithClock(clock, () =>
     testFunc(template)({
       ...runOptions,
       ...runChecker.getRunOptions(),
-      abortSignal,
+      abortSignal: callController.abortSignal,
       clock,
       clockInternal: clock,
     }),

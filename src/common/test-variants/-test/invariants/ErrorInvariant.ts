@@ -39,26 +39,41 @@ export class ErrorInvariant {
     this._reported.push({ event, variantIndex })
   }
 
-  /** Call after the end of the run */
+  /** Call after the end of the run. abortReason is the reason of an abort from outside, if there was one */
   validateFinal(
     result: null | TestVariantsResult<TestArgs>,
     caughtError: unknown,
+    abortReason: unknown,
   ): void {
     const bestErrors = this._getBestErrors()
     const bestError = result?.bestError
-    const shouldThrow =
-      bestErrors.length > 0 && !this._runOptions.findBestError?.dontThrowIfError
-    const isExpected = shouldThrow
-      ? bestErrors.some(o => o.error === caughtError)
-      : caughtError == null &&
-        (bestError
-          ? bestErrors.some(o => isShallowEqual(o, bestError))
-          : bestErrors.length === 0)
+    const errorsToThrow = this._getErrorsToThrow(bestErrors, abortReason)
+    const isExpected =
+      errorsToThrow.length > 0
+        ? errorsToThrow.includes(caughtError)
+        : caughtError == null &&
+          (bestError
+            ? bestErrors.some(o => isShallowEqual(o, bestError))
+            : bestErrors.length === 0)
     if (!isExpected) {
       throw new Error(
-        `[test][ErrorInvariant] the run throws ${formatAny(caughtError)} and returns ${formatAny(bestError)}; expected to ${shouldThrow ? 'throw' : 'return'} one of ${formatAny(bestErrors)}`,
+        `[test][ErrorInvariant] the run throws ${formatAny(caughtError)} and returns ${formatAny(bestError)}; expected to throw one of ${formatAny(errorsToThrow)}, or to return one of ${formatAny(bestErrors)}`,
       )
     }
+  }
+
+  /** The errors one of which the run should throw. When there are none, the run should throw nothing */
+  private _getErrorsToThrow(
+    bestErrors: ErrorEvent<TestArgs>[],
+    abortReason: unknown,
+  ): unknown[] {
+    const { findBestError } = this._runOptions
+    const errors = bestErrors.map((o): unknown => o.error)
+    if (abortReason != null) {
+      // Without findBestError, the error of a test can have ended the run before the abort
+      return findBestError ? [abortReason] : [abortReason, ...errors]
+    }
+    return findBestError?.dontThrowIfError ? [] : errors
   }
 
   /** The errors that the run can end with */

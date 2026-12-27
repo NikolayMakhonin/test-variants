@@ -17,6 +17,8 @@ const FILES = [
   'src/common/test-variants/-test/helpers/CallController.*',
   'src/common/test-variants/-test/helpers/getVariants.*',
   'src/common/test-variants/-test/helpers/runWithClock.*',
+  'src/common/test-variants/-test/invariants/CallbacksInvariant.*',
+  'src/common/test-variants/-test/invariants/CallOptionsInvariant.*',
   'src/common/test-variants/-test/invariants/ErrorInvariant.*',
   'src/common/test-variants/-test/invariants/ParallelInvariant.*',
 ]

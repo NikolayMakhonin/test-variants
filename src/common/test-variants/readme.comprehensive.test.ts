@@ -14,7 +14,9 @@ import {
 import {
   ClockMock,
   clockReal,
+  delay,
   type IClock,
+  waitClockTimeMock,
   waitMicrotasks,
 } from '@flemist/simple-utils'
 import {
@@ -26,6 +28,7 @@ import {
   type TestVariantsRunOptions,
 } from 'src/common/test-variants/types'
 import { ClockStalled } from './-test/helpers/ClockStalled'
+import { runWithClock } from './-test/helpers/runWithClock'
 
 describe('README comprehensive', () => {
   // region createTestVariants and parameter templates
@@ -1449,25 +1452,28 @@ describe('README comprehensive', () => {
 
   it('onEnd: called once, with TimeoutError, for a test that ends after its interruption', async () => {
     const errors: unknown[] = []
+    const clockInternal = new ClockMock()
     let testEnded = false
 
     const testVariants = createTestVariants(async (_: { a: number }) => {
-      await new Promise(r => setTimeout(r, 150))
+      await delay(150, null, clockInternal)
       testEnded = true
     })
 
-    await expect(
+    const { caughtError } = await runWithClock(clockInternal, () =>
       testVariants({ a: [1] })({
         log: false,
         timeout: 10,
+        clockInternal,
         onEnd: ({ error }) => {
           errors.push(error)
         },
       }),
-    ).rejects.toThrow(TimeoutError)
+    )
+    expect(caughtError).toBeInstanceOf(TimeoutError)
     expect(testEnded).toBe(false)
 
-    await new Promise(r => setTimeout(r, 100))
+    await waitClockTimeMock(clockInternal.time)
     expect(testEnded).toBe(true)
     expect(errors).toEqual([expect.any(TimeoutError)])
   })
@@ -1666,17 +1672,22 @@ describe('README comprehensive', () => {
 
   it('onStart, onEnd: the time of the promises that they return is no part of timeout', async () => {
     const calls: number[] = []
+    const clockInternal = new ClockMock()
 
     const testVariants = createTestVariants(({ a }: { a: number }) => {
       calls.push(a)
     })
 
-    await testVariants({ a: [1, 2] })({
-      log: false,
-      timeout: 10,
-      onStart: () => new Promise(r => setTimeout(r, 30)),
-      onEnd: () => new Promise(r => setTimeout(r, 30)),
-    })
+    const { caughtError } = await runWithClock(clockInternal, () =>
+      testVariants({ a: [1, 2] })({
+        log: false,
+        timeout: 10,
+        clockInternal,
+        onStart: () => delay(30, null, clockInternal),
+        onEnd: () => delay(30, null, clockInternal),
+      }),
+    )
+    expect(caughtError).toBeNull()
     expect(calls).toEqual([1, 2])
   })
 
@@ -2133,14 +2144,17 @@ describe('README comprehensive', () => {
 
   it('timeout: sync test completing within timeout succeeds', async () => {
     const calls: number[] = []
+    const clockInternal = new ClockMock()
 
     const testVariants = createTestVariants(({ a }: { a: number }) => {
       calls.push(a)
+      clockInternal.time.addValue(10)
     })
 
     await testVariants({ a: [1, 2, 3] })({
       log: false,
-      timeout: 1,
+      timeout: 10,
+      clockInternal,
     })
 
     expect(calls).toEqual([1, 2, 3])
@@ -2148,16 +2162,19 @@ describe('README comprehensive', () => {
 
   it('timeout: sync test exceeding timeout throws TimeoutError', async () => {
     const calls: number[] = []
+    const clockInternal = new ClockMock()
 
     const testVariants = createTestVariants(({ a }: { a: number }) => {
       calls.push(a)
-      if (a === 2) {
-        blockThread(20)
-      }
+      clockInternal.time.addValue(a === 2 ? 11 : 10)
     })
 
     await expect(
-      testVariants({ a: [1, 2, 3] })({ log: false, timeout: 10 }),
+      testVariants({ a: [1, 2, 3] })({
+        log: false,
+        timeout: 10,
+        clockInternal,
+      }),
     ).rejects.toThrow(TimeoutError)
     expect(calls).toEqual([1, 2])
   })
