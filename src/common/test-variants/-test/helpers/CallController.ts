@@ -39,7 +39,14 @@ export class CallController {
       this._maxConcurrent = this._currentConcurrent
     }
 
-    start()
+    try {
+      start()
+    } catch (err) {
+      // The checks in `start` throw when the library does something wrong. The library takes every error of a test for
+      // a failing variant, and with findBestError its run could go on and pass. So this error ends the run
+      this._abortController.abort(err)
+      throw err
+    }
 
     const shouldBeAsync =
       (this._isAsync == null && this._callCount % 2 === 0) || this._isAsync

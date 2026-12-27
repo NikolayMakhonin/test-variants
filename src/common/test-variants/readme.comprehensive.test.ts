@@ -1150,6 +1150,62 @@ describe('README comprehensive', () => {
     ).rejects.toThrow('error at 2')
   })
 
+  it('findBestError: the attempts that an excluded variant has left go to no other variant', async () => {
+    async function test(
+      options: TestVariantsRunOptions<{ a: number }>,
+      failingTest: number,
+      expected: number[],
+    ) {
+      const calls: number[] = []
+
+      const testVariants = createTestVariants(({ a }: { a: number }) => {
+        calls.push(a)
+        if (calls.length === failingTest) {
+          throw new Error('error')
+        }
+      })
+
+      await testVariants({ a: [1, 2, 3] })({
+        log: false,
+        findBestError: { dontThrowIfError: true },
+        ...options,
+      })
+
+      expect(calls).toEqual(expected)
+    }
+
+    // 2 fails at its first attempt, so the second cycle ends before it
+    await test(
+      {
+        iterationModes: [{ mode: 'forward', attemptsPerVariant: 2, cycles: 2 }],
+      },
+      3,
+      [1, 1, 2, 1, 1],
+    )
+    // 1 fails at its first attempt, so no variant is left
+    await test(
+      {
+        iterationModes: [
+          { mode: 'backward', attemptsPerVariant: 2, cycles: 2 },
+        ],
+      },
+      5,
+      [3, 3, 2, 2, 1],
+    )
+    // The turn of the mode forward ends after the first attempt of 2, which then fails in the mode backward
+    await test(
+      {
+        cycles: 2,
+        iterationModes: [
+          { mode: 'forward', attemptsPerVariant: 2, limitTests: 3 },
+          { mode: 'backward', limitTests: 2 },
+        ],
+      },
+      5,
+      [1, 1, 2, 3, 2, 1, 1, 1, 1],
+    )
+  })
+
   it('findBestError.limitArgOnError: constrains search space on error', async () => {
     const calls: { a: number; b: number }[] = []
 

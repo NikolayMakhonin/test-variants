@@ -16,14 +16,16 @@ export type RunStressTestOptions = {
 export async function runStressTest(
   options?: null | RunStressTestOptions,
 ): Promise<void> {
+  // The maximum of a count of args, values, modes, cycles, or attempts is never 0. generateCount picks 0 for any of them,
+  // but rarely, because a run with such a count mostly makes no test
   await testVariants({
     argType: ['static', 'dynamic', null],
     retriesToErrorMax: [0, 1, 2],
     argValueType: ['primitive', 'object', null],
     modeType: ['forward', 'backward', 'random', null],
     modesCountMax: [1, 2, 3],
-    modeCyclesMax: [0, 1, 2],
-    modeAttemptsMax: [0, 1, 2],
+    modeCyclesMax: [1, 2],
+    modeAttemptsMax: [1, 2],
     findBestError: [false, true, null],
     withEquals: ({ findBestError }) =>
       findBestError !== false ? [false, true, null] : [false],
@@ -33,12 +35,10 @@ export async function runStressTest(
       findBestError !== false ? [false, true, 'func', null] : [false],
     dontThrowIfError: ({ findBestError }) =>
       findBestError !== false ? [false, true, null] : [true],
-    completionCounts: [0, 1, 2],
+    cyclesMax: [1, 2],
     withSeed: [false, true, null],
-    attemptsPerVariantMax: [0, 1, 2],
-    argsCountMax: [0, 1, 2, 3],
-    argValuesCountMax: [0, 1, 2],
-    argValueMax: [1, 5],
+    argsCountMax: [1, 2, 3],
+    argValuesCountMax: [1, 2, 3],
     parallel: [false, 1, 4, 8, true, null],
     errorVariantIndex: ['none', 0, 'last', 'after-last', null],
     async: [false, true, null],
@@ -54,7 +54,9 @@ export async function runStressTest(
       limitArgOnError: true,
     },
     saveErrorVariants: {
-      dir: 'tmp/test/createTestVariants/variants',
+      // The date of the last change of the generators. A saved variant holds the args with a seed, from which changed
+      // generators make another case. So with such a change, begin a new folder
+      dir: 'tmp/test/runStressTest/variants-2026-12-27',
       attemptsPerVariant: 10,
       useToFindBestError: options?.useToFindBestError,
     },

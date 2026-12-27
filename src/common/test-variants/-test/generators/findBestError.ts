@@ -4,13 +4,20 @@ import {
   randomBoolean,
   randomInt,
 } from '@flemist/simple-utils'
-import { StressTestArgs, Template } from '../types'
+import type { StressTestArgs, Template, TemplateValue } from '../types'
 import type {
   LimitArgOnError,
   LimitArgOnErrorOptions,
   FindBestErrorOptions,
 } from 'src/common'
-import { generateBoolean, generateEquals } from './primitives'
+import { generateBoolean } from './primitives'
+
+/** Compares two values of a template. Unlike Object.is, it also takes two objects with the same value for equal */
+function equals(a: TemplateValue, b: TemplateValue): boolean {
+  return typeof a === 'object' && typeof b === 'object'
+    ? a.value === b.value
+    : a === b
+}
 
 function generateLimitArgOnErrorFunc(
   rnd: Random,
@@ -128,7 +135,7 @@ export function generateFindBestErrorOptions(
     return void 0
   }
   return Object.freeze({
-    equals: generateEquals(rnd, options),
+    equals: generateBoolean(rnd, options.withEquals) ? equals : void 0,
     limitArgOnError: generateLimitArgOnError(rnd, options, template, argKeys),
     includeErrorVariant: generateBoolean(rnd, options.includeErrorVariant),
     dontThrowIfError: generateBoolean(rnd, options.dontThrowIfError),

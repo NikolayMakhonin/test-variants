@@ -8,6 +8,7 @@ import type {
 import {
   generateBoolean,
   generateBoundaryInt,
+  generateCount,
   generateLimit,
 } from './primitives'
 import {
@@ -111,10 +112,12 @@ function generateMode(
   variantsCount: number,
 ): ModeConfig {
   const mode = generateModeType(rnd, options)
-  const variants = Math.max(1, generateBoundaryInt(rnd, variantsCount))
-  const cycles = generateBoundaryInt(rnd, options.modeCyclesMax)
-  const attemptsPerVariant = generateBoundaryInt(rnd, options.modeAttemptsMax)
-  const limitTests = generateLimit(rnd, variants * cycles * attemptsPerVariant)
+  const cycles = generateCount(rnd, options.modeCyclesMax)
+  const attemptsPerVariant = generateCount(rnd, options.modeAttemptsMax)
+  const limitTests = generateLimit(
+    rnd,
+    variantsCount * cycles * attemptsPerVariant,
+  )
   const limitTime = generateBoundaryInt(rnd, TIME_MAX)
   return Object.freeze({
     mode,
@@ -130,7 +133,7 @@ function generateModes(
   options: StressTestArgs,
   variantsCount: number,
 ): readonly ModeConfig[] {
-  const count = generateBoundaryInt(rnd, options.modesCountMax)
+  const count = generateCount(rnd, options.modesCountMax)
   const modes: ModeConfig[] = []
   for (let i = 0; i < count; i++) {
     modes[i] = generateMode(rnd, options, variantsCount)
@@ -153,11 +156,13 @@ export function generateRunOptions(
     iterationModes = MODES_DEFAULT
   }
 
-  let limitTests = generateLimit(rnd, variantsCount)
   const limitTime = generateBoundaryInt(rnd, TIME_MAX)
 
-  const randomModesOnly = iterationModes.every(o => o.mode === 'random')
-  if (randomModesOnly && limitTests <= 0) {
+  let limitTests: number | undefined
+  if (randomBoolean(rnd)) {
+    limitTests = generateLimit(rnd, variantsCount)
+  } else if (iterationModes.every(o => o.mode === 'random')) {
+    // Only a limit ends a run without sequential modes
     limitTests = LIMIT_RANDOM_MODE_DEFAULT
   }
 
@@ -166,7 +171,7 @@ export function generateRunOptions(
     onModeChange,
     log: generateLogOptions(rnd, options, logFunc),
     parallel: generateParallel(rnd, options),
-    cycles: generateBoundaryInt(rnd, options.completionCounts),
+    cycles: generateCount(rnd, options.cyclesMax),
     getSeed: generateSeedFunc(rnd, options),
     iterationModes,
     findBestError: generateFindBestErrorOptions(
@@ -175,7 +180,7 @@ export function generateRunOptions(
       template,
       argKeys,
     ),
-    limitTests: limitTests === 0 ? void 0 : limitTests,
+    limitTests,
     limitTime: limitTime === 0 ? void 0 : limitTime,
   })
 }

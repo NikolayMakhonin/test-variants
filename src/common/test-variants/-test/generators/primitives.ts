@@ -1,139 +1,41 @@
-import { Random, randomBoolean, randomInt } from '@flemist/simple-utils'
-import { ObjectValue, StressTestArgs } from '../types'
+import {
+  type Random,
+  randomBoolean,
+  randomInt,
+  randomItem,
+} from '@flemist/simple-utils'
 
-export function generateBoolean(
-  rnd: Random,
-  booleanOption: boolean | null,
-): boolean {
-  return booleanOption ?? randomBoolean(rnd)
+/** Gives the option as it is, or true or false at random when it is null */
+export function generateBoolean(rnd: Random, option: null | boolean): boolean {
+  return option ?? randomBoolean(rnd)
+}
+
+/** Picks a number from 0 to max. Each of 0, 1, and 2 comes as often as all the numbers above them together */
+export function generateBoundaryInt(rnd: Random, max: number): number {
+  const value = randomInt(rnd, 0, Math.min(max, 3) + 1)
+  return value < 3 ? value : randomInt(rnd, 3, max + 1)
+}
+
+// Chosen by a measurement of the time in which the randomized test finds a defect put into the library. With 0.01 and
+// 0.02 it missed more of the defects that only a count of 0 shows. With 0.2 it found the other defects 1.7 times slower
+const ZERO_PROBABILITY = 0.05
+
+/**
+ * Picks a count from 1 to max, and rarely 0. A count of 0 mostly leaves a run without any test, and such a run shows
+ * hardly any defect
+ */
+export function generateCount(rnd: Random, max: number): number {
+  return randomBoolean(rnd, ZERO_PROBABILITY) ? 0 : randomInt(rnd, 1, max + 1)
 }
 
 /**
- * Generate integer with boundary values priority:
- * 0, 1, 2, 3 - if max = 3
- * 0, 1, 2, max, [3..max-1] - if max >= 4 and isMaxBoundary is true
- * 0, 1, 2, [3..max] - if max >= 4 and isMaxBoundary is false
+ * Picks a limit of tests for something that makes `count` tests without it: 1, one less than the count, the count,
+ * one more, or any number between 1 and the count. Rarely picks 0, for the same reason as generateCount
  */
-export function generateBoundaryInt(
-  rnd: Random,
-  max: number,
-  isMaxBoundary?: null | boolean,
-): number {
-  // max = 0: [0]
-  // max = 1: [0, 1]
-  // max = 2: [0, 1, 2]
-  // max = 3: [0, 1, 2, 3]
-  // max >= 4 && isMaxBoundary: [0, 1, 2, max, 3..max-1]
-  // max >= 4 && !isMaxBoundary: [0, 1, 2, 3..max]
-  if (max <= 0) {
+export function generateLimit(rnd: Random, count: number): number {
+  if (randomBoolean(rnd, ZERO_PROBABILITY)) {
     return 0
   }
-  if (max === 1) {
-    return randomBoolean(rnd) ? 0 : 1
-  }
-  if (max === 2) {
-    return randomInt(rnd, 0, 3)
-  }
-  if (max === 3) {
-    // [0, 1, 2, 3] - no random range since [3..2] is empty for isMaxBoundary
-    // and [3..3] has only one value for !isMaxBoundary
-    return randomInt(rnd, 0, 4)
-  }
-  if (isMaxBoundary) {
-    // Priority: 0, 1, 2, max, then random [3..max-1]
-    const choice = randomInt(rnd, 0, 5)
-    if (choice === 0) {
-      return 0
-    }
-    if (choice === 1) {
-      return 1
-    }
-    if (choice === 2) {
-      return 2
-    }
-    if (choice === 3) {
-      return max
-    }
-    return randomInt(rnd, 3, max)
-  }
-  // Priority: 0, 1, 2, then random
-  const choice = randomInt(rnd, 0, 4)
-  if (choice === 0) {
-    return 0
-  }
-  if (choice === 1) {
-    return 1
-  }
-  if (choice === 2) {
-    return 2
-  }
-  return randomInt(rnd, 3, max + 1)
-}
-
-/**
- * Generate limit value with priority: 0, 1, max-1, max, max+1, [2..max-2]
- */
-export function generateLimit(rnd: Random, max: number): number {
-  // max = 0: [0, 1]
-  // max = 1: [0, 1, 2]
-  // max = 2: [0, 1, 2, 3]
-  // max = 3: [0, 1, 2, 3, 4]
-  // max = 4: [0, 1, 2, 3, 4, 5]
-  // max >= 5: [0, 1, 2..max-2, max-1, max, max+1]
-  if (max === 0) {
-    return randomBoolean(rnd) ? 0 : 1
-  }
-  if (max === 1) {
-    return randomInt(rnd, 0, 3)
-  }
-  if (max === 2) {
-    return randomInt(rnd, 0, 4)
-  }
-  if (max === 3) {
-    return randomInt(rnd, 0, 5)
-  }
-  if (max === 4) {
-    return randomInt(rnd, 0, 6)
-  }
-  const choice = randomInt(rnd, 0, 6)
-  if (choice === 0) {
-    return 0
-  }
-  if (choice === 1) {
-    return 1
-  }
-  if (choice === 2) {
-    return max - 1
-  }
-  if (choice === 3) {
-    return max
-  }
-  if (choice === 4) {
-    return max + 1
-  }
-  return randomInt(rnd, 2, max - 1)
-}
-
-export function equals(a: unknown, b: unknown): boolean {
-  if (a === b) {
-    return true
-  }
-  if (a == null || b == null) {
-    return false
-  }
-  if (typeof a !== 'object' || typeof b !== 'object') {
-    return false
-  }
-  return (a as ObjectValue).value === (b as ObjectValue).value
-}
-
-export function generateEquals(
-  rnd: Random,
-  options: StressTestArgs,
-): ((a: unknown, b: unknown) => boolean) | undefined {
-  const enabled = generateBoolean(rnd, options.withEquals)
-  if (!enabled) {
-    return void 0
-  }
-  return equals
+  const between = randomInt(rnd, 1, Math.max(count, 1) + 1)
+  return Math.max(1, randomItem(rnd, [1, count - 1, count, count + 1, between]))
 }

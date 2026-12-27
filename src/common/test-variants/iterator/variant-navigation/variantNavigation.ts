@@ -149,6 +149,8 @@ export function resetVariantNavigation<Args extends Obj>(
     // high performance alternative to delete property
     state.args[state.argsNames[argIndex]] = void 0 as any
   }
+  // The next test needs a new variant also when the last one has attempts left
+  state.attempts = 0
 }
 
 /**

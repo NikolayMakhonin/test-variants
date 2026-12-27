@@ -1,6 +1,5 @@
-import { Random } from '@flemist/simple-utils'
-import { generateLimit } from './primitives'
-import { StressTestArgs } from '../types'
+import { type Random, randomInt } from '@flemist/simple-utils'
+import type { StressTestArgs } from '../types'
 
 export function generateErrorVariantIndex(
   rnd: Random,
@@ -26,5 +25,5 @@ export function generateErrorVariantIndex(
     return variantsCount
   }
 
-  return generateLimit(rnd, variantsCount)
+  return randomInt(rnd, 0, variantsCount)
 }

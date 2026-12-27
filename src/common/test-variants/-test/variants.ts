@@ -66,6 +66,7 @@ import { Random, RequiredNonNullable } from '@flemist/simple-utils'
 import type { ModeChangeEvent, TestVariantsLogType } from '../types'
 import { isLogEnabled, runWithLogs } from './log'
 import { StressTestArgs, TestArgs } from './types'
+import { checkVariant } from './helpers/checkVariant'
 import { deepFreezeJsonLike } from './helpers/deepFreezeJsonLike'
 import { forEachVariant } from './helpers/forEachVariant'
 import { generateBoolean, generateBoundaryInt } from './generators/primitives'
@@ -241,12 +242,12 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     args: TestArgs,
     callOptions,
   ) {
-    callOptionsInvariant.onCall(callOptions)
-    deepFreezeJsonLike(args)
-    findBestErrorInvariant.onCall(args)
-
     return callController.call(
       () => {
+        callOptionsInvariant.onCall(callOptions)
+        deepFreezeJsonLike(args)
+        checkVariant(template, argKeys, args)
+        findBestErrorInvariant.onCall(args)
         callCountInvariant.onCall(callController.callCount)
         parallelInvariant.onCall()
       },
