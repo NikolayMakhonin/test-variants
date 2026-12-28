@@ -95,7 +95,7 @@ const result = await testVariants({
     // message about test start
     start: boolean,           // default: true
     // every N milliseconds shows progress info and statistics; true means the default, false/0 to disable
-    // It is shown only before the start of a test, so a long test delays it
+    // It is also shown while an async test runs. Sync tests delay it until the next wait of GC_Interval
     progress: number | boolean, // default: 5000 (milliseconds)
     // message about test completion
     completed: boolean,       // default: true

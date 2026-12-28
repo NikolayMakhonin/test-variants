@@ -19,7 +19,7 @@ describe('createTestRun', () => {
     options?: TestVariantsRunOptions<Args>,
   ) {
     const clock = new ClockStalled()
-    const state = createRunState(clock)
+    const state = createRunState()
     const messages: string[] = []
     const testRun = createTestRun(test, {
       ...options,

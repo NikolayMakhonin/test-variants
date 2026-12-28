@@ -9,6 +9,7 @@ import type { VariantsIterator } from './iterator/VariantsIterator'
 import { RunLogger } from './log/RunLogger'
 import { createRunResult } from './run/createRunResult'
 import type { RunState } from './run/createRunState'
+import { createYieldToEventLoop } from './run/createYieldToEventLoop'
 import { handleModeChange } from './run/handleModeChange'
 import type { RunOptionsResolved } from './run/resolveRunOptions'
 import type { RunContext } from './run/RunContext'
@@ -39,6 +40,7 @@ export async function testVariantsRun<Args extends Obj>(
     state,
     variantsIterator,
   )
+  const yieldToEventLoop = createYieldToEventLoop(options, state)
   const abortController = new AbortControllerFast()
 
   const testOptions: TestVariantsTestOptions = {
@@ -54,7 +56,7 @@ export async function testVariantsRun<Args extends Obj>(
     abortController,
     pool: parallel <= 1 ? null : new Pool(parallel),
     state,
-    runLogger,
+    yieldToEventLoop,
   }
 
   // The loop reads aborted twice per variant. With a signal of combineAbortSignals,
@@ -72,6 +74,7 @@ export async function testVariantsRun<Args extends Obj>(
         findBestErrorEnabled: !!findBestError,
         state,
         runLogger,
+        yieldToEventLoop,
       })
     }
 
@@ -87,6 +90,7 @@ export async function testVariantsRun<Args extends Obj>(
     await runIterationLoop(runContext)
     abortController.signal.throwIfAborted()
   } finally {
+    runLogger.stopProgress()
     unsubscribe?.()
     // Stops everything that the tests started and left running
     abortController.abort(new AbortError('[test-variants] the run has ended'))

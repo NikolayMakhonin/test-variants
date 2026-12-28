@@ -8,6 +8,7 @@ import type {
   TestVariantsTestOptions,
 } from '../types'
 import type { RunState } from './createRunState'
+import type { YieldToEventLoop } from './createYieldToEventLoop'
 
 /**
  * Runs one test with its callbacks, and gives its iterations. Throws the error of a failed test after its report. If the
@@ -49,6 +50,7 @@ export type SaveErrorVariantsStoreReplayOptions<Args extends Obj> = {
   /** The state of the run, in which the replay counts its tests */
   state: RunState
   runLogger: RunLogger
+  yieldToEventLoop: YieldToEventLoop
 }
 
 /** Creates the store for the option saveErrorVariants of a run */

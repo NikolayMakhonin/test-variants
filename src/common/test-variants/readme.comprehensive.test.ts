@@ -429,6 +429,34 @@ describe('README comprehensive', () => {
     }
   })
 
+  it('log.progress: the messages come also while an async test runs', async () => {
+    const clockInternal = new ClockMock()
+    const messages: string[] = []
+
+    await runWithClock(clockInternal, () =>
+      createTestVariants(async (_: { a: number }) => {
+        await delay(12_000, null, clockInternal)
+      })({ a: [1, 2] })({
+        log: {
+          func: (_type, message) => {
+            messages.push(message.split('),')[0])
+          },
+        },
+        // While the run waited for other events, this clock would move on to the next message
+        GC_Interval: 0,
+        clockInternal,
+      }),
+    )
+
+    expect(messages.slice(2)).toEqual([
+      '[test-variants] tests: 1 (5.0s',
+      '[test-variants] tests: 1 (10s',
+      '[test-variants] tests: 2 (15s',
+      '[test-variants] tests: 2 (20s',
+      '[test-variants] end, tests: 2 (24s',
+    ])
+  })
+
   it('log.error: an error of the test and an error of a callback are both logged', async () => {
     async function getErrorLogs(
       callbackName: 'onStart' | 'onEnd' | 'onError' | 'onModeChange',
@@ -2249,6 +2277,27 @@ describe('README comprehensive', () => {
 
   it('limitTime: a jump of the system date does not end the run', async () => {
     expect(await runWithDateJumps({ limitTime: 60 * 1000 })).toEqual([1, 2, 3])
+  })
+
+  it('limitTime: no test starts when the limit is reached while the run waits for other events', async () => {
+    const clockInternal = new ClockMock()
+    let tests = 0
+
+    const testVariants = createTestVariants((_: { a: number }) => {
+      tests++
+      // Another run can work for this long while this one waits
+      void waitMicrotasks().then(() => {
+        clockInternal.time.addValue(100)
+      })
+    })
+    await testVariants({ a: [1, 2] })({
+      log: false,
+      GC_Iterations: 1,
+      limitTime: 100,
+      clockInternal,
+    })
+
+    expect(tests).toBe(1)
   })
 
   it('timeout: a jump of the system date does not interrupt a test', async () => {

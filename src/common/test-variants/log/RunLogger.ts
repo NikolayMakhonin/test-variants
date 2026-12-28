@@ -1,4 +1,8 @@
-import type { IClockTime, Obj } from '@flemist/simple-utils'
+import {
+  type IClockTime,
+  type Obj,
+  TIMEOUT_MAXIMUM,
+} from '@flemist/simple-utils'
 import type { VariantsIterator } from '../iterator/VariantsIterator'
 import type { RunState } from '../run/createRunState'
 import type { TestVariantsLogType } from '../types'
@@ -12,6 +16,9 @@ type TestStats = Pick<RunState, 'tests' | 'maxTestDuration' | 'iterationsAsync'>
 /** Gives the mode that has the turn */
 type ModeSource = Pick<VariantsIterator<Obj>, 'mode' | 'modeIndex'>
 
+/** Only the timers of Node.js have unref, after which the process can end before the timer runs */
+type ProgressTimer = { unref?: () => void }
+
 /**
  * Writes the messages about the course of a run, each of them only if its option is on. If there are saved variants, a run
  * begins with their replay, which tests them before all others
@@ -23,9 +30,11 @@ export class RunLogger {
   readonly #modeSource: ModeSource
   readonly #timeStart: number
   readonly #memoryStart: number | null
-  /** The time and the memory at the start of the interval that ends with the next progress message */
-  #timeIntervalStart: number
+  /** Ends the interval until the next progress message */
+  #progressTimer: ProgressTimer | null = null
+  /** The memory at the start of this interval */
   #memoryIntervalStart: number | null
+  #isReplay = false
   /** The index of the mode that the log has shown last */
   #modeIndexShown: number | null = null
 
@@ -41,7 +50,6 @@ export class RunLogger {
     this.#modeSource = modeSource
     this.#timeStart = clockTime.value()
     this.#memoryStart = getMemoryUsage()
-    this.#timeIntervalStart = this.#timeStart
     this.#memoryIntervalStart = this.#memoryStart
   }
 
@@ -56,8 +64,9 @@ export class RunLogger {
 
   /** Tells how many of all files have a variant that the replay tests */
   logReplayStart(testedCount: number, filesCount: number): void {
-    this.#beginInterval()
     if (this.#options.replay) {
+      this.#isReplay = true
+      this.#beginInterval()
       this.#write(
         'replay',
         `replay, files: ${testedCount}/${filesCount}${formatMemory(this.#memoryIntervalStart)}`,
@@ -65,15 +74,9 @@ export class RunLogger {
     }
   }
 
-  /** Like logProgress, but for the tests of the replay */
-  logReplayProgress(): void {
-    if (this.#options.replay && this.#isProgressDue()) {
-      this.#writeProgress('replay, ')
-    }
-  }
-
   logReplayEnd(): void {
     if (this.#options.replay) {
+      this.#isReplay = false
       this.#write('replay', `replay end, ${this.#formatTotal()}`)
     }
   }
@@ -94,12 +97,9 @@ export class RunLogger {
     }
   }
 
-  /** Call before each test. Writes the progress if its interval has passed */
-  logProgress(): void {
-    if (this.#isProgressDue()) {
-      this.logMode()
-      this.#writeProgress('')
-    }
+  /** Ends the progress messages, which come after each interval until then. Call it also when an error ends the run */
+  stopProgress(): void {
+    this.#clockTime.clearTimeout(this.#progressTimer)
   }
 
   logEnd(): void {
@@ -109,25 +109,33 @@ export class RunLogger {
   }
 
   #beginInterval(): void {
-    this.#timeIntervalStart = this.#clockTime.value()
+    this.stopProgress()
     this.#memoryIntervalStart = getMemoryUsage()
-  }
-
-  #isProgressDue(): boolean {
     const { progress } = this.#options
-    return (
-      !!progress &&
-      this.#clockTime.value() - this.#timeIntervalStart >= progress
-    )
+    if (progress) {
+      const timer = this.#clockTime.setTimeout(
+        () => {
+          this.#logProgress()
+        },
+        // The option can be Infinity
+        Math.min(progress, TIMEOUT_MAXIMUM),
+      ) as ProgressTimer
+      // A test framework can give up a test that never ends. In Node.js, the timer would then keep the process running
+      timer.unref?.()
+      this.#progressTimer = timer
+    }
   }
 
-  #writeProgress(prefix: string): void {
+  #logProgress(): void {
     const memoryPrev = this.#memoryIntervalStart
     this.#beginInterval()
-    this.#write(
-      'progress',
-      `${prefix}${this.#formatStats(this.#memoryIntervalStart, memoryPrev)}`,
-    )
+    const stats = this.#formatStats(this.#memoryIntervalStart, memoryPrev)
+    if (this.#isReplay) {
+      this.#write('progress', `replay, ${stats}`)
+    } else {
+      this.logMode()
+      this.#write('progress', stats)
+    }
   }
 
   /** The tests since the start of the run, and the memory with its change since then */

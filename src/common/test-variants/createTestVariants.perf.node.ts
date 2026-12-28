@@ -45,7 +45,7 @@ describe('createTestVariants perf', () => {
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [1161373 +/- 30964, 965664 +/- 58903, 1751628 +/- 69392, 1938867 +/- 77995]
-    // gc.allocatedBytes.absoluteDiff: [494941 +/- 61, 477584 +/- 69, 1063581 +/- 61, 1528104 +/- 69]
+    // cycles.absoluteDiff: [953849 +/- 73692, 914483 +/- 54712, 1496341 +/- 59763, 1677475 +/- 87630]
+    // gc.allocatedBytes.absoluteDiff: [439528 +/- 443, 438008 +/- 344, 1048405 +/- 508, 1512669 +/- 333]
   })
 })

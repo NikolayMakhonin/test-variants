@@ -6,7 +6,6 @@ import {
   type PromiseOrValue,
 } from '@flemist/simple-utils'
 import type { ArgsWithSeed, TestIterations } from '../types'
-import { shouldTriggerGC, triggerGC } from './gcManager'
 import { handleError } from './handleError'
 import { handleModeChange } from './handleModeChange'
 import type { RunContext } from './RunContext'
@@ -88,25 +87,18 @@ async function runParallelTest<Args extends Obj>(
   }
 }
 
-function handlePeriodicTasks(
-  runContext: RunContext<any>,
-): PromiseOrValue<void> {
-  runContext.runLogger.logProgress()
-
-  if (shouldTriggerGC(runContext)) {
-    return triggerGC(runContext)
-  }
-}
-
-/**
- * Async version of cycle runner.
- * @param pendingArgs - args already fetched in sync mode before switching to async
- */
+/** Async version of cycle runner */
 async function runCycleAsync<Args extends Obj>(
   runContext: RunContext<Args>,
-  pendingArgs?: ArgsWithSeed<Args> | null,
 ): Promise<void> {
-  const { variantsIterator, abortController, pool, state, options } = runContext
+  const {
+    variantsIterator,
+    abortController,
+    pool,
+    state,
+    options,
+    yieldToEventLoop,
+  } = runContext
   const { parallel, sequentialOnError } = options
   const abortSignal = abortController.signal
   const errors: unknown[] = []
@@ -114,6 +106,12 @@ async function runCycleAsync<Args extends Obj>(
 
   try {
     while (!abortSignal.aborted) {
+      // Before the choice of the variant, because a limit of the run can be reached during the wait
+      const yieldPromise = yieldToEventLoop()
+      if (yieldPromise) {
+        await yieldPromise
+      }
+
       if (pool) {
         // After a switch of the mode, the slot is still held
         if (!slotHeld) {
@@ -130,14 +128,13 @@ async function runCycleAsync<Args extends Obj>(
           await poolWait({ pool, count: parallel - 1, hold: true })
           void pool.release(parallel - 1)
         }
-
-        if (abortSignal.aborted) {
-          break
-        }
       }
 
-      const args = pendingArgs ?? nextVariant(runContext)
-      pendingArgs = null
+      if (abortSignal.aborted) {
+        break
+      }
+
+      const args = nextVariant(runContext)
       if (args == null) {
         if (!variantsIterator.nextMode()) {
           break
@@ -149,11 +146,7 @@ async function runCycleAsync<Args extends Obj>(
         continue
       }
 
-      const periodicResult = handlePeriodicTasks(runContext)
-      if (isPromiseLike(periodicResult)) {
-        await periodicResult
-      }
-
+      // A template function or getSeed can have aborted the run
       if (abortSignal.aborted) {
         break
       }
@@ -196,7 +189,8 @@ async function runCycleAsync<Args extends Obj>(
 export function runIterationLoop<Args extends Obj>(
   runContext: RunContext<Args>,
 ): PromiseOrValue<void> {
-  const { variantsIterator, abortController, pool } = runContext
+  const { variantsIterator, abortController, pool, yieldToEventLoop } =
+    runContext
   const abortSignal = abortController.signal
 
   // Parallel mode always requires async
@@ -205,6 +199,11 @@ export function runIterationLoop<Args extends Obj>(
   }
 
   while (!abortSignal.aborted) {
+    const yieldPromise = yieldToEventLoop()
+    if (yieldPromise) {
+      return yieldPromise.then(() => runCycleAsync(runContext))
+    }
+
     const args = nextVariant(runContext)
     if (args == null) {
       if (!variantsIterator.nextMode()) {
@@ -215,12 +214,6 @@ export function runIterationLoop<Args extends Obj>(
         return modeChangeResult.then(() => runCycleAsync(runContext))
       }
       continue
-    }
-
-    const periodicResult = handlePeriodicTasks(runContext)
-    if (isPromiseLike(periodicResult)) {
-      // Switch to async mode, pass current args to continue from this point
-      return periodicResult.then(() => runCycleAsync(runContext, args))
     }
 
     if (abortSignal.aborted) {

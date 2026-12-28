@@ -30,7 +30,7 @@ export function createTestVariantsWithStore<Args extends Obj>(
         createSaveErrorVariantsStore,
       )
       const { logOptions, clockInternal, findBestError } = optionsResolved
-      const state = createRunState(clockInternal)
+      const state = createRunState()
 
       const testRun = createTestRun<Args>(test, {
         ...options,

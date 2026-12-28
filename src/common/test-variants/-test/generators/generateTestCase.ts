@@ -57,14 +57,9 @@ export function generateTestCase(options: StressTestArgs): TestCase {
   const template = generateTemplate(rnd, options)
   const variants = getVariants(template)
   const testDurations = generateTestDurations(rnd, options)
-  const runOptions = generateRunOptions(
-    rnd,
-    options,
-    template,
-    variants.length,
-    testDurations,
-  )
+  const runOptions = generateRunOptions(rnd, options, template, variants.length)
   const callbackTypes = generateCallbackTypes(rnd, options)
+  const logOptions = generateLogOptions(rnd, options)
   return {
     isAsync: options.async,
     testDurations,
@@ -86,16 +81,17 @@ export function generateTestCase(options: StressTestArgs): TestCase {
     modeChangeErrorIndex: generateModeChangeErrorIndex(rnd, options),
     callbackTypes,
     runOptions,
-    // Last, because a repeat with the log takes no random values here
-    logOptions: isLogEnabled() ? LOG_ALL : generateLogOptions(rnd, options),
+    // When a run fails, the test repeats it with the whole log. Only progress stays the same, because the timer of its
+    // messages changes the course of the run: while the run waits for other events, the clock moves on to this timer
+    logOptions: isLogEnabled()
+      ? { ...LOG_ALL, progress: logOptions.progress }
+      : logOptions,
   }
 }
 
-// When a run fails, the test repeats it with this log. The model logs each step then, so progress messages add nothing
-const LOG_ALL: LogOptions = {
+const LOG_ALL: Omit<LogOptions, 'progress'> = {
   replay: true,
   start: true,
-  progress: false,
   completed: true,
   error: true,
   modeChange: true,

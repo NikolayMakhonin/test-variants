@@ -506,6 +506,31 @@ describe('test-variants > saveErrorVariants', () => {
       assert.deepStrictEqual(templates, { a: [1, 2] })
     })
 
+    it('lets other events run between the replayed tests', async () => {
+      await writeSavedVariants({ a: 1 })
+
+      const clockInternal = new ClockMock()
+      let isEventHandled = false
+      const results: boolean[] = []
+      await createTestVariants((_: { a: number }) => {
+        if (results.length === 0) {
+          setImmediate(() => {
+            isEventHandled = true
+          })
+        }
+        results.push(isEventHandled)
+        clockInternal.time.addValue(10)
+      })({ a: [1] })({
+        saveErrorVariants: { dir: TEST_DIR, attemptsPerVariant: 3 },
+        limitTests: 0, // The replay is not counted
+        GC_Interval: 10,
+        clockInternal,
+        log: false,
+      })
+
+      assert.deepStrictEqual(results, [false, true, true])
+    })
+
     it('limitTime: runs all saved variants, and their time counts', async () => {
       await writeSavedVariants({ a: 1 }, { a: 2 })
 
@@ -622,11 +647,11 @@ describe('test-variants > saveErrorVariants', () => {
 
       assert.deepStrictEqual(messages, [
         '[test-variants] replay, files: 3/3, memory: 53MB',
-        '[test-variants] replay, tests: 2 (12s), maxTime: 3.0s, async: 0, memory: 55MB (+2.0MB)',
+        '[test-variants] replay, tests: 2 (11s), maxTime: 3.0s, async: 0, memory: 54MB (+1.0MB)',
         '[test-variants] replay end, tests: 3 (15s), maxTime: 3.0s, async: 0, memory: 56MB (+6.0MB)',
         '[test-variants] start, memory: 56MB',
         '[test-variants] mode[0]: forward',
-        '[test-variants] tests: 5 (21s), maxTime: 3.0s, async: 0, memory: 58MB (+2.0MB)',
+        '[test-variants] tests: 5 (20s), maxTime: 3.0s, async: 0, memory: 57MB (+1.0MB)',
         '[test-variants] end, tests: 6 (24s), maxTime: 3.0s, async: 0, memory: 59MB (+9.0MB)',
       ])
     })

@@ -60,6 +60,7 @@ class SaveErrorVariantsStoreNode<
       findBestErrorEnabled,
       state,
       runLogger,
+      yieldToEventLoop,
     } = options
     const useToFindBestError = this.options.useToFindBestError
     const extendTemplates = this.options.extendTemplates ?? false
@@ -125,8 +126,8 @@ class SaveErrorVariantsStoreNode<
     ) {
       const args = filesArgs[argsIndex]
       for (let retry = 0; retry < attemptsPerVariant; retry++) {
+        await yieldToEventLoop()
         testOptions.abortSignal.throwIfAborted()
-        runLogger.logReplayProgress()
 
         const tests = state.tests
         state.tests++

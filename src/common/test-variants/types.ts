@@ -401,9 +401,9 @@ export type TestVariantsLogOptions = {
   /** The start of the run. Default: true */
   start?: null | boolean
   /**
-   * How many tests have run, and how long they have taken, each time after this many milliseconds. The run writes this
-   * message only before it starts a test, so a long test delays it. true means 5000, and false and 0 turn these messages
-   * off. Default: 5000
+   * How many tests have started, and how long the run has taken, each time after this many milliseconds, also while an
+   * async test runs. Sync tests block this message until the run waits as `GC_Interval` says, so it can come later. true
+   * means 5000, and false and 0 turn these messages off. Default: 5000
    */
   progress?: null | boolean | number
   /** The end of the run, unless an error or an abort has ended it. Default: true */

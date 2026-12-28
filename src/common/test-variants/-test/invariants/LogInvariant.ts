@@ -29,12 +29,15 @@ export class LogInvariant {
   /** The last mode that has begun, as long as the log has shown another one last */
   private _modeNotShown: ModeChangeEvent | null = null
   private _modeIndexShown: number | null = null
+  private _hasModeChangeError = false
+  private readonly _progressInterval: false | number
   /** When the last progress message has come. Before the first one, when the run has begun */
   private _timeProgress: number
 
   constructor(options: LogOptions, clock: ClockMock) {
     this._options = options
     this._clock = clock
+    this._progressInterval = options.progress ?? LOG_OPTIONS_DEFAULT.progress
     this._timeProgress = clock.time.value()
   }
 
@@ -47,11 +50,7 @@ export class LogInvariant {
   /** Call when the run has picked the args of the next test */
   onTest(): void {
     this._checkFirstMode()
-    if (this._isProgressDue()) {
-      throw new Error(
-        `[test][LogInvariant] a test begins ${this._clock.time.value() - this._timeProgress} ms after the last progress message; expected: a new one before it`,
-      )
-    }
+    this._checkProgress()
   }
 
   /** Call when onError begins */
@@ -76,10 +75,10 @@ export class LogInvariant {
     }
   }
 
-  /** Call before onModeChange throws the error. The run then ends before a message shows the mode */
+  /** Call before onModeChange throws the error. A message then shows the mode only if a test still runs for long enough */
   onModeChangeError(error: Error): void {
     this._callbackErrors.push({ name: 'onModeChange', error })
-    this._modeNotShown = null
+    this._hasModeChangeError = true
   }
 
   /** Call for each message. tests is the count of the tests that have begun */
@@ -109,7 +108,10 @@ export class LogInvariant {
 
   /** Call after the end of the run. isCompletedSkipped says whether it has ended before the message about its end */
   validateFinal(isCompletedSkipped: boolean): void {
-    this._checkFirstMode()
+    if (!this._hasModeChangeError) {
+      this._checkFirstMode()
+    }
+    this._checkProgress()
     const types = this._types
     const isStartMissing = this._isEnabled('start') && types.length === 0
     const isCompletedWrong =
@@ -213,12 +215,20 @@ export class LogInvariant {
     }
   }
 
-  /** Whether the interval of the progress messages has passed since the last one */
+  /** Checks that no progress message is missing. Each comes as soon as its interval ends, also while a test runs */
+  private _checkProgress(): void {
+    const time = this._clock.time.value() - this._timeProgress
+    if (this._progressInterval && time >= this._progressInterval) {
+      throw new Error(
+        `[test][LogInvariant] the last progress message has come ${time} ms ago; expected: a new one after ${this._progressInterval} ms`,
+      )
+    }
+  }
+
+  /** Whether the interval of the progress messages ends at this moment */
   private _isProgressDue(): boolean {
-    const progress = this._options.progress ?? LOG_OPTIONS_DEFAULT.progress
-    return (
-      !!progress && this._clock.time.value() - this._timeProgress >= progress
-    )
+    const time = this._clock.time.value() - this._timeProgress
+    return !!this._progressInterval && time === this._progressInterval
   }
 }
 
