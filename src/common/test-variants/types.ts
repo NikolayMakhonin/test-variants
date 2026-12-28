@@ -1,9 +1,7 @@
 /* eslint-disable max-lines -- The whole contract of the library is here, so its reader finds an option with all its parts in one file */
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
 import type { IClock, Obj, PromiseOrValue } from '@flemist/simple-utils'
-import type { TestVariantsTemplatesExt } from './iterator/types'
-
-export type { TestVariantsTemplatesExt } from './iterator/types'
+import type { TestVariantsTemplates } from './iterator/types'
 
 /**
  * Tests one variant, which is one combination of the values of the args. Each call counts as one test. The test fails if
@@ -52,6 +50,21 @@ export type TestIterations = {
 export type TestVariantsSetArgs<Args extends Obj> = <ArgsExtra extends Obj>(
   args: TestVariantsTemplatesExt<Omit<Args, 'seed'>, ArgsExtra>,
 ) => TestVariantsCall<Args>
+
+/** The template of each arg that the test function declares, and of any further args, which the test gets too */
+export type TestVariantsTemplatesExt<
+  Args extends Obj,
+  ArgsExtra extends Obj,
+> = TestVariantsTemplates<{
+  [Name in keyof Args | keyof ArgsExtra]: Name extends keyof Args
+    ? Args[Name]
+    : Name extends keyof ArgsExtra
+      ? ArgsExtra[Name]
+      : never
+}> & {
+  /** The seed has no template. Set the option getSeed instead */
+  seed?: never
+}
 
 /**
  * Runs the tests. The promise rejects with the error that ends the run. With findBestError, an error of a test does not
