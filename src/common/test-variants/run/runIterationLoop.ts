@@ -14,7 +14,7 @@ import { logProgress } from './runLogger'
 
 function updateIterationState(
   state: RunContext<any>['state'],
-  result: void | TestIterations,
+  result: TestIterations | null,
 ): void {
   // There is no result when the abort of the run interrupted the test
   if (result) {

@@ -29,7 +29,6 @@ export async function testVariantsRun<Args extends Obj>(
     findBestError,
     dontThrowIfError,
     clock,
-    clockInternal,
     parallel,
   } = options
 
@@ -65,7 +64,6 @@ export async function testVariantsRun<Args extends Obj>(
         findBestErrorEnabled: !!findBestError,
         state,
         logOptions,
-        clockInternal,
       })
     }
 

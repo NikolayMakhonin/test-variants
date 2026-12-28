@@ -243,6 +243,27 @@ describe('test-variants > saveErrorVariants', () => {
       assert.strictEqual(savedArgs.a, 2)
     })
 
+    it('the default file name holds the date of clockInternal', async () => {
+      const clockInternal = new ClockMock()
+      clockInternal.date.setValue(Date.UTC(2024, 5, 15, 14, 30, 45))
+      const testFunc = createTestVariants((_: { a: number }) => {
+        throw new Error('test error')
+      })
+
+      await assert.rejects(
+        async () =>
+          testFunc({ a: [1] })({
+            saveErrorVariants: { dir: TEST_DIR },
+            clockInternal,
+            log: false,
+          }),
+        /test error/,
+      )
+
+      const [file] = await fs.promises.readdir(TEST_DIR)
+      assert.match(file, /^2024-06-15_14-30-45_[a-z0-9]+\.json$/)
+    })
+
     it('with parallel, saves error-causing args before the run ends', async () => {
       const writeFile = vi.spyOn(fs.promises, 'writeFile')
       const testFunc = createTestVariants(async ({ a }: { a: number }) => {

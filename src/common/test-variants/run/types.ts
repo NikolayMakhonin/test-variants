@@ -3,9 +3,6 @@ import type { VariantsIterator } from '../iterator/VariantsIterator'
 import type { LogOptionsResolved } from '../log/logOptions'
 import type {
   ArgsWithSeed,
-  OnErrorCallback,
-  OnTestEndCallback,
-  OnTestStartCallback,
   SaveErrorVariantsOptions,
   TestIterations,
   TestVariantsTestOptions,
@@ -13,14 +10,15 @@ import type {
 import type { RunState } from './createRunState'
 
 /**
- * Test run function (internal - wraps user's test with error handling).
- * Returns nothing when the test failed after the abort of the run, because the abort interrupted it.
+ * Runs one test with its callbacks, and gives its iterations. Throws the error of a failed test after its report. If the
+ * test has failed after an abort of the run, which has interrupted it, the result is null
  */
 export type TestVariantsTestRun<Args extends Obj> = (
   args: ArgsWithSeed<Args>,
+  /** How many tests have started before this one */
   tests: number,
   options: TestVariantsTestOptions,
-) => PromiseOrValue<void | TestIterations>
+) => PromiseOrValue<TestIterations | null>
 
 /** Store for saving and loading error-causing parameter combinations */
 export interface SaveErrorVariantsStore<Args extends Obj> {
@@ -52,27 +50,11 @@ export type SaveErrorVariantsStoreReplayOptions<Args extends Obj> = {
   state: RunState
   /** Resolved logging options */
   logOptions: LogOptionsResolved
-  /** Resolved option clockInternal of the run */
-  clockInternal: IClock
 }
 
 /** Creates the store for the option saveErrorVariants of a run */
 export type CreateSaveErrorVariantsStore = <Args extends Obj, SavedArgs = Args>(
   options: SaveErrorVariantsOptions<Args, SavedArgs>,
-) => SaveErrorVariantsStore<Args>
-
-export type TestVariantsCreateTestRunOptions<Args extends Obj> = {
-  onStart?: null | OnTestStartCallback<Args>
-  onEnd?: null | OnTestEndCallback<Args>
-  onError?: null | OnErrorCallback<Args>
-  /** Resolved logging options */
-  log: LogOptionsResolved
-  /** Pause debugger on error */
-  pauseDebuggerOnError?: null | boolean
-  /** Throws TimeoutError if single test run exceeds this timeout */
-  timeout?: null | number | ((args: Args) => number | null | undefined)
-  /** Mutable run state for tracking statistics across all test calls */
-  state: RunState
   /** Resolved option clockInternal of the run */
-  clockInternal: IClock
-}
+  clockInternal: IClock,
+) => SaveErrorVariantsStore<Args>

@@ -139,14 +139,15 @@ export class RunChecker {
 
   /**
    * Call at the end of a test, before it throws its error, with its result or this error. When the abort of its signal has
-   * ended the test, the error is the reason of the abort
+   * ended the test, the error is the reason of the abort. isAsync says whether the test is an async one
    */
-  onTestEnd(event: TestEndEvent<TestArgs>): void {
+  onTestEnd(event: TestEndEvent<TestArgs>, isAsync: boolean): void {
     const { args, tests, result } = event
     this._check(() => {
       const { timeoutError, isRunAborted } =
         this._callOptionsInvariant.onTestEnd(
           tests,
+          isAsync,
           this._runModel.timeInterrupted,
         )
       // The run fails a test that passes after its timeout

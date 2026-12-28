@@ -10,8 +10,8 @@ import { generateBoolean } from './primitives'
 const LONG_PROBABILITY = 0.3
 
 /**
- * Picks how long the async tests of a run take. With several values, parallel tests end in another order than they began.
- * With more than 1 ms, the clock can jump over the moment when a time limit ends
+ * Picks how long the tests of a run take. With several values, parallel tests end in another order than they began. With
+ * more than 1 ms, the clock can jump over the moment when a time limit ends
  */
 export function generateTestDurations(
   rnd: Random,

@@ -68,10 +68,11 @@ export function resolveRunOptions<Args extends Obj, SavedArgs = Args>(
   options: TestVariantsRunOptions<Args, SavedArgs>,
   createSaveErrorVariantsStore: CreateSaveErrorVariantsStore | null,
 ): RunOptionsResolved<Args> {
+  const clockInternal = options.clockInternal ?? clockReal
   const saveErrorVariantsOptions = options.saveErrorVariants
   const store: SaveErrorVariantsStore<Args> | null =
     saveErrorVariantsOptions && createSaveErrorVariantsStore
-      ? createSaveErrorVariantsStore(saveErrorVariantsOptions)
+      ? createSaveErrorVariantsStore(saveErrorVariantsOptions, clockInternal)
       : null
 
   const findBestError =
@@ -92,7 +93,7 @@ export function resolveRunOptions<Args extends Obj, SavedArgs = Args>(
     findBestError,
     dontThrowIfError: findBestError?.dontThrowIfError,
     clock: options.clock ?? clockReal,
-    clockInternal: options.clockInternal ?? clockReal,
+    clockInternal,
     parallel,
     sequentialOnError,
   }

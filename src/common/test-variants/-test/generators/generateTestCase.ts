@@ -27,8 +27,9 @@ export type TestCase = {
   /** Whether the tests are async. With null, every second one is */
   isAsync: boolean | null
   /**
-   * How long the async tests take, in milliseconds of the clock: the first test the first value, the next one the next
-   * value, and after the last value from the first one again. With 0, a test ends in a microtask
+   * How long the tests take, in milliseconds of the clock: the first test the first value, the next one the next value, and
+   * after the last value from the first one again. With 0, an async test ends in a microtask. The sync tests of a parallel
+   * run take no time
    */
   testDurations: readonly number[]
   /** Whether an async test ends at once when its signal aborts. The others ignore the signal */

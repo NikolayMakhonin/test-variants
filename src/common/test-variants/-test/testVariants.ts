@@ -100,16 +100,17 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
       },
       end: result => {
         abortAtMoment(tests, 'end')
+        const isAsync = result.iterationsAsync > 0
         const error = errorController.createError('test', tests)
         if (error) {
-          runChecker.onTestEnd({ args, tests, error })
+          runChecker.onTestEnd({ args, tests, error }, isAsync)
           throw error
         }
-        runChecker.onTestEnd({ args, tests, result })
+        runChecker.onTestEnd({ args, tests, result }, isAsync)
         return result
       },
       interrupt: reason => {
-        runChecker.onTestEnd({ args, tests, error: reason })
+        runChecker.onTestEnd({ args, tests, error: reason }, true)
       },
     })
   })

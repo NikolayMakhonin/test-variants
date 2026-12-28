@@ -1,4 +1,9 @@
-import { isPromiseLike, type PromiseOrValue } from '@flemist/simple-utils'
+import {
+  isPromiseLike,
+  type PromiseLikeOrValue,
+  promiseLikeToPromise,
+  type PromiseOrValue,
+} from '@flemist/simple-utils'
 import type { LogOptionsResolved } from '../log/logOptions'
 
 /**
@@ -7,22 +12,22 @@ import type { LogOptionsResolved } from '../log/logOptions'
  */
 export function callWithErrorLog<CallbackEvent>(
   callbackName: string,
-  callback: (event: CallbackEvent) => PromiseOrValue<void>,
+  callback: (event: CallbackEvent) => PromiseLikeOrValue<void>,
   event: CallbackEvent,
   logOptions: LogOptionsResolved,
 ): PromiseOrValue<void> {
-  let promiseOrVoid: PromiseOrValue<void>
+  let promiseOrVoid: PromiseLikeOrValue<void>
   try {
     promiseOrVoid = callback(event)
   } catch (error) {
     return throwWithLog(callbackName, event, error, logOptions)
   }
 
-  if (isPromiseLike(promiseOrVoid)) {
-    return promiseOrVoid.then(null, error =>
-      throwWithLog(callbackName, event, error, logOptions),
-    )
-  }
+  return isPromiseLike(promiseOrVoid)
+    ? promiseLikeToPromise(promiseOrVoid).then(null, (error: unknown) =>
+        throwWithLog(callbackName, event, error, logOptions),
+      )
+    : undefined
 }
 
 function throwWithLog(

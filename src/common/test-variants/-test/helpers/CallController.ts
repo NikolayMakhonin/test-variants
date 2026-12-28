@@ -12,6 +12,7 @@ import {
 import type { TestIterations } from '../../types'
 import { ITERATIONS_ASYNC, ITERATIONS_SYNC } from '../constants'
 import type { TestCase } from '../generators/generateTestCase'
+import { getParallelLimit } from './getParallelLimit'
 import { isLogEnabled, log } from './log'
 
 type CallControllerCallOptions = {
@@ -31,11 +32,13 @@ export class CallController {
   private _currentConcurrent = 0
   private _maxConcurrent = 0
   private readonly _testCase: TestCase
+  private readonly _isParallel: boolean
   private readonly _abortController: IAbortControllerFast
   private readonly _clock: ClockMock
 
   constructor(testCase: TestCase) {
     this._testCase = testCase
+    this._isParallel = getParallelLimit(testCase.runOptions.parallel) > 1
     this._abortController = new AbortControllerFast()
     this._clock = new ClockMock()
   }
@@ -70,6 +73,11 @@ export class CallController {
     }
 
     if (!shouldBeAsync) {
+      // The test blocks the thread for its duration. In a parallel run it takes no time, because the clock would run the
+      // timers of the other tests now, and a blocked thread runs none
+      if (!this._isParallel) {
+        this._clock.time.addValue(duration)
+      }
       this._currentConcurrent--
       return end({ iterationsSync: ITERATIONS_SYNC, iterationsAsync: 0 })
     }

@@ -1,5 +1,10 @@
 import * as path from 'path'
-import { compareJsonLike, isPromiseLike, type Obj } from '@flemist/simple-utils'
+import {
+  compareJsonLike,
+  type IClock,
+  isPromiseLike,
+  type Obj,
+} from '@flemist/simple-utils'
 import { fileLock } from '@flemist/simple-utils/node'
 import type {
   ArgsWithSeed,
@@ -27,11 +32,16 @@ class SaveErrorVariantsStoreNode<
   SavedArgs = Args,
 > implements SaveErrorVariantsStore<Args> {
   private readonly options: SaveErrorVariantsOptions<Args, SavedArgs>
+  private readonly clockInternal: IClock
   private readonly filePath: string
 
-  constructor(options: SaveErrorVariantsOptions<Args, SavedArgs>) {
+  constructor(
+    options: SaveErrorVariantsOptions<Args, SavedArgs>,
+    clockInternal: IClock,
+  ) {
     this.options = options
-    const sessionDate = new Date()
+    this.clockInternal = clockInternal
+    const sessionDate = new Date(clockInternal.date.value())
     this.filePath = path.resolve(
       options.dir,
       options.getFilePath?.({ sessionDate }) ??
@@ -57,8 +67,8 @@ class SaveErrorVariantsStoreNode<
       findBestErrorEnabled,
       state,
       logOptions,
-      clockInternal,
     } = options
+    const { clockInternal } = this
     const useToFindBestError = this.options.useToFindBestError
     const extendTemplates = this.options.extendTemplates ?? false
     const attemptsPerVariant = this.options.attemptsPerVariant ?? 1
@@ -203,6 +213,7 @@ export function createSaveErrorVariantsStore<
   SavedArgs = Args,
 >(
   options: SaveErrorVariantsOptions<Args, SavedArgs>,
+  clockInternal: IClock,
 ): SaveErrorVariantsStore<Args> {
-  return new SaveErrorVariantsStoreNode(options)
+  return new SaveErrorVariantsStoreNode(options, clockInternal)
 }

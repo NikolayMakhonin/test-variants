@@ -1,6 +1,6 @@
 /* eslint-disable max-lines -- The whole contract of the library is here, so its reader finds an option with all its parts in one file */
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
-import type { IClock, Obj, PromiseOrValue } from '@flemist/simple-utils'
+import type { IClock, Obj, PromiseLikeOrValue } from '@flemist/simple-utils'
 import type { TestVariantsTemplates } from './iterator/types'
 
 /**
@@ -10,7 +10,7 @@ import type { TestVariantsTemplates } from './iterator/types'
 export type TestVariantsTest<Args extends Obj> = (
   args: ArgsWithSeed<Args>,
   options: TestVariantsTestOptions,
-) => PromiseOrValue<TestVariantsTestResult>
+) => PromiseLikeOrValue<TestVariantsTestResult>
 
 /** The args of a test, with the seed that getSeed gives. Without getSeed, they have no seed */
 export type ArgsWithSeed<Args extends Obj> = Args & {
@@ -112,8 +112,8 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   parallel?: null | number | boolean | ParallelOptions
   /**
    * How many milliseconds a test can take, or a function that gives this number for each test. A test that takes longer
-   * fails with a TimeoutError. If it is async, its signal aborts up to 100 ms after this time, and the run does not
-   * wait for its end. With null, undefined, or 0, there is no limit
+   * fails with a TimeoutError. If it is async, its signal aborts after this time, and the run does not wait for its end.
+   * With null, undefined, or 0, there is no limit
    */
   timeout?:
     null | number | ((args: ArgsWithSeed<Args>) => number | null | undefined)
@@ -341,7 +341,7 @@ export type GenerateErrorVariantFilePathOptions = {
 /** If it returns a promise, the test waits for it */
 export type OnTestStartCallback<Args extends Obj> = (
   event: TestStartEvent<Args>,
-) => PromiseOrValue<void>
+) => PromiseLikeOrValue<void>
 
 export type TestStartEvent<Args extends Obj> = {
   args: ArgsWithSeed<Args>
@@ -354,7 +354,7 @@ export type TestStartEvent<Args extends Obj> = {
 /** If it returns a promise, the run waits for it */
 export type OnTestEndCallback<Args extends Obj> = (
   event: TestEndEvent<Args>,
-) => PromiseOrValue<void>
+) => PromiseLikeOrValue<void>
 
 export type TestEndEvent<Args extends Obj> = TestStartEvent<Args> & {
   /** The iterations of the test. If the test has failed, it is undefined */
@@ -367,7 +367,7 @@ export type TestEndEvent<Args extends Obj> = TestStartEvent<Args> & {
 /** If it returns a promise, the run waits for it */
 export type OnErrorCallback<Args extends Obj> = (
   event: TestErrorEvent<Args>,
-) => PromiseOrValue<void>
+) => PromiseLikeOrValue<void>
 
 export type TestErrorEvent<Args extends Obj> = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- A test can throw any value, and code reads its message without a cast
@@ -380,7 +380,7 @@ export type TestErrorEvent<Args extends Obj> = {
 /** If it returns a promise, the run waits for it */
 export type OnModeChangeCallback = (
   event: ModeChangeEvent,
-) => PromiseOrValue<void>
+) => PromiseLikeOrValue<void>
 
 export type ModeChangeEvent = {
   /** The mode whose turn begins */

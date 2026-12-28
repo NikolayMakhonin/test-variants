@@ -1,8 +1,10 @@
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
 import { type ClockMock, formatAny, TimeoutError } from '@flemist/simple-utils'
 import type { TestStartEvent, TestVariantsTestOptions } from '../../types'
-import { TIMEOUT_DELAY_MAX } from '../constants'
 import type { RunOptions, TestArgs } from '../types'
+
+// How many milliseconds after its timeout a test is interrupted, because a test that takes exactly its timeout should pass
+const TIMEOUT_DELAY = 1
 
 type TestCall = {
   abortSignal: IAbortSignalFast
@@ -65,10 +67,14 @@ export class CallOptionsInvariant {
   }
 
   /**
-   * Call at the end of a test. timeInterrupted says when an abort or an error has ended the run, if there was one. Returns
-   * what the run should make of the end of the test
+   * Call at the end of a test. isAsync says whether it is an async one. timeInterrupted says when an abort or an error has
+   * ended the run, if there was one. Returns what the run should make of the end of the test
    */
-  onTestEnd(tests: number, timeInterrupted: number | null): TestEnd {
+  onTestEnd(
+    tests: number,
+    isAsync: boolean,
+    timeInterrupted: number | null,
+  ): TestEnd {
     const { abortSignal, timeStart, timeout } = this._calls.get(tests)!
     const { aborted } = abortSignal
     const time = this._clock.time.value()
@@ -82,7 +88,8 @@ export class CallOptionsInvariant {
     if (timeout == null || duration <= timeout) {
       return { timeoutError: null, isRunAborted: aborted }
     }
-    if (!aborted && duration > timeout + TIMEOUT_DELAY_MAX) {
+    // A sync test blocks the thread until its end, so nothing can interrupt it
+    if (isAsync && !aborted && duration > timeout + TIMEOUT_DELAY) {
       throw new Error(
         `[test][CallOptionsInvariant] the signal of the test ${tests} has not aborted in ${duration} ms; expected: an abort by the timeout of ${timeout} ms`,
       )

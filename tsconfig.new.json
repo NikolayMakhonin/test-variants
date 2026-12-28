@@ -25,6 +25,9 @@
   // Must match FILES of eslint.config.new.mjs: the rules of ESLint that need type information take it from this config
   "include": [
     "./src/common/test-variants/types.*",
+    "./src/common/test-variants/createTestRun.*",
+    "./src/common/test-variants/run/callWithErrorLog.*",
+    "./src/common/test-variants/run/callWithTimeout.*",
     "./src/common/test-variants/log/*",
     "./src/common/test-variants/iterator/*",
     "./src/common/test-variants/iterator/helpers/*",

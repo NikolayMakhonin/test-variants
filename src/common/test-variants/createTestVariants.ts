@@ -34,14 +34,10 @@ export function createTestVariantsWithStore<Args extends Obj>(
       const state = createRunState(clockInternal, getMemoryUsage())
 
       const testRun = createTestRun<Args>(test, {
-        onStart: options.onStart,
-        onEnd: options.onEnd,
-        onError: options.onError,
-        log: logOptions,
-        pauseDebuggerOnError: options.pauseDebuggerOnError,
-        timeout: options.timeout,
-        state,
+        ...options,
+        logOptions,
         clockInternal,
+        state,
       })
 
       const variantsIterator = new VariantsIterator<Args>({
