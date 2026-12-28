@@ -22,7 +22,7 @@ function equals(a: TemplateValue, b: TemplateValue): boolean {
 
 function generateLimitArgOnError(
   rnd: Random,
-  options: StressTestArgs,
+  options: GenerateFindBestErrorOptions,
   template: Template,
 ): null | undefined | boolean | LimitArgOnError {
   const limitArgOnError =
@@ -54,10 +54,19 @@ function generateLimitArgOnErrorFunc(
   }
 }
 
+type GenerateFindBestErrorOptions = Pick<
+  StressTestArgs,
+  | 'findBestError'
+  | 'withEquals'
+  | 'limitArgOnError'
+  | 'includeErrorVariant'
+  | 'dontThrowIfError'
+>
+
 /** Generates the options of the search for the best error, or nothing for a run without this search */
 export function generateFindBestErrorOptions(
   rnd: Random,
-  options: StressTestArgs,
+  options: GenerateFindBestErrorOptions,
   template: Template,
 ): null | undefined | FindBestErrorOptions {
   if (!generateBoolean(rnd, options.findBestError)) {

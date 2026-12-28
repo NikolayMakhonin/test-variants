@@ -1376,29 +1376,41 @@ describe('README comprehensive', () => {
     }
   })
 
-  it('findBestError.limitArgOnError function: custom per-arg limiting', async () => {
-    const limitedArgs = new Set<string>()
-
-    const testVariants = createTestVariants(
-      ({ a, b }: { a: number; b: number }) => {
-        if (a === 2 && b === 3) throw new Error('error')
-      },
-    )
-
-    await testVariants({ a: [1, 2, 3], b: [1, 2, 3] })({
-      log: false,
-      findBestError: {
-        limitArgOnError: ({ name, values, maxValueIndex }) => {
-          limitedArgs.add(`${name}=${values[maxValueIndex]}`)
-          return name === 'b' // Only limit 'b', not 'a'
+  it('findBestError.limitArgOnError function: decides for each arg whether an error limits it by itself', async () => {
+    async function getCalls(limitedArg: string): Promise<string[]> {
+      const calls: string[] = []
+      const testVariants = createTestVariants(
+        ({ a, b }: { a: number; b: number }) => {
+          calls.push(`${a}-${b}`)
+          if (a === 2 && b === 2) throw new Error('error')
         },
-        dontThrowIfError: true,
-      },
-      cycles: 2,
-    })
+      )
 
-    // The function is asked for each arg, with its value in the failed variant
-    expect(limitedArgs).toEqual(new Set(['a=2', 'b=3']))
+      await testVariants({ a: [1, 2], b: [1, 2, 3] })({
+        log: false,
+        iterationModes: [{ mode: 'backward' }],
+        findBestError: {
+          limitArgOnError: ({ name, values, maxValueIndex }) => {
+            if (name === 'b') {
+              expect({ values, maxValueIndex }).toEqual({
+                values: [1, 2, 3],
+                maxValueIndex: 1,
+              })
+            }
+            return name === limitedArg
+          },
+          dontThrowIfError: true,
+        },
+      })
+      return calls
+    }
+
+    expect(await getCalls('b')).toEqual(['2-3', '2-2', '2-1', '1-2', '1-1'])
+    // The order of the variants alone does not exclude 1-3
+    expect(await getCalls('a')).toEqual([
+      ...['2-3', '2-2', '2-1'],
+      ...['1-3', '1-2', '1-1'],
+    ])
   })
 
   it('findBestError.includeErrorVariant: includes error variant in subsequent iterations', async () => {

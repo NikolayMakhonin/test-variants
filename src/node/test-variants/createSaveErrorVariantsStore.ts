@@ -78,29 +78,28 @@ class SaveErrorVariantsStoreNode<
       return
     }
 
-    const filesArgs: ArgsWithSeed<Args>[] = []
-    for (
-      let fileIndex = 0, filesLen = files.length;
-      fileIndex < filesLen;
-      fileIndex++
-    ) {
-      const filePath = files[fileIndex]
-      const args = await parseErrorVariantFile<Args, SavedArgs>(
-        filePath,
-        this.options.jsonToArgs,
+    const variants: ArgsWithSeed<Args>[] = []
+    for (let i = 0, len = files.length; i < len; i++) {
+      variants.push(
+        await parseErrorVariantFile<Args, SavedArgs>(
+          files[i],
+          this.options.jsonToArgs,
+        ),
       )
-      if (extendTemplates) {
-        variantsIterator.extendTemplates(args)
-      }
-      if (getIndexes(args) != null) {
-        filesArgs.push(args)
-      } else {
-        if (logOptions.replay) {
-          logOptions.func(
-            'replay',
-            `[test-variants] replay skipped, args not in template; file: ${filePath}`,
-          )
-        }
+    }
+    if (extendTemplates) {
+      variantsIterator.extendTemplates(variants)
+    }
+
+    const filesArgs: ArgsWithSeed<Args>[] = []
+    for (let i = 0, len = files.length; i < len; i++) {
+      if (getIndexes(variants[i]) != null) {
+        filesArgs.push(variants[i])
+      } else if (logOptions.replay) {
+        logOptions.func(
+          'replay',
+          `[test-variants] replay skipped, args not in template; file: ${files[i]}`,
+        )
       }
     }
 

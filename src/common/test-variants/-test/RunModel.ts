@@ -12,6 +12,7 @@ import type {
 import { getParallelLimit } from './helpers/getParallelLimit'
 import type { Variant } from './helpers/getVariants'
 import { isShallowEqual } from './helpers/isShallowEqual'
+import { isVariantBetter } from './helpers/isVariantBetter'
 import { isLogEnabled, log } from './helpers/log'
 import type { RunOptions, TestArgs } from './types'
 
@@ -403,26 +404,14 @@ export class RunModel {
     )
   }
 
-  /**
-   * Whether an error of the variant would be better than the error of another variant: it comes before the other one, and
-   * none of its args that limitArgOnError limits has a greater index
-   */
   private _isBetter(variantIndex: number, errorVariantIndex: number): boolean {
-    if (variantIndex >= errorVariantIndex) {
-      return false
-    }
     const { variants, runOptions } = this._options
-    const limitArgOnError = runOptions.findBestError?.limitArgOnError
-    const { args, argValues, indexes } = variants[variantIndex]
-    const indexesMax = variants[errorVariantIndex].indexes
-    return Object.keys(args).every((name, i) => {
-      const maxValueIndex = indexesMax[i]
-      const isLimited =
-        typeof limitArgOnError === 'function'
-          ? limitArgOnError({ name, values: argValues[i], maxValueIndex })
-          : limitArgOnError
-      return !isLimited || indexes[i] <= maxValueIndex
-    })
+    return isVariantBetter(
+      variants,
+      variantIndex,
+      errorVariantIndex,
+      runOptions.findBestError?.limitArgOnError,
+    )
   }
 }
 

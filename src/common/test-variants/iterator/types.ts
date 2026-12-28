@@ -6,6 +6,7 @@ import type {
   LimitArgOnError,
   ModeConfig,
 } from 'src/common/test-variants/types'
+import type { VariantCursor } from './VariantCursor'
 
 /** Limit information with args and optional error */
 export type VariantsIteratorLimit<Args extends Obj> = {
@@ -48,8 +49,10 @@ export type VariantsIteratorOptions<Args extends Obj> = {
 
 /** State for each iteration mode */
 export type ModeState<Args extends Obj> = {
-  /** Position and arg state, independent per mode */
-  navigationState: VariantNavigationState<Args>
+  /** Stands at the last variant that the mode has tested, or at none */
+  cursor: VariantCursor<Args>
+  /** How many tests of this variant have begun, for the modes that repeat a variant */
+  attempts: number
   /** Full passes through all variants; resets to 0 when completedCount increments */
   cycleCount: number
   /** Times mode reached its cycles config limit; only grows */
@@ -80,8 +83,11 @@ export type VariantsIterator<Args extends Obj> = {
   addLimit(options?: null | AddLimitOptions<Args>): void
   /** Calculate indexes for args; returns null if args not in templates or beyond limit */
   calcIndexes(args: ArgsWithSeed<Args>): number[] | null
-  /** Extend templates with args values that are not in templates */
-  extendTemplates(args: Args): void
+  /**
+   * Adds the values of the variants to the templates that do not have them. A variant with an arg that has no template
+   * adds nothing
+   */
+  extendTemplates(variants: readonly Args[]): void
   /** Get next variant of the current mode; returns null when nextMode should be called */
   next(): ArgsWithSeed<Args> | null
   /** Switch to the next mode, after the last one to the first; returns false when the iteration is done */

@@ -2,7 +2,6 @@ import { clockReal, type Obj } from '@flemist/simple-utils'
 import type {
   AddLimitOptions,
   ModeState,
-  TestVariantsTemplatesWithExtra,
   VariantsIterator,
   VariantsIteratorLimit,
   VariantsIteratorOptions,
@@ -14,20 +13,9 @@ import type {
   ModeConfig,
   SequentialModeConfig,
 } from 'src/common/test-variants/types'
-import {
-  advanceVariantNavigation,
-  calcArgsIndexes,
-  createVariantNavigationState,
-  isVariantWithinLimits,
-  randomVariantNavigation,
-  retreatVariantNavigation,
-} from './variant-navigation/variantNavigation'
+import { VariantCursor } from './VariantCursor'
 import { isModeSequential } from './helpers/mode'
-import {
-  cloneTemplates,
-  extendTemplatesWithExtraArgs,
-  isArgsKeysInTemplate,
-} from './helpers/template'
+import { extendTemplates, hasTemplates } from './helpers/template'
 
 const DEFAULT_MODE_CONFIGS: ModeConfig[] = [{ mode: 'forward' }]
 
@@ -51,11 +39,8 @@ export function createVariantsIterator<Args extends Obj>(
 
   const clockInternal = options.clockInternal ?? clockReal
 
-  // Clone templates to allow mutation (extendTemplatesWithExtraArgs)
-  const templates: TestVariantsTemplatesWithExtra<Args, any> = {
-    templates: cloneTemplates(argsTemplates),
-    extra: {},
-  }
+  // A copy, because extendTemplates changes it, and the object of the user should stay as it is
+  const templates = { ...argsTemplates }
 
   const modeConfigs: readonly ModeConfig[] =
     iterationModes == null || iterationModes.length === 0
@@ -66,13 +51,8 @@ export function createVariantsIterator<Args extends Obj>(
     modeStates.push(createModeState())
   }
 
-  // Dedicated navigation state for computing indexes in calcIndexes
-  const calcState = createVariantNavigationState(
-    templates,
-    equals ?? null,
-    limitArgOnError ?? null,
-    includeErrorVariant ?? null,
-  )
+  // Finds the variants of calcIndexes, so that the cursors of the modes keep their places
+  const searchCursor = createCursor()
 
   const timeStart = clockInternal.time.value()
   let limit: VariantsIteratorLimit<Args> | null = null
@@ -80,14 +60,9 @@ export function createVariantsIterator<Args extends Obj>(
   let tests = 0
 
   function createModeState(): ModeState<Args> {
-    const navigationState = createVariantNavigationState(
-      templates,
-      equals ?? null,
-      limitArgOnError ?? null,
-      includeErrorVariant ?? null,
-    )
     return {
-      navigationState,
+      cursor: createCursor(),
+      attempts: 0,
       cycleCount: 0,
       completedCount: 0,
       testsInLastTurn: 0,
@@ -96,18 +71,13 @@ export function createVariantsIterator<Args extends Obj>(
     }
   }
 
-  // endregion
-
-  // region extendTemplates
-
-  /** Extends templates with args values that are not in templates */
-  function extendTemplates(args: Args): void {
-    // Validate args
-    if (!isArgsKeysInTemplate(templates.templates, args)) {
-      return
-    }
-
-    extendTemplatesWithExtraArgs(templates, args, equals)
+  function createCursor(): VariantCursor<Args> {
+    return new VariantCursor({
+      templates,
+      equals,
+      limitArgOnError,
+      includeErrorVariant,
+    })
   }
 
   // endregion
@@ -119,12 +89,9 @@ export function createVariantsIterator<Args extends Obj>(
    * @return null if args are not in templates or beyond limit
    */
   function calcIndexes(args: ArgsWithSeed<Args>): number[] | null {
-    // Validate args
-    if (!isArgsKeysInTemplate(templates.templates, args)) {
-      return null
-    }
-
-    return calcArgsIndexes(calcState, args)
+    return hasTemplates(templates, args) && searchCursor.moveTo(args)
+      ? [...searchCursor.indexes]
+      : null
   }
 
   // endregion
@@ -137,14 +104,14 @@ export function createVariantsIterator<Args extends Obj>(
       return
     }
 
-    const argLimits = calcIndexes(args)
+    const indexes = calcIndexes(args)
     const newLimit: VariantsIteratorLimit<Args> = {
       args,
       error: addLimitOptions?.error,
       tests: addLimitOptions?.tests ?? tests,
     }
 
-    if (argLimits == null) {
+    if (indexes == null) {
       // As long as there is no limit, null means that the templates do not give these args again,
       // for example when a template function creates new objects at each call.
       // Such args cannot limit the variants, but their error should not be lost
@@ -155,11 +122,9 @@ export function createVariantsIterator<Args extends Obj>(
     // Update limit property
     limit = newLimit
 
-    // Replace argLimits in ALL modes' navigation states
-    calcState.argLimits = argLimits
+    searchCursor.setLimit(indexes)
     for (let i = 0, len = modeStates.length; i < len; i++) {
-      const navigationState = modeStates[i].navigationState
-      navigationState.argLimits = argLimits
+      modeStates[i].cursor.setLimit(indexes)
     }
   }
 
@@ -491,7 +456,6 @@ export function createVariantsIterator<Args extends Obj>(
   function nextModeVariant(): ArgsWithSeed<Args> | null {
     const modeConfig = modeConfigs[modeIndex]
     const modeState = modeStates[modeIndex]
-    const navigationState = modeState.navigationState
 
     if (isModeAttemptsSupported(modeConfig)) {
       if (isAttemptsPerVariantZero()) {
@@ -526,7 +490,7 @@ export function createVariantsIterator<Args extends Obj>(
       modeState.timeStart = clockInternal.time.value()
     }
 
-    return injectSeed(navigationState.args)
+    return injectSeed(modeState.cursor.args)
   }
 
   // region mode attempts per variant
@@ -534,7 +498,6 @@ export function createVariantsIterator<Args extends Obj>(
   function nextModeAttempt() {
     const modeConfig = modeConfigs[modeIndex]
     const modeState = modeStates[modeIndex]
-    const navigationState = modeState.navigationState
 
     if (!isModeAttemptsSupported(modeConfig)) {
       throw new Error('Unexpected behavior')
@@ -546,16 +509,13 @@ export function createVariantsIterator<Args extends Obj>(
 
     const attemptsPerVariant =
       (modeConfig as SequentialModeConfig).attemptsPerVariant ?? 1
-    if (
-      navigationState.attempts > 0 &&
-      navigationState.attempts < attemptsPerVariant
-    ) {
+    if (modeState.attempts > 0 && modeState.attempts < attemptsPerVariant) {
       // The variant can be excluded while it has attempts left: by its own error, or by an error in another mode
-      if (!isVariantWithinLimits(navigationState)) {
+      if (!modeState.cursor.isAllowed()) {
         return null
       }
-      navigationState.attempts++
-      return injectSeed(navigationState.args)
+      modeState.attempts++
+      return injectSeed(modeState.cursor.args)
     }
 
     return null
@@ -564,7 +524,6 @@ export function createVariantsIterator<Args extends Obj>(
   function resetModeAttempts() {
     const modeConfig = modeConfigs[modeIndex]
     const modeState = modeStates[modeIndex]
-    const navigationState = modeState.navigationState
 
     if (!isModeAttemptsSupported(modeConfig)) {
       throw new Error('Unexpected behavior')
@@ -574,7 +533,7 @@ export function createVariantsIterator<Args extends Obj>(
       throw new Error('Unexpected behavior')
     }
 
-    navigationState.attempts = 1
+    modeState.attempts = 1
   }
 
   function isModeAttemptsSupported(
@@ -597,16 +556,15 @@ export function createVariantsIterator<Args extends Obj>(
 
   function nextVariant(): boolean {
     const modeConfig = modeConfigs[modeIndex]
-    const modeState = modeStates[modeIndex]
-    const navigationState = modeState.navigationState
+    const { cursor } = modeStates[modeIndex]
 
     switch (modeConfig.mode) {
       case 'forward':
-        return advanceVariantNavigation(navigationState)
+        return cursor.moveToNext()
       case 'backward':
-        return retreatVariantNavigation(navigationState)
+        return cursor.moveToPrev()
       case 'random':
-        return randomVariantNavigation(navigationState)
+        return cursor.moveToRandom()
       default:
         throw new Error(`Unknown mode: ${(modeConfig as any).mode}`)
     }
@@ -641,7 +599,9 @@ export function createVariantsIterator<Args extends Obj>(
       return tests
     },
     calcIndexes,
-    extendTemplates,
+    extendTemplates(variants) {
+      extendTemplates(templates, variants, equals)
+    },
     addLimit,
     next,
     nextMode,

@@ -257,7 +257,8 @@ export type Equals = (a: any, b: any) => boolean
 
 /**
  * Decides whether the run leaves out the values of an arg that come after the one at maxValueIndex. The run asks it anew
- * for each variant, so it should be fast, and always give the same answer for the same options
+ * for each variant, so it should be fast, and always give the same answer for the same options. The run does not ask when
+ * the order of the variants leaves these values out anyway, as it always does for the first arg
  */
 export type LimitArgOnError = (options: LimitArgOnErrorOptions) => boolean
 

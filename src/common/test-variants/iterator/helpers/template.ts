@@ -1,97 +1,55 @@
 import type { Obj } from '@flemist/simple-utils'
-import type { Equals } from 'src/common/test-variants/types'
-import type {
-  ArgName,
-  TestVariantsTemplates,
-  TestVariantsTemplatesWithExtra,
-} from '../types'
-import { findValueIndex } from 'src/common/test-variants/iterator/helpers/findValueIndex'
+import type { Equals } from '../../types'
+import type { ArgName, TestVariantsTemplates } from '../types'
+import { findValueIndex } from './findValueIndex'
 
 /**
- * Copies the templates and their arrays, but not the values in them.
- * An extension of the copy should not change the arrays of the user,
- * and the test should get exactly the values that the user gave
+ * Adds to each template the values that the variants have for its arg, after its own ones. A function then gives them at
+ * each call. A variant with an arg that has no template adds nothing. The arrays stay as they are, because they belong to
+ * the user, so a longer one takes the place of an array that lacks a value
  */
-export function cloneTemplates<Args extends Obj>(
+export function extendTemplates<Args extends Obj>(
   templates: TestVariantsTemplates<Args>,
-): TestVariantsTemplates<Args> {
-  const result = { ...templates }
-  for (const argName in result) {
-    if (Object.prototype.hasOwnProperty.call(result, argName)) {
-      const template = result[argName]
-      if (typeof template !== 'function') {
-        result[argName] = template.slice()
-      }
-    }
-  }
-  return result
-}
-
-/** Extend template arg with extra value */
-function extendTemplateWithValue<Args extends Obj>(
-  templates: TestVariantsTemplatesWithExtra<Args, any>,
-  args: Args,
-  argName: ArgName<Args>,
+  variants: readonly Args[],
   equals?: null | Equals,
 ): void {
-  const value = args[argName]
-
-  const template = templates.templates[argName] as any[]
-  if (typeof template !== 'function') {
-    if (findValueIndex(template, value, equals) >= 0) {
-      return
-    }
-    // Это только для оптимизации, чтобы не создавать
-    // лишние массивы в calcArgValues.
-    // Но это может мутировать входящий шаблон,
-    // поэтому его нужно клонировать после получения от пользователя
-    template.push(value)
-    return
+  const variantsKnown = variants.filter(o => hasTemplates(templates, o))
+  for (const argName of Object.keys(templates) as ArgName<Args>[]) {
+    // A saved variant can lack an arg that was added to the templates later
+    const values = variantsKnown.filter(o => argName in o).map(o => o[argName])
+    const valuesUnique = addValues([], values, equals)
+    const template = templates[argName]
+    templates[argName] =
+      typeof template === 'function'
+        ? (args: Args) => addValues(template(args), valuesUnique, equals)
+        : addValues(template, valuesUnique, equals)
   }
-
-  const extra = templates.extra[argName]
-  if (extra == null) {
-    templates.extra[argName] = [value]
-    return
-  }
-
-  if (findValueIndex(extra, value, equals) >= 0) {
-    return
-  }
-
-  extra.push(value)
 }
 
-/** Extend templates with all extra values */
-export function extendTemplatesWithExtraArgs<Args extends Obj>(
-  templates: TestVariantsTemplatesWithExtra<Args, any>,
-  args: Args,
+/**
+ * Like Array.prototype.concat, but adds only the values that the list does not have yet. When it has all of them, the
+ * result is the list itself
+ */
+function addValues<Value>(
+  values: readonly Value[],
+  others: readonly Value[],
   equals?: null | Equals,
-): void {
-  for (const argName in args) {
-    if (Object.prototype.hasOwnProperty.call(args, argName)) {
-      if (argName === 'seed') {
-        continue
-      }
-      extendTemplateWithValue(templates, args, argName, equals)
+): readonly Value[] {
+  // An extended template function does this at each call, so the list is copied only for a missing value
+  let result: null | Value[] = null
+  for (let i = 0, len = others.length; i < len; i++) {
+    if (findValueIndex(result ?? values, others[i], equals) < 0) {
+      result ??= [...values]
+      result.push(others[i])
     }
   }
+  return result ?? values
 }
 
-/** Check if all args except `seed` exist in template */
-export function isArgsKeysInTemplate<Args extends Obj>(
-  template: TestVariantsTemplates<Args>,
+/** Whether each of the args has a template, except the seed, which comes from getSeed */
+export function hasTemplates<Args extends Obj>(
+  templates: TestVariantsTemplates<Args>,
   args: Args,
 ): boolean {
-  for (const argName in args) {
-    if (Object.prototype.hasOwnProperty.call(args, argName)) {
-      if (argName === 'seed') {
-        continue
-      }
-      if (!template[argName]) {
-        return false
-      }
-    }
-  }
-  return true
+  return Object.keys(args).every(o => o === 'seed' || o in templates)
 }

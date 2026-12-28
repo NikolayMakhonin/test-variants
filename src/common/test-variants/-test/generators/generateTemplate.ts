@@ -9,10 +9,19 @@ import type {
 } from '../types'
 import { generateBoolean, generateCount } from './primitives'
 
+type GenerateTemplateOptions = Pick<
+  StressTestArgs,
+  | 'argType'
+  | 'argValueType'
+  | 'withNewObjects'
+  | 'argsCountMax'
+  | 'argValuesCountMax'
+>
+
 /** Generates a template with args of two kinds, static arrays and functions. Rarely, it has no args or no variants */
 export function generateTemplate(
   rnd: Random,
-  options: StressTestArgs,
+  options: GenerateTemplateOptions,
 ): Template {
   const argsCount = generateCount(rnd, options.argsCountMax)
   const argKeys = Array.from({ length: argsCount }, (_, i) => `arg${i}`)
@@ -34,7 +43,7 @@ export function generateTemplate(
  */
 function generateArgValues(
   rnd: Random,
-  options: StressTestArgs,
+  options: GenerateTemplateOptions,
 ): TemplateArray {
   const count = generateCount(rnd, options.argValuesCountMax)
   const isReversed = randomBoolean(rnd)
@@ -62,7 +71,7 @@ const EMPTY_PROBABILITY = 0.3
  */
 function generateDynamicArg(
   rnd: Random,
-  options: StressTestArgs,
+  options: GenerateTemplateOptions,
   argKeys: readonly string[],
   argIndex: number,
 ): TemplateFunc {
