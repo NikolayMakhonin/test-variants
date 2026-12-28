@@ -4,12 +4,11 @@ import type {
   ModeConfig,
   ModeType,
   ParallelOptions,
-  TestVariantsRunOptions,
 } from '../../types'
 import { ITERATIONS_SYNC } from '../constants'
 import { deepFreezeJsonLike } from '../helpers/deepFreezeJsonLike'
 import { getParallelLimit } from '../helpers/getParallelLimit'
-import type { StressTestArgs, Template, TestArgs } from '../types'
+import type { RunOptions, StressTestArgs, Template, TestArgs } from '../types'
 import { generateFindBestErrorOptions } from './generateFindBestErrorOptions'
 import {
   generateBoolean,
@@ -35,7 +34,7 @@ export function generateRunOptions(
   template: Template,
   variantsCount: number,
   testDurations: readonly number[],
-): TestVariantsRunOptions<TestArgs> {
+): RunOptions {
   const withTimeLimits = generateBoolean(rnd, options.withTimeLimits)
   let limitTests = randomBoolean(rnd) ? generateLimit(rnd, variantsCount) : null
 
@@ -69,7 +68,7 @@ export function generateRunOptions(
   // A timeout can also end one of two tests that began together
   const isInStep = new Set(testDurations).size === 1 && timeout == null
   const valuesOfGC = getValuesOfGC(isParallel, isInStep)
-  const runOptions: TestVariantsRunOptions<TestArgs> = {
+  const runOptions: RunOptions = {
     GC_Iterations: randomItem(rnd, valuesOfGC),
     GC_IterationsAsync: randomItem(rnd, valuesOfGC),
     GC_Interval: randomItem(rnd, valuesOfGC),
@@ -153,9 +152,7 @@ function generateParallel(
 const TIMEOUTS: readonly number[] = [1, 2, 4, 150]
 
 /** Generates the option timeout: a number, or a function that gives different timeouts, or none, to the variants */
-function generateTimeout(
-  rnd: Random,
-): TestVariantsRunOptions<TestArgs>['timeout'] {
+function generateTimeout(rnd: Random): RunOptions['timeout'] {
   const timeoutOfEven = randomItem(rnd, TIMEOUTS)
   const timeoutOfOdd = randomItem(rnd, [...TIMEOUTS, null, undefined])
   function timeout(args: TestArgs): null | undefined | number {

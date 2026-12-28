@@ -1,99 +1,76 @@
-import type { ModeConfig } from 'src/common/test-variants/types'
-import { getMemoryUsage } from './getMemoryUsage'
+import type { ModeConfig } from '../types'
 
-/** Format duration in human-readable form */
-export function formatDuration(ms: number): string {
-  const seconds = ms / 1000
-  if (seconds < 0.1) {
-    return `${seconds.toFixed(3)}s`
+/**
+ * The end of a message, such as `, memory: 148MB (+8.8MB)`, with the change since prevMemory in parentheses. Without
+ * prevMemory, the parentheses are missing, and without memory, the text is empty
+ */
+export function formatMemory(
+  memory: number | null,
+  prevMemory?: null | number,
+): string {
+  if (memory == null) {
+    return ''
   }
-  if (seconds < 1) {
-    return `${seconds.toFixed(2)}s`
+  const text = `, memory: ${formatBytes(memory)}`
+  if (prevMemory == null) {
+    return text
   }
-  if (seconds < 10) {
-    return `${seconds.toFixed(1)}s`
-  }
-  if (seconds < 60) {
-    return `${seconds.toFixed(0)}s`
-  }
-  const minutes = seconds / 60
-  if (minutes < 10) {
-    return `${minutes.toFixed(1)}m`
-  }
-  if (minutes < 60) {
-    return `${minutes.toFixed(0)}m`
-  }
-  const hours = minutes / 60
-  if (hours < 10) {
-    return `${hours.toFixed(1)}h`
-  }
-  return `${hours.toFixed(0)}h`
+  const diff = memory - prevMemory
+  return `${text} (${diff < 0 ? '-' : '+'}${formatBytes(Math.abs(diff))})`
 }
 
-/** Format bytes in human-readable form */
-export function formatBytes(bytes: number): string {
-  const gb = bytes / (1024 * 1024 * 1024)
-  if (gb >= 1) {
-    return gb >= 10 ? `${Math.round(gb)}GB` : `${gb.toFixed(1)}GB`
-  }
-  const mb = bytes / (1024 * 1024)
-  if (mb >= 10) {
-    return `${Math.round(mb)}MB`
-  }
-  return `${mb.toFixed(1)}MB`
-}
-
-export function formatMemoryDiff(current: number, previous: number): string {
-  const diff = current - previous
-  const sign = diff >= 0 ? '+' : ''
-  return `${formatBytes(current)} (${sign}${formatBytes(diff)})`
-}
-
-export type TestStatsResult = {
-  message: string
-  memory: number | null
-}
-
+/** Such as `tests: 615 (5.0s), maxTime: 0.048s, async: 12` */
 export function formatTestStats(
   tests: number,
-  elapsed: number,
+  time: number,
   maxTestDuration: number,
   iterationsAsync: number,
-  prevMemory?: null | number,
-): TestStatsResult {
-  let msg = `tests: ${tests} (${formatDuration(elapsed)}), maxTime: ${formatDuration(maxTestDuration)}, async: ${iterationsAsync}`
-  let memory: number | null = null
-  if (prevMemory != null) {
-    memory = getMemoryUsage()
-    if (memory != null) {
-      msg += `, memory: ${formatMemoryDiff(memory, prevMemory)}`
-    }
-  }
-  return { message: msg, memory }
+): string {
+  return `tests: ${tests} (${formatDuration(time)}), maxTime: ${formatDuration(maxTestDuration)}, async: ${iterationsAsync}`
 }
 
-/** Format mode config for logging */
+/** Such as `mode[1]: backward, limitTests=100, limitTime=11m`, with each option that the mode has */
 export function formatModeConfig(
-  modeConfig: ModeConfig | null,
+  modeConfig: ModeConfig,
   modeIndex: number,
 ): string {
-  if (!modeConfig) {
-    return `mode[${modeIndex}]: null`
-  }
-  let result = `mode[${modeIndex}]: ${modeConfig.mode}`
-  if (modeConfig.mode === 'forward' || modeConfig.mode === 'backward') {
-    if (modeConfig.cycles != null) {
-      result += `, cycles=${modeConfig.cycles}`
+  const { mode, ...options } = modeConfig
+  let result = `mode[${modeIndex}]: ${mode}`
+  for (const [name, value] of Object.entries(options)) {
+    if (value != null) {
+      result += `, ${name}=${name === 'limitTime' ? formatDuration(value) : value}`
     }
-    if (modeConfig.attemptsPerVariant != null) {
-      result += `, attempts=${modeConfig.attemptsPerVariant}`
-    }
-  }
-  if (modeConfig.limitTime != null) {
-    result += `, limitTime=${formatDuration(modeConfig.limitTime)}`
-  }
-  if (modeConfig.limitTests != null) {
-    result += `, limitTests=${modeConfig.limitTests}`
   }
   return result
 }
+
+/* eslint-disable @typescript-eslint/no-magic-numbers -- The numbers are those of the units, such as 60 seconds of a minute,
+   and counts of digits after the point */
+/** Such as `0.048s`, `0.14s`, `5.0s`, `12s`, `1.5m`, or `11h` */
+function formatDuration(ms: number): string {
+  const seconds = ms / 1000
+  if (seconds < 1) {
+    return `${seconds.toFixed(seconds < 0.1 ? 3 : 2)}s`
+  }
+  if (seconds < 60) {
+    return `${formatAmount(seconds)}s`
+  }
+  const minutes = seconds / 60
+  return minutes < 60
+    ? `${formatAmount(minutes)}m`
+    : `${formatAmount(minutes / 60)}h`
+}
+
+/** Such as `8.8MB`, `148MB`, or `1.5GB` */
+function formatBytes(bytes: number): string {
+  const megabytes = bytes / 1024 ** 2
+  return megabytes < 1024
+    ? `${formatAmount(megabytes)}MB`
+    : `${formatAmount(megabytes / 1024)}GB`
+}
+
+/** With one digit after the point below 10, and without one from 10 on */
+function formatAmount(amount: number): string {
+  return amount.toFixed(amount < 10 ? 1 : 0)
+}
+/* eslint-enable @typescript-eslint/no-magic-numbers */

@@ -94,8 +94,8 @@ const result = await testVariants({
     replay: boolean,          // default: true
     // message about test start
     start: boolean,           // default: true
-    // every N milliseconds shows progress info and statistics; false/0 to disable
-    progress: number | false, // default: 5000 (milliseconds)
+    // every N milliseconds shows progress info and statistics; true means the default, false/0 to disable
+    progress: number | boolean, // default: 5000 (milliseconds)
     // message about test completion
     completed: boolean,       // default: true
     // errors with stack trace: of the test, the parameter templates, getSeed, and timeout, with the args,
@@ -188,6 +188,7 @@ const result = await testVariants({
   // Search is performed by repeated iteration and introducing new constraints
   // when an error is found, thus the number of variants constantly decreases,
   // and tests run faster
+  findBestError: boolean, // default: false; true - search with the defaults of the options below
   findBestError: {
     // Compares argument values to find a failed or saved variant among the variants of the templates
     // Needed when a template function creates new objects at each call, and for saved variants with objects
@@ -233,6 +234,7 @@ const result = await testVariants({
   // Before iterating all variants, saved variants from files will be checked first
   // in lexicographic order, so the first error found is the best error among them
   // The same variant saved with different seeds is checked in descending order of save date (newest first)
+  saveErrorVariants: false, // default: nothing is saved or checked
   saveErrorVariants: {
     dir: './error-variants',
     // Maximum number of checks for each saved variant
@@ -349,18 +351,20 @@ The internal implementation operates in a faster synchronous mode (without await
 
 ### Logs format
 ```
-[test-variants] replay skipped, args not in template; file: tmp/test/variants/2025-01-01_10-00-00.json
+[test-variants] replay skipped, args not in template; file: tmp/test/variants/2025-01-03_10-00-00.json
 [test-variants] replay, files: 2/3, memory: 139MB
-[test-variants] replay, tests: 10 (5.0s), maxTime: 0.1s, async: 0, memory: 148MB (+8.8MB)
-[test-variants] replay end, tests: 20 (10.5s), maxTime: 0.1s, async: 0, memory: 148MB (+8.8MB)
-[test-variants] start, memory: 139MB
-[test-variants] mode[0]: random
-[test-variants] tests: 615 (5.0s), maxTime: 0.1s, async: 12, memory: 148MB (+8.8MB)
-[test-variants] mode[1]: backward, limitTests=10
-[test-variants] tests: 615 (6.0s), maxTime: 0.2s, async: 123, memory: 139MB (-8.8MB)
-[test-variants] mode[2]: forward, limitTests=100, limitTime=10.9m
-[test-variants] end, tests: 815 (7.0s), maxTime: 0.2s, async: 123, memory: 138MB (-1.0MB)
+[test-variants] replay, tests: 40 (5.1s), maxTime: 0.14s, async: 0, memory: 148MB (+8.8MB)
+[test-variants] replay end, tests: 50 (6.5s), maxTime: 0.14s, async: 0, memory: 148MB (+8.8MB)
+[test-variants] start, memory: 148MB
+[test-variants] mode[0]: random, limitTests=60
+[test-variants] tests: 68 (10s), maxTime: 0.30s, async: 6, memory: 148MB (+0.0MB)
+[test-variants] tests: 93 (15s), maxTime: 0.30s, async: 14, memory: 148MB (+0.0MB)
+[test-variants] mode[1]: backward, cycles=3
+[test-variants] tests: 117 (20s), maxTime: 0.30s, async: 21, memory: 139MB (-8.8MB)
+[test-variants] mode[2]: forward, attemptsPerVariant=2, limitTime=1.5m
+[test-variants] tests: 143 (25s), maxTime: 0.30s, async: 28, memory: 139MB (+0.0MB)
 ...
+[test-variants] end, tests: 270 (53s), maxTime: 0.30s, async: 66, memory: 139MB (+0.0MB)
 ```
 
 # License

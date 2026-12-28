@@ -1,16 +1,10 @@
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
-import {
-  clockReal,
-  type IClock,
-  type Obj,
-  type RequiredNonNullable,
-} from '@flemist/simple-utils'
-import { resolveLogOptions } from '../log/logOptions'
+import { clockReal, type IClock, type Obj } from '@flemist/simple-utils'
+import { type LogOptionsResolved, resolveLogOptions } from '../log/logOptions'
 import type {
   FindBestErrorOptions,
   OnModeChangeCallback,
   ParallelOptions,
-  TestVariantsLogOptions,
   TestVariantsRunOptions,
 } from '../types'
 import type {
@@ -53,10 +47,10 @@ export type RunOptionsResolved<Args extends Obj> = {
   GC_Iterations: number
   GC_IterationsAsync: number
   GC_Interval: number
-  logOptions: RequiredNonNullable<TestVariantsLogOptions>
+  logOptions: LogOptionsResolved
   abortSignalExternal: IAbortSignalFast | null | undefined
   onModeChange: OnModeChangeCallback | null | undefined
-  findBestError: FindBestErrorOptions | null | undefined
+  findBestError: FindBestErrorOptions | null
   dontThrowIfError: boolean | null | undefined
   clock: IClock
   clockInternal: IClock
@@ -71,33 +65,34 @@ export type RunOptionsResolved<Args extends Obj> = {
  * nothing
  */
 export function resolveRunOptions<Args extends Obj, SavedArgs = Args>(
-  options: TestVariantsRunOptions<Args, SavedArgs> | null | undefined,
+  options: TestVariantsRunOptions<Args, SavedArgs>,
   createSaveErrorVariantsStore: CreateSaveErrorVariantsStore | null,
 ): RunOptionsResolved<Args> {
-  const saveErrorVariantsOptions = options?.saveErrorVariants
+  const saveErrorVariantsOptions = options.saveErrorVariants
   const store: SaveErrorVariantsStore<Args> | null =
     saveErrorVariantsOptions && createSaveErrorVariantsStore
       ? createSaveErrorVariantsStore(saveErrorVariantsOptions)
       : null
 
-  const findBestError = options?.findBestError
+  const findBestError =
+    options.findBestError === true ? {} : options.findBestError || null
 
   const { parallel, sequentialOnError } = resolveParallelOptions(
-    options?.parallel,
+    options.parallel,
   )
 
   return {
     store,
-    GC_Iterations: options?.GC_Iterations ?? 1000000,
-    GC_IterationsAsync: options?.GC_IterationsAsync ?? 10000,
-    GC_Interval: options?.GC_Interval ?? 1000,
-    logOptions: resolveLogOptions(options?.log),
-    abortSignalExternal: options?.abortSignal,
-    onModeChange: options?.onModeChange,
+    GC_Iterations: options.GC_Iterations ?? 1000000,
+    GC_IterationsAsync: options.GC_IterationsAsync ?? 10000,
+    GC_Interval: options.GC_Interval ?? 1000,
+    logOptions: resolveLogOptions(options.log),
+    abortSignalExternal: options.abortSignal,
+    onModeChange: options.onModeChange,
     findBestError,
     dontThrowIfError: findBestError?.dontThrowIfError,
-    clock: options?.clock ?? clockReal,
-    clockInternal: options?.clockInternal ?? clockReal,
+    clock: options.clock ?? clockReal,
+    clockInternal: options.clockInternal ?? clockReal,
     parallel,
     sequentialOnError,
   }

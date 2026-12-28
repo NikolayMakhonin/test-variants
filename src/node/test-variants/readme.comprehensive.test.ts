@@ -24,6 +24,19 @@ describe('README comprehensive node', () => {
 
   // region saveErrorVariants
 
+  it('saveErrorVariants: false turns it off', async () => {
+    const calls: number[] = []
+    const run = createTestVariants(({ a }: { a: number }) => {
+      calls.push(a)
+      if (a === 2) throw new Error('error at 2')
+    })({ a: [1, 2, 3] })
+
+    await expect(run({ log: false, saveErrorVariants: false })).rejects.toThrow(
+      'error at 2',
+    )
+    expect(calls).toEqual([1, 2])
+  })
+
   it('saveErrorVariants: saves error variant to file and replays on next run', async () => {
     const fs = await import('fs/promises')
     const path = await import('path')

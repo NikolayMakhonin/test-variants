@@ -1,10 +1,6 @@
-import type {
-  IClock,
-  Obj,
-  PromiseOrValue,
-  RequiredNonNullable,
-} from '@flemist/simple-utils'
+import type { IClock, Obj, PromiseOrValue } from '@flemist/simple-utils'
 import type { VariantsIterator } from '../iterator/types'
+import type { LogOptionsResolved } from '../log/logOptions'
 import type {
   ArgsWithSeed,
   OnErrorCallback,
@@ -12,7 +8,6 @@ import type {
   OnTestStartCallback,
   SaveErrorVariantsOptions,
   TestIterations,
-  TestVariantsLogOptions,
   TestVariantsTestOptions,
 } from '../types'
 import type { RunState } from './createRunState'
@@ -53,10 +48,10 @@ export type SaveErrorVariantsStoreReplayOptions<Args extends Obj> = {
   testOptions: TestVariantsTestOptions
   /** Whether findBestError is enabled */
   findBestErrorEnabled?: null | boolean
-  /** Mutable run state for tracking test count during replay */
+  /** The state of the run, in which the replay counts its tests and notes its last progress message */
   state: RunState
   /** Resolved logging options */
-  logOptions: RequiredNonNullable<TestVariantsLogOptions>
+  logOptions: LogOptionsResolved
   /** Resolved option clockInternal of the run */
   clockInternal: IClock
 }
@@ -71,7 +66,7 @@ export type TestVariantsCreateTestRunOptions<Args extends Obj> = {
   onEnd?: null | OnTestEndCallback<Args>
   onError?: null | OnErrorCallback<Args>
   /** Resolved logging options */
-  log: RequiredNonNullable<TestVariantsLogOptions>
+  log: LogOptionsResolved
   /** Pause debugger on error */
   pauseDebuggerOnError?: null | boolean
   /** Throws TimeoutError if single test run exceeds this timeout */

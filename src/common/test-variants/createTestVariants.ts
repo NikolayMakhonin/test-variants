@@ -1,8 +1,8 @@
-import { clockReal, type Obj } from '@flemist/simple-utils'
+import type { Obj } from '@flemist/simple-utils'
 import type { TestVariantsTemplates } from './iterator/types'
 import { getMemoryUsage } from './log/getMemoryUsage'
-import { resolveLogOptions } from './log/logOptions'
 import { createRunState } from './run/createRunState'
+import { resolveRunOptions } from './run/resolveRunOptions'
 import type { CreateSaveErrorVariantsStore } from './run/types'
 import { createTestRun } from './createTestRun'
 import { createVariantsIterator } from './iterator/createVariantsIterator'
@@ -24,19 +24,22 @@ export function createTestVariantsWithStore<Args extends Obj>(
   createSaveErrorVariantsStore: CreateSaveErrorVariantsStore | null,
 ): TestVariantsSetArgs<Args> {
   return function testVariantsArgs(args) {
-    return async function testVariantsCall(options) {
-      const logOptions = resolveLogOptions(options?.log)
-      const clockInternal = options?.clockInternal ?? clockReal
-      const startMemory = getMemoryUsage()
-      const state = createRunState(clockInternal, startMemory)
+    return async function testVariantsCall(optionsOrNull) {
+      const options = optionsOrNull ?? {}
+      const optionsResolved = resolveRunOptions(
+        options,
+        createSaveErrorVariantsStore,
+      )
+      const { logOptions, clockInternal, findBestError } = optionsResolved
+      const state = createRunState(clockInternal, getMemoryUsage())
 
       const testRun = createTestRun<Args>(test, {
-        onStart: options?.onStart,
-        onEnd: options?.onEnd,
-        onError: options?.onError,
+        onStart: options.onStart,
+        onEnd: options.onEnd,
+        onError: options.onError,
         log: logOptions,
-        pauseDebuggerOnError: options?.pauseDebuggerOnError,
-        timeout: options?.timeout,
+        pauseDebuggerOnError: options.pauseDebuggerOnError,
+        timeout: options.timeout,
         state,
         clockInternal,
       })
@@ -44,24 +47,18 @@ export function createTestVariantsWithStore<Args extends Obj>(
       // Extended templates include extra args beyond Args; iterator accepts base Args structure
       const variantsIterator = createVariantsIterator<Args>({
         argsTemplates: args as TestVariantsTemplates<Args>,
-        getSeed: options?.getSeed,
-        iterationModes: options?.iterationModes,
-        equals: options?.findBestError?.equals,
-        limitArgOnError: options?.findBestError?.limitArgOnError,
-        includeErrorVariant: options?.findBestError?.includeErrorVariant,
+        getSeed: options.getSeed,
+        iterationModes: options.iterationModes,
+        equals: findBestError?.equals,
+        limitArgOnError: findBestError?.limitArgOnError,
+        includeErrorVariant: findBestError?.includeErrorVariant,
         clockInternal,
-        limitCompletionCount: options?.cycles ?? 1,
-        limitTests: options?.limitTests,
-        limitTime: options?.limitTime,
+        limitCompletionCount: options.cycles ?? 1,
+        limitTests: options.limitTests,
+        limitTime: options.limitTime,
       })
 
-      return testVariantsRun(
-        testRun,
-        variantsIterator,
-        state,
-        createSaveErrorVariantsStore,
-        options,
-      )
+      return testVariantsRun(testRun, variantsIterator, state, optionsResolved)
     }
   }
 }

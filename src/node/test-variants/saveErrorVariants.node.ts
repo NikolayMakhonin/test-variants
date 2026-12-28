@@ -14,7 +14,6 @@ import {
   parseErrorVariantFile,
   saveErrorVariantFile,
 } from './saveErrorVariants'
-import { logOptionsDisabled } from 'src/common/test-variants/log/logOptions'
 import { ClockStalled } from 'src/common/test-variants/-test/helpers/ClockStalled'
 
 const TEST_DIR = path.resolve(`-tmp/-test/saveErrorVariants/${process.pid}`)
@@ -228,7 +227,7 @@ describe('test-variants > saveErrorVariants', () => {
         async () =>
           testFunc({ a: [1, 2, 3] })({
             saveErrorVariants: { dir: TEST_DIR },
-            log: logOptionsDisabled,
+            log: false,
           }),
         /test error/,
       )
@@ -257,7 +256,7 @@ describe('test-variants > saveErrorVariants', () => {
         async () =>
           testFunc({ a: [1, 2, 3] })({
             saveErrorVariants: { dir: TEST_DIR },
-            log: logOptionsDisabled,
+            log: false,
             parallel: 2,
           }),
         /test error/,
@@ -289,7 +288,7 @@ describe('test-variants > saveErrorVariants', () => {
                   throw new Error('save error')
                 },
               },
-              log: logOptionsDisabled,
+              log: false,
               parallel,
               findBestError,
             }),
@@ -312,7 +311,7 @@ describe('test-variants > saveErrorVariants', () => {
         saveErrorVariants: { dir: TEST_DIR },
         findBestError: { dontThrowIfError: true },
         iterationModes: [{ mode: 'backward' }],
-        log: logOptionsDisabled,
+        log: false,
       })
       assert.deepStrictEqual(result.bestError?.args, { a: undefined })
 
@@ -336,7 +335,7 @@ describe('test-variants > saveErrorVariants', () => {
         async () =>
           testFunc({ a: [1, 2] })({
             saveErrorVariants: { dir: TEST_DIR },
-            log: logOptionsDisabled,
+            log: false,
             abortSignal: abortController.signal,
           }),
         /aborted by user/,
@@ -362,7 +361,7 @@ describe('test-variants > saveErrorVariants', () => {
 
       await testFunc({ a: [1, 2] })({
         saveErrorVariants: { dir: TEST_DIR },
-        log: logOptionsDisabled,
+        log: false,
       })
 
       // Saved variant a=2 replayed first, then normal iteration runs a=1, a=2
@@ -387,7 +386,7 @@ describe('test-variants > saveErrorVariants', () => {
       await testFunc({ a: [1, 2] })({
         saveErrorVariants: { dir: TEST_DIR },
         limitTests: 0, // The replay is not counted
-        log: logOptionsDisabled,
+        log: false,
       })
 
       assert.deepStrictEqual(replayedSeeds, [2, 3, 1])
@@ -403,7 +402,7 @@ describe('test-variants > saveErrorVariants', () => {
       })({ a: [1, undefined, 2] })
       const options = {
         saveErrorVariants: { dir: TEST_DIR },
-        log: logOptionsDisabled,
+        log: false,
       }
 
       await assert.rejects(async () => run(options), /test error/)
@@ -430,7 +429,7 @@ describe('test-variants > saveErrorVariants', () => {
         findBestError: {
           equals: (x: ObjArg, y: ObjArg) => x.id === y.id,
         },
-        log: logOptionsDisabled,
+        log: false,
       })
 
       assert.deepStrictEqual(calls, [[1, 2]])
@@ -478,7 +477,7 @@ describe('test-variants > saveErrorVariants', () => {
 
       await testFunc(templates)({
         saveErrorVariants: { dir: TEST_DIR, extendTemplates: true },
-        log: logOptionsDisabled,
+        log: false,
       })
 
       // The replay runs a=3, then the iteration runs the extended template
@@ -513,10 +512,10 @@ describe('test-variants > saveErrorVariants', () => {
       await testFunc({ a: [1, 2] })({
         saveErrorVariants: { dir: TEST_DIR },
         log: {
-          ...logOptionsDisabled,
-          modeChange: true,
-          func: (_type, message) => {
-            events.push(message)
+          func: (type, message) => {
+            if (type === 'modeChange') {
+              events.push(message)
+            }
           },
         },
         limitTests: 4, // 2 + 2 = 4 tests after the replay
@@ -554,11 +553,10 @@ describe('test-variants > saveErrorVariants', () => {
       const result = await testFunc({ a: [1, 2] })({
         saveErrorVariants: { dir: TEST_DIR },
         log: {
-          ...logOptionsDisabled,
-          replay: true,
-          completed: true,
-          func: (_type, message) => {
-            messages.push(message)
+          func: (type, message) => {
+            if (type === 'replay' || type === 'completed') {
+              messages.push(message)
+            }
           },
         },
       })
@@ -567,6 +565,78 @@ describe('test-variants > saveErrorVariants', () => {
       assert.match(messages[1], /replay end, tests: 1 .* async: 20,/)
       assert.match(messages[2], /end, tests: 3 .* async: 50,/) // 20 + 10 + 20
       assert.strictEqual(result.iterations, 33) // 10 + 1 + 20 + 2
+    })
+
+    it('log: after the replay, the progress messages keep their interval, and start shows the memory of its moment', async () => {
+      await writeSavedVariants({ a: 1 }, { a: 2 }, { a: 3 })
+
+      let megabytes = 50
+      const rss = vi
+        .spyOn(process.memoryUsage, 'rss')
+        .mockImplementation(() => megabytes * 2 ** 20)
+      const clockInternal = new ClockMock()
+      const messages: string[] = []
+      await createTestVariants((_: { a: number }) => {
+        clockInternal.time.addValue(3000)
+        megabytes++
+      })({ a: [1, 2, 3] })({
+        saveErrorVariants: {
+          dir: TEST_DIR,
+          // Reading the files takes longer than the interval of the progress messages
+          jsonToArgs: args => {
+            clockInternal.time.addValue(2000)
+            megabytes++
+            return args
+          },
+        },
+        log: {
+          progress: 5000,
+          func: (_type, message) => {
+            messages.push(message)
+          },
+        },
+        clockInternal,
+      })
+      rss.mockRestore()
+
+      assert.deepStrictEqual(messages, [
+        '[test-variants] replay, files: 3/3, memory: 53MB',
+        '[test-variants] replay, tests: 2 (6.0s), maxTime: 3.0s, async: 0, memory: 55MB (+2.0MB)',
+        '[test-variants] replay end, tests: 3 (9.0s), maxTime: 3.0s, async: 0, memory: 56MB (+3.0MB)',
+        '[test-variants] start, memory: 56MB',
+        '[test-variants] mode[0]: forward',
+        '[test-variants] tests: 4 (18s), maxTime: 3.0s, async: 0, memory: 57MB (+2.0MB)',
+        '[test-variants] end, tests: 6 (24s), maxTime: 3.0s, async: 0, memory: 59MB (+9.0MB)',
+      ])
+    })
+
+    it('log.replay: false turns off all messages of the replay, also its progress messages', async () => {
+      // The templates do not have the value 5, so the last variant is skipped
+      await writeSavedVariants({ a: 1 }, { a: 2 }, { a: 5 })
+
+      const clockInternal = new ClockMock()
+      const types: string[] = []
+      await createTestVariants((_: { a: number }) => {
+        clockInternal.time.addValue(3000)
+      })({ a: [1, 2] })({
+        saveErrorVariants: { dir: TEST_DIR, attemptsPerVariant: 3 },
+        log: {
+          replay: false,
+          progress: 5000,
+          func: type => {
+            types.push(type)
+          },
+        },
+        clockInternal,
+      })
+
+      // The progress message is that of the run after the replay
+      assert.deepStrictEqual(types, [
+        'start',
+        'modeChange',
+        'progress',
+        'completed',
+      ])
     })
 
     it('gives the best error that the replay finds the same tests as onError', async () => {
@@ -582,7 +652,7 @@ describe('test-variants > saveErrorVariants', () => {
       const result = await testFunc({ a: [1, 2] })({
         saveErrorVariants: { dir: TEST_DIR, useToFindBestError: true },
         findBestError: { dontThrowIfError: true },
-        log: logOptionsDisabled,
+        log: false,
         onError: ({ tests }) => {
           errorTests.push(tests)
         },
@@ -606,7 +676,7 @@ describe('test-variants > saveErrorVariants', () => {
       })({
         saveErrorVariants: { dir: TEST_DIR, useToFindBestError: true },
         findBestError: { dontThrowIfError: true },
-        log: logOptionsDisabled,
+        log: false,
       })
 
       assert.deepStrictEqual(result.bestError?.args, { a: 2, b: 0 })
@@ -628,7 +698,7 @@ describe('test-variants > saveErrorVariants', () => {
         async () =>
           testFunc({ a: [2, 3] })({
             saveErrorVariants: { dir: TEST_DIR, extendTemplates: true },
-            log: logOptionsDisabled,
+            log: false,
           }),
         /replay error/,
       )
@@ -656,7 +726,7 @@ describe('test-variants > saveErrorVariants', () => {
         async () =>
           testFunc({ a: [1, 2] })({
             saveErrorVariants: { dir: TEST_DIR },
-            log: logOptionsDisabled,
+            log: false,
             clockInternal: clock,
           }),
         /replay error/,
@@ -678,7 +748,7 @@ describe('test-variants > saveErrorVariants', () => {
         async () =>
           testFunc({ a: [1, 2] })({
             saveErrorVariants: { dir: TEST_DIR },
-            log: logOptionsDisabled,
+            log: false,
             abortSignal: abortController.signal,
           }),
         /aborted by user/,
@@ -699,7 +769,7 @@ describe('test-variants > saveErrorVariants', () => {
         async () =>
           testFunc({ a: [1, 2] })({
             saveErrorVariants: { dir: TEST_DIR },
-            log: logOptionsDisabled,
+            log: false,
             abortSignal: abortController.signal,
             onModeChange: () => {
               modeChangeCount++
@@ -723,7 +793,7 @@ describe('test-variants > saveErrorVariants', () => {
         async () =>
           testFunc({ a: [1, 2] })({
             saveErrorVariants: { dir: TEST_DIR },
-            log: logOptionsDisabled,
+            log: false,
           }),
         /replay error/,
       )
@@ -747,7 +817,7 @@ describe('test-variants > saveErrorVariants', () => {
           dir: TEST_DIR,
           attemptsPerVariant: 3,
         },
-        log: logOptionsDisabled,
+        log: false,
       })
 
       // 3 replay attempts + 1 normal iteration = 4

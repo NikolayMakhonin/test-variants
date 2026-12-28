@@ -1,13 +1,9 @@
 import { type ClockMock, formatAny } from '@flemist/simple-utils'
-import type {
-  TestErrorEvent,
-  TestVariantsResult,
-  TestVariantsRunOptions,
-} from '../../types'
+import type { TestErrorEvent, TestVariantsResult } from '../../types'
 import { getParallelLimit } from '../helpers/getParallelLimit'
 import { isShallowEqual } from '../helpers/isShallowEqual'
 import type { RunModel } from '../RunModel'
-import type { TestArgs } from '../types'
+import type { RunOptions, TestArgs } from '../types'
 
 type VariantError = {
   /** The error of a failed test, or in place of it the error that a callback of the test throws */
@@ -20,18 +16,14 @@ type VariantError = {
 
 /** Checks that a run with errors throws the best of them, or returns it with dontThrowIfError */
 export class ErrorInvariant {
-  private readonly _runOptions: TestVariantsRunOptions<TestArgs>
+  private readonly _runOptions: RunOptions
   private readonly _runModel: RunModel
   private readonly _clock: ClockMock
   private readonly _isParallel: boolean
   /** The errors of all failed tests, in the order in which the run gets them */
   private readonly _variantErrors: VariantError[] = []
 
-  constructor(
-    runOptions: TestVariantsRunOptions<TestArgs>,
-    runModel: RunModel,
-    clock: ClockMock,
-  ) {
+  constructor(runOptions: RunOptions, runModel: RunModel, clock: ClockMock) {
     this._runOptions = runOptions
     this._runModel = runModel
     this._clock = clock

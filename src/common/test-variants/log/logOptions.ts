@@ -1,33 +1,12 @@
-import type {
-  TestVariantsLogFormat,
-  TestVariantsLogFunc,
-  TestVariantsLogOptions,
-  TestVariantsLogType,
-} from 'src/common/test-variants/types'
 import { formatAny, type RequiredNonNullable } from '@flemist/simple-utils'
+import type { TestVariantsLogOptions, TestVariantsLogType } from '../types'
 
-/** Default log function */
-const logFuncDefault: TestVariantsLogFunc = (
-  _type: TestVariantsLogType,
-  message: string,
-): void => {
-  console.log(message)
+/** The log options with a value for each of them */
+export type LogOptionsResolved = RequiredNonNullable<TestVariantsLogOptions> & {
+  progress: false | number
 }
 
-/** Default format function */
-const logFormatDefault: TestVariantsLogFormat = (obj: any): string => {
-  return formatAny(obj, {
-    pretty: true,
-    maxDepth: 20,
-    maxItems: 100,
-    maxStringLength: 5000,
-    dontExpandClassInstances: true,
-    dontExpandFunctions: true,
-  })
-}
-
-/** Default log options when logging is enabled */
-export const logOptionsDefault: RequiredNonNullable<TestVariantsLogOptions> = {
+const LOG_OPTIONS_DEFAULT: LogOptionsResolved = {
   replay: true,
   start: true,
   progress: 5000,
@@ -35,42 +14,59 @@ export const logOptionsDefault: RequiredNonNullable<TestVariantsLogOptions> = {
   error: true,
   modeChange: true,
   debug: false,
-  func: logFuncDefault,
-  format: logFormatDefault,
+  func: logToConsole,
+  format: formatLogValue,
 }
 
-/** Log options when logging is disabled */
-export const logOptionsDisabled: RequiredNonNullable<TestVariantsLogOptions> = {
+/** The options of a run without a log */
+const LOG_OPTIONS_OFF: LogOptionsResolved = {
+  ...LOG_OPTIONS_DEFAULT,
   replay: false,
   start: false,
   progress: false,
   completed: false,
   error: false,
   modeChange: false,
-  debug: false,
-  func: logFuncDefault,
-  format: logFormatDefault,
 }
 
-/** Resolve log options from various input formats */
+/** Resolves the option `log` of a run. Each value that it leaves out gets its default */
+// eslint-disable-next-line complexity -- Most of it is the choice between a value and its default, once for each option
 export function resolveLogOptions(
-  logRaw: boolean | TestVariantsLogOptions | null | undefined,
-): RequiredNonNullable<TestVariantsLogOptions> {
-  if (logRaw === false) {
-    return logOptionsDisabled
+  options: null | undefined | boolean | TestVariantsLogOptions,
+): LogOptionsResolved {
+  if (options === false) {
+    return LOG_OPTIONS_OFF
   }
-  if (logRaw === true || !logRaw) {
-    return logOptionsDefault
+  if (options == null || options === true) {
+    return LOG_OPTIONS_DEFAULT
   }
   return {
-    replay: logRaw.replay ?? logOptionsDefault.replay,
-    start: logRaw.start ?? logOptionsDefault.start,
-    progress: logRaw.progress ?? logOptionsDefault.progress,
-    completed: logRaw.completed ?? logOptionsDefault.completed,
-    error: logRaw.error ?? logOptionsDefault.error,
-    modeChange: logRaw.modeChange ?? logOptionsDefault.modeChange,
-    debug: logRaw.debug ?? logOptionsDefault.debug,
-    func: logRaw.func ?? logOptionsDefault.func,
-    format: logRaw.format ?? logOptionsDefault.format,
+    replay: options.replay ?? LOG_OPTIONS_DEFAULT.replay,
+    start: options.start ?? LOG_OPTIONS_DEFAULT.start,
+    progress:
+      options.progress == null || options.progress === true
+        ? LOG_OPTIONS_DEFAULT.progress
+        : options.progress,
+    completed: options.completed ?? LOG_OPTIONS_DEFAULT.completed,
+    error: options.error ?? LOG_OPTIONS_DEFAULT.error,
+    modeChange: options.modeChange ?? LOG_OPTIONS_DEFAULT.modeChange,
+    debug: options.debug ?? LOG_OPTIONS_DEFAULT.debug,
+    func: options.func ?? LOG_OPTIONS_DEFAULT.func,
+    format: options.format ?? LOG_OPTIONS_DEFAULT.format,
   }
+}
+
+function logToConsole(_type: TestVariantsLogType, message: string): void {
+  console.log(message)
+}
+
+function formatLogValue(value: unknown): string {
+  return formatAny(value, {
+    pretty: true,
+    maxDepth: 20,
+    maxItems: 100,
+    maxStringLength: 5000,
+    dontExpandClassInstances: true,
+    dontExpandFunctions: true,
+  })
 }

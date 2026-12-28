@@ -114,14 +114,15 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   /**
    * Searches for the best error instead of ending at the first one. The best error is that of the failing variant that
    * comes first in the order of the mode `forward`. If the templates list their simplest values first, this variant is
-   * the easiest one to debug. After each error, the run goes on only with the variants before the failed one
+   * the easiest one to debug. After each error, the run goes on only with the variants before the failed one. With true,
+   * the options of the search have their defaults
    */
-  findBestError?: null | FindBestErrorOptions
+  findBestError?: null | boolean | FindBestErrorOptions
   /**
    * Saves the variant of an error into a file, and tests all saved variants at the start of each later run. Works only
    * in Node.js. In a browser, this option does nothing
    */
-  saveErrorVariants?: null | SaveErrorVariantsOptions<Args, SavedArgs>
+  saveErrorVariants?: null | false | SaveErrorVariantsOptions<Args, SavedArgs>
   /**
    * Runs a `debugger` statement after an error, at which an attached debugger stops. If you stay there for more than 50
    * ms, the run repeats the variant, up to 5 times, so that you can step through its test. Default: true
@@ -371,15 +372,18 @@ export type ModeChangeEvent = {
 
 /** Which messages the run writes into the log, and how */
 export type TestVariantsLogOptions = {
-  /** The start and the end of the tests of saved variants, and each file whose variant is skipped. Default: true */
+  /**
+   * The start and the end of the tests of saved variants, and each file whose variant is skipped. With false, `progress`
+   * writes nothing during these tests either. Default: true
+   */
   replay?: null | boolean
   /** The start of the run. Default: true */
   start?: null | boolean
   /**
-   * How many tests have run, and how long they have taken, each time after this many milliseconds. false and 0 turn
-   * these messages off. Default: 5000
+   * How many tests have run, and how long they have taken, each time after this many milliseconds. true means 5000, and
+   * false and 0 turn these messages off. Default: 5000
    */
-  progress?: null | false | number
+  progress?: null | boolean | number
   /** The end of the run, unless an error or an abort has ended it. Default: true */
   completed?: null | boolean
   /**

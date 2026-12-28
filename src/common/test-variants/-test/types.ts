@@ -1,7 +1,18 @@
-import type { TestVariantsLogOptions } from '../types'
+import type {
+  FindBestErrorOptions,
+  TestVariantsLogOptions,
+  TestVariantsRunOptions,
+} from '../types'
 
-/** What the log of a run shows */
-export type LogOptions = Omit<TestVariantsLogOptions, 'func' | 'format'>
+/** What the log of a run shows. The generators never give true for progress, which means its default */
+export type LogOptions = Omit<TestVariantsLogOptions, 'func' | 'format'> & {
+  progress?: null | false | number
+}
+
+/** The options of a run. The generators never give a boolean for findBestError, but the options that it stands for */
+export type RunOptions = TestVariantsRunOptions<TestArgs> & {
+  findBestError?: null | FindBestErrorOptions
+}
 
 export type ObjectValue = {
   value: number

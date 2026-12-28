@@ -1,9 +1,5 @@
-import {
-  isPromiseLike,
-  type PromiseOrValue,
-  type RequiredNonNullable,
-} from '@flemist/simple-utils'
-import type { TestVariantsLogOptions } from '../types'
+import { isPromiseLike, type PromiseOrValue } from '@flemist/simple-utils'
+import type { LogOptionsResolved } from '../log/logOptions'
 
 /**
  * Calls the callback with the event. An error of the callback goes on to the caller, as in a plain call,
@@ -13,7 +9,7 @@ export function callWithErrorLog<CallbackEvent>(
   callbackName: string,
   callback: (event: CallbackEvent) => PromiseOrValue<void>,
   event: CallbackEvent,
-  logOptions: RequiredNonNullable<TestVariantsLogOptions>,
+  logOptions: LogOptionsResolved,
 ): PromiseOrValue<void> {
   let promiseOrVoid: PromiseOrValue<void>
   try {
@@ -33,7 +29,7 @@ function throwWithLog(
   callbackName: string,
   event: unknown,
   error: unknown,
-  logOptions: RequiredNonNullable<TestVariantsLogOptions>,
+  logOptions: LogOptionsResolved,
 ): never {
   if (logOptions.error) {
     logOptions.func(

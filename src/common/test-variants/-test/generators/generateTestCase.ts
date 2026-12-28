@@ -1,12 +1,11 @@
 import { Random } from '@flemist/simple-utils'
-import type { TestVariantsRunOptions } from '../../types'
 import { getVariants, type Variant } from '../helpers/getVariants'
 import { isLogEnabled } from '../helpers/log'
 import type {
   LogOptions,
+  RunOptions,
   StressTestArgs,
   Template,
-  TestArgs,
   TestStep,
 } from '../types'
 import { type AbortMoment, generateAbortMoment } from './generateAbortMoment'
@@ -48,7 +47,7 @@ export type TestCase = {
   /** Which call of onModeChange throws, by its index, or null when none does */
   modeChangeErrorIndex: number | null
   callbackTypes: CallbackTypes
-  runOptions: TestVariantsRunOptions<TestArgs>
+  runOptions: RunOptions
   logOptions: LogOptions
 }
 

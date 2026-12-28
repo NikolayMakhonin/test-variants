@@ -61,6 +61,23 @@ describe('README comprehensive', () => {
     expect(calls).toContainEqual({ a: 2, b: 'y', c: false })
   })
 
+  it('options: nothing, null, and an empty object mean the defaults', async () => {
+    const consoleLog = vi.spyOn(console, 'log').mockReturnValue(undefined)
+    const calls: number[] = []
+    const run = createTestVariants(({ a }: { a: number }) => {
+      calls.push(a)
+    })({ a: [1, 2] })
+
+    for (const options of [undefined, null, {}]) {
+      await run(options)
+      expect(calls.splice(0)).toEqual([1, 2])
+      // The start, the mode, and the end
+      expect(consoleLog).toHaveBeenCalledTimes(3)
+      consoleLog.mockClear()
+    }
+    consoleLog.mockRestore()
+  })
+
   it('dynamic templates: values depend on previously assigned parameters', async () => {
     const calls: { a: number; b: number; c: number }[] = []
 
@@ -365,6 +382,38 @@ describe('README comprehensive', () => {
       'progress',
       'completed',
     ])
+  })
+
+  it('log.progress: true means a message every 5000 ms, like the default, and false and 0 mean none', async () => {
+    async function getTestsAtMessages(
+      progress: TestVariantsLogOptions['progress'],
+    ): Promise<number[]> {
+      const clockInternal = new ClockMock()
+      const testsAtMessages: number[] = []
+      let tests = 0
+      await createTestVariants(() => {
+        tests++
+        clockInternal.time.addValue(1000)
+      })({ a: Array.from({ length: 12 }, (_, i) => i) })({
+        log: {
+          progress,
+          func: type => {
+            if (type === 'progress') {
+              testsAtMessages.push(tests)
+            }
+          },
+        },
+        clockInternal,
+      })
+      return testsAtMessages
+    }
+
+    for (const progress of [true, null, undefined, 5000]) {
+      expect(await getTestsAtMessages(progress)).toEqual([5, 10])
+    }
+    for (const progress of [false, 0]) {
+      expect(await getTestsAtMessages(progress)).toEqual([])
+    }
   })
 
   it('log.error: an error of the test and an error of a callback are both logged', async () => {
@@ -1071,6 +1120,30 @@ describe('README comprehensive', () => {
 
     // Stopped at error, didn't continue
     expect(calls).toEqual([1, 2])
+  })
+
+  it('findBestError: true searches with the defaults of its options, and false does not search', async () => {
+    async function getCalls(
+      findBestError: TestVariantsRunOptions['findBestError'],
+    ): Promise<number[]> {
+      const calls: number[] = []
+      const run = createTestVariants(({ a }: { a: number }) => {
+        calls.push(a)
+        if (a >= 2) throw new Error(`error at ${a}`)
+      })({ a: [1, 2, 3] })
+      await expect(
+        run({
+          log: false,
+          iterationModes: [{ mode: 'backward' }],
+          findBestError,
+        }),
+      ).rejects.toThrow(`error at ${findBestError ? 2 : 3}`)
+      return calls
+    }
+
+    expect(await getCalls({})).toEqual([3, 2, 1])
+    expect(await getCalls(true)).toEqual([3, 2, 1])
+    expect(await getCalls(false)).toEqual([3])
   })
 
   it('findBestError.equals: uses custom equality for finding error variant indexes', async () => {

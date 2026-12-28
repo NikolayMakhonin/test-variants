@@ -9,31 +9,19 @@ import type { VariantsIterator } from './iterator/types'
 import { createRunResult } from './run/createRunResult'
 import type { RunState } from './run/createRunState'
 import { handleModeChange } from './run/handleModeChange'
-import { resolveRunOptions } from './run/resolveRunOptions'
+import type { RunOptionsResolved } from './run/resolveRunOptions'
 import type { RunContext } from './run/RunContext'
 import { runIterationLoop } from './run/runIterationLoop'
 import { logStart, logCompleted, logModeChange } from './run/runLogger'
-import type {
-  CreateSaveErrorVariantsStore,
-  TestVariantsTestRun,
-} from './run/types'
-import type {
-  TestVariantsResult,
-  TestVariantsRunOptions,
-  TestVariantsTestOptions,
-} from './types'
+import type { TestVariantsTestRun } from './run/types'
+import type { TestVariantsResult, TestVariantsTestOptions } from './types'
 
-export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
+export async function testVariantsRun<Args extends Obj>(
   testRun: TestVariantsTestRun<Args>,
   variantsIterator: VariantsIterator<Args>,
   state: RunState,
-  createSaveErrorVariantsStore: CreateSaveErrorVariantsStore | null,
-  options?: null | TestVariantsRunOptions<Args, SavedArgs>,
+  options: RunOptionsResolved<Args>,
 ): Promise<TestVariantsResult<Args>> {
-  const optionsResolved = resolveRunOptions(
-    options,
-    createSaveErrorVariantsStore,
-  )
   const {
     store,
     logOptions,
@@ -43,7 +31,7 @@ export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
     clock,
     clockInternal,
     parallel,
-  } = optionsResolved
+  } = options
 
   const abortController = new AbortControllerFast()
 
@@ -53,7 +41,7 @@ export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
   }
 
   const runContext: RunContext<Args> = {
-    options: optionsResolved,
+    options,
     testRun,
     variantsIterator,
     testOptions,
@@ -81,7 +69,7 @@ export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
       })
     }
 
-    logStart(logOptions, state.startMemory)
+    logStart(logOptions)
     abortController.signal.throwIfAborted()
 
     const modeChangeResult = handleModeChange(runContext)

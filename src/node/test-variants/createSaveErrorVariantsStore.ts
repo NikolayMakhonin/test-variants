@@ -17,7 +17,7 @@ import {
 } from './saveErrorVariants'
 import { getMemoryUsage } from 'src/common/test-variants/log/getMemoryUsage'
 import {
-  formatBytes,
+  formatMemory,
   formatTestStats,
 } from 'src/common/test-variants/log/format'
 
@@ -116,11 +116,10 @@ class SaveErrorVariantsStoreNode<
     const startMemory = getMemoryUsage()
 
     if (logReplay) {
-      let startMsg = `[test-variants] replay, files: ${filesArgs.length}/${files.length}`
-      if (startMemory != null) {
-        startMsg += `, memory: ${formatBytes(startMemory)}`
-      }
-      logOptions.func('replay', startMsg)
+      logOptions.func(
+        'replay',
+        `[test-variants] replay, files: ${filesArgs.length}/${files.length}${formatMemory(startMemory)}`,
+      )
     }
 
     function compareArgs(a: ArgsWithSeed<Args>, b: ArgsWithSeed<Args>): number {
@@ -133,8 +132,9 @@ class SaveErrorVariantsStoreNode<
     // specified in the file name.
     filesArgs.sort(compareArgs)
 
-    let timePrevProgress = timeStart
-    let prevProgressMemory = startMemory
+    // The interval of the progress messages begins here, because reading the files can take longer than it
+    state.timePrevLog = timeStart
+    state.prevLogMemory = startMemory
 
     for (
       let argsIndex = 0, len = filesArgs.length;
@@ -147,23 +147,20 @@ class SaveErrorVariantsStoreNode<
 
         if (progressInterval) {
           const time = clockInternal.time.value()
-          if (time - timePrevProgress >= progressInterval) {
-            timePrevProgress = time
-            const elapsed = time - timeStart
+          if (time - state.timePrevLog >= progressInterval) {
+            state.timePrevLog = time
             const stats = formatTestStats(
               state.tests - startTests,
-              elapsed,
+              time - timeStart,
               state.maxTestDuration,
               state.iterationsAsync - startIterationsAsync,
-              prevProgressMemory,
             )
-            if (stats.memory != null) {
-              prevProgressMemory = stats.memory
-            }
+            const memory = getMemoryUsage()
             logOptions.func(
               'progress',
-              `[test-variants] replay, ${stats.message}`,
+              `[test-variants] replay, ${stats}${formatMemory(memory, state.prevLogMemory)}`,
             )
+            state.prevLogMemory = memory ?? state.prevLogMemory
           }
         }
 
@@ -193,15 +190,14 @@ class SaveErrorVariantsStoreNode<
     }
 
     if (logReplay) {
-      const elapsed = clockInternal.time.value() - timeStart
       const stats = formatTestStats(
         state.tests - startTests,
-        elapsed,
+        clockInternal.time.value() - timeStart,
         state.maxTestDuration,
         state.iterationsAsync - startIterationsAsync,
-        startMemory,
       )
-      logOptions.func('replay', `[test-variants] replay end, ${stats.message}`)
+      const memory = formatMemory(getMemoryUsage(), startMemory)
+      logOptions.func('replay', `[test-variants] replay end, ${stats}${memory}`)
     }
   }
 }

@@ -1,12 +1,8 @@
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
 import { type ClockMock, formatAny, TimeoutError } from '@flemist/simple-utils'
-import type {
-  TestStartEvent,
-  TestVariantsRunOptions,
-  TestVariantsTestOptions,
-} from '../../types'
+import type { TestStartEvent, TestVariantsTestOptions } from '../../types'
 import { TIMEOUT_DELAY_MAX } from '../constants'
-import type { TestArgs } from '../types'
+import type { RunOptions, TestArgs } from '../types'
 
 type TestCall = {
   abortSignal: IAbortSignalFast
@@ -28,12 +24,12 @@ type TestEnd = {
  * than its timeout, and at the latest at the end of the run
  */
 export class CallOptionsInvariant {
-  private readonly _runOptions: TestVariantsRunOptions<TestArgs>
+  private readonly _runOptions: RunOptions
   private readonly _clock: ClockMock
   /** What each test has got, by the index of the test */
   private readonly _calls = new Map<number, TestCall>()
 
-  constructor(runOptions: TestVariantsRunOptions<TestArgs>, clock: ClockMock) {
+  constructor(runOptions: RunOptions, clock: ClockMock) {
     this._runOptions = runOptions
     this._clock = clock
   }

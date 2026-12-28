@@ -1,21 +1,15 @@
-import type { RequiredNonNullable } from '@flemist/simple-utils'
-import { formatBytes, formatModeConfig, formatTestStats } from '../log/format'
-import type { TestVariantsLogOptions } from '../types'
+import { formatMemory, formatModeConfig, formatTestStats } from '../log/format'
+import { getMemoryUsage } from '../log/getMemoryUsage'
+import type { LogOptionsResolved } from '../log/logOptions'
 import type { RunContext } from './RunContext'
 
-export function logStart(
-  logOptions: RequiredNonNullable<TestVariantsLogOptions>,
-  startMemory: number | null,
-): void {
+export function logStart(logOptions: LogOptionsResolved): void {
   if (!logOptions.start) {
     return
   }
 
-  let msg = `[test-variants] start`
-  if (startMemory != null) {
-    msg += `, memory: ${formatBytes(startMemory)}`
-  }
-  logOptions.func('start', msg)
+  const memory = formatMemory(getMemoryUsage())
+  logOptions.func('start', `[test-variants] start${memory}`)
 }
 
 export function logCompleted(runContext: RunContext<any>): void {
@@ -26,15 +20,14 @@ export function logCompleted(runContext: RunContext<any>): void {
     return
   }
 
-  const totalElapsed = clockInternal.time.value() - state.timeStart
   const stats = formatTestStats(
     state.tests,
-    totalElapsed,
+    clockInternal.time.value() - state.timeStart,
     state.maxTestDuration,
     state.iterationsAsync,
-    state.startMemory,
   )
-  logOptions.func('completed', `[test-variants] end, ${stats.message}`)
+  const memory = formatMemory(getMemoryUsage(), state.startMemory)
+  logOptions.func('completed', `[test-variants] end, ${stats}${memory}`)
 }
 
 /** Log pending mode change and clear it */
@@ -135,20 +128,20 @@ export function logProgress(runContext: RunContext<any>): boolean {
   // Log pending mode change together with progress
   logModeChange(runContext)
 
-  const totalElapsed = time - state.timeStart
   // let msg = `[test-variants] ${formatVariantProgress(runContext)}`
   const stats = formatTestStats(
     state.tests,
-    totalElapsed,
+    time - state.timeStart,
     state.maxTestDuration,
     state.iterationsAsync,
-    state.prevLogMemory,
   )
-  if (stats.memory != null) {
-    state.prevLogMemory = stats.memory
-  }
-
-  logOptions.func('progress', `[test-variants] ${stats.message}`)
+  const memory = getMemoryUsage()
+  logOptions.func(
+    'progress',
+    `[test-variants] ${stats}${formatMemory(memory, state.prevLogMemory)}`,
+  )
+  // A reading of the memory can fail. The next message then shows the change since the last reading that did not
+  state.prevLogMemory = memory ?? state.prevLogMemory
   state.timePrevLog = time
 
   return true

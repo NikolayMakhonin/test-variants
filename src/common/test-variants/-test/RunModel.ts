@@ -8,13 +8,12 @@ import type {
   ForwardModeConfig,
   ModeChangeEvent,
   ModeConfig,
-  TestVariantsRunOptions,
 } from '../types'
 import { getParallelLimit } from './helpers/getParallelLimit'
 import type { Variant } from './helpers/getVariants'
 import { isShallowEqual } from './helpers/isShallowEqual'
 import { isLogEnabled, log } from './helpers/log'
-import type { TestArgs } from './types'
+import type { RunOptions, TestArgs } from './types'
 
 // More steps than any right run takes. The longest one that the generators can make has 19558: a sequential mode makes
 // one test in each turn, and between its 326 turns, two random modes make 28 tests each
@@ -26,7 +25,7 @@ const MODES_DEFAULT: readonly ModeConfig[] = [{ mode: 'forward' }]
 export type RunModelOptions = {
   /** All variants of the template, in the order of the mode forward */
   variants: readonly Variant[]
-  runOptions: TestVariantsRunOptions<TestArgs>
+  runOptions: RunOptions
   /** Whether the async tests take time */
   withDelay: boolean
   /** The clock of the run and of its tests */
@@ -34,7 +33,7 @@ export type RunModelOptions = {
 }
 
 /** The limits that a run and a mode have in common */
-type Limits = Pick<TestVariantsRunOptions, 'limitTests' | 'limitTime'>
+type Limits = Pick<RunOptions, 'limitTests' | 'limitTime'>
 
 type ModeState = {
   config: ModeConfig
