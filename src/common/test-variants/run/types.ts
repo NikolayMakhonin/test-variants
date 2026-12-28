@@ -1,6 +1,6 @@
 import type { IClock, Obj, PromiseOrValue } from '@flemist/simple-utils'
 import type { VariantsIterator } from '../iterator/VariantsIterator'
-import type { LogOptionsResolved } from '../log/logOptions'
+import type { RunLogger } from '../log/RunLogger'
 import type {
   ArgsWithSeed,
   SaveErrorVariantsOptions,
@@ -46,10 +46,9 @@ export type SaveErrorVariantsStoreReplayOptions<Args extends Obj> = {
   testOptions: TestVariantsTestOptions
   /** Whether findBestError is enabled */
   findBestErrorEnabled?: null | boolean
-  /** The state of the run, in which the replay counts its tests and notes its last progress message */
+  /** The state of the run, in which the replay counts its tests */
   state: RunState
-  /** Resolved logging options */
-  logOptions: LogOptionsResolved
+  runLogger: RunLogger
 }
 
 /** Creates the store for the option saveErrorVariants of a run */

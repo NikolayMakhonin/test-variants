@@ -414,8 +414,8 @@ export type TestVariantsLogOptions = {
    */
   error?: null | boolean
   /**
-   * The mode and its options. The first mode is written at once. Later, the mode is written only together with a
-   * message of `progress`, if it has changed since the last one. Default: true
+   * The mode and its options. The first mode is written at once. Later, a mode is written only together with a message
+   * of `progress`, and only if the last written mode is another one. Default: true
    */
   modeChange?: null | boolean
   /** Messages that serve only to debug this library. Default: false */

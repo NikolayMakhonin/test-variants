@@ -3,23 +3,19 @@ import type { ModeChangeEvent } from '../types'
 import { callWithErrorLog } from './callWithErrorLog'
 import type { RunContext } from './RunContext'
 
-/** Calls onModeChange with the current mode of the iterator, and leaves the event for the log */
+/** Calls onModeChange with the mode that has the turn */
 export function handleModeChange(
   runContext: RunContext<any>,
 ): PromiseOrValue<void> {
   const { options, variantsIterator, state } = runContext
-  const { mode, modeIndex } = variantsIterator
-
-  const event: ModeChangeEvent = {
-    mode,
-    modeIndex,
-    // The iterator counts neither the replayed variants nor the repeats in the debugger
-    tests: state.tests,
-  }
-  state.pendingModeChange = event
-
   const { onModeChange, logOptions } = options
   if (onModeChange) {
+    const event: ModeChangeEvent = {
+      mode: variantsIterator.mode,
+      modeIndex: variantsIterator.modeIndex,
+      // The iterator counts neither the replayed variants nor the repeats in the debugger
+      tests: state.tests,
+    }
     return callWithErrorLog('onModeChange', onModeChange, event, logOptions)
   }
 }

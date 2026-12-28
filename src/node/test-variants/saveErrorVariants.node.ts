@@ -588,7 +588,7 @@ describe('test-variants > saveErrorVariants', () => {
       assert.strictEqual(result.iterations, 33) // 10 + 1 + 20 + 2
     })
 
-    it('log: after the replay, the progress messages keep their interval, and start shows the memory of its moment', async () => {
+    it('log: also the replay counts its time and memory from the start of the run, and the interval of progress begins again after it', async () => {
       await writeSavedVariants({ a: 1 }, { a: 2 }, { a: 3 })
 
       let megabytes = 50
@@ -622,11 +622,11 @@ describe('test-variants > saveErrorVariants', () => {
 
       assert.deepStrictEqual(messages, [
         '[test-variants] replay, files: 3/3, memory: 53MB',
-        '[test-variants] replay, tests: 2 (6.0s), maxTime: 3.0s, async: 0, memory: 55MB (+2.0MB)',
-        '[test-variants] replay end, tests: 3 (9.0s), maxTime: 3.0s, async: 0, memory: 56MB (+3.0MB)',
+        '[test-variants] replay, tests: 2 (12s), maxTime: 3.0s, async: 0, memory: 55MB (+2.0MB)',
+        '[test-variants] replay end, tests: 3 (15s), maxTime: 3.0s, async: 0, memory: 56MB (+6.0MB)',
         '[test-variants] start, memory: 56MB',
         '[test-variants] mode[0]: forward',
-        '[test-variants] tests: 4 (18s), maxTime: 3.0s, async: 0, memory: 57MB (+2.0MB)',
+        '[test-variants] tests: 5 (21s), maxTime: 3.0s, async: 0, memory: 58MB (+2.0MB)',
         '[test-variants] end, tests: 6 (24s), maxTime: 3.0s, async: 0, memory: 59MB (+9.0MB)',
       ])
     })
@@ -639,7 +639,7 @@ describe('test-variants > saveErrorVariants', () => {
       const types: string[] = []
       await createTestVariants((_: { a: number }) => {
         clockInternal.time.addValue(3000)
-      })({ a: [1, 2] })({
+      })({ a: [1, 2, 3] })({
         saveErrorVariants: { dir: TEST_DIR, attemptsPerVariant: 3 },
         log: {
           replay: false,

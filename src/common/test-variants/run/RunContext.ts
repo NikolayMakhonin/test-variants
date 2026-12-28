@@ -1,6 +1,7 @@
 import type { IAbortControllerFast } from '@flemist/abort-controller-fast'
 import type { IPool, Obj } from '@flemist/simple-utils'
 import type { VariantsIterator } from '../iterator/VariantsIterator'
+import type { RunLogger } from '../log/RunLogger'
 import type { TestVariantsTestOptions } from '../types'
 import type { RunState } from './createRunState'
 import type { RunOptionsResolved } from './resolveRunOptions'
@@ -16,4 +17,5 @@ export type RunContext<Args extends Obj> = {
   abortController: IAbortControllerFast
   pool: IPool | null
   state: RunState
+  runLogger: RunLogger
 }

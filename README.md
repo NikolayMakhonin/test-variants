@@ -368,12 +368,12 @@ The internal implementation operates in a faster synchronous mode (without await
 [test-variants] replay end, tests: 50 (6.5s), maxTime: 0.14s, async: 0, memory: 148MB (+8.8MB)
 [test-variants] start, memory: 148MB
 [test-variants] mode[0]: random, limitTests=60
-[test-variants] tests: 68 (10s), maxTime: 0.30s, async: 6, memory: 148MB (+0.0MB)
-[test-variants] tests: 93 (15s), maxTime: 0.30s, async: 14, memory: 148MB (+0.0MB)
+[test-variants] tests: 68 (12s), maxTime: 0.30s, async: 6, memory: 148MB (+0.0MB)
+[test-variants] tests: 93 (17s), maxTime: 0.30s, async: 14, memory: 148MB (+0.0MB)
 [test-variants] mode[1]: backward, cycles=3
-[test-variants] tests: 117 (20s), maxTime: 0.30s, async: 21, memory: 139MB (-8.8MB)
+[test-variants] tests: 117 (22s), maxTime: 0.30s, async: 21, memory: 139MB (-8.8MB)
 [test-variants] mode[2]: forward, attemptsPerVariant=2, limitTime=1.5m
-[test-variants] tests: 143 (25s), maxTime: 0.30s, async: 28, memory: 139MB (+0.0MB)
+[test-variants] tests: 143 (27s), maxTime: 0.30s, async: 28, memory: 139MB (+0.0MB)
 ...
 [test-variants] end, tests: 270 (53s), maxTime: 0.30s, async: 66, memory: 139MB (+0.0MB)
 ```

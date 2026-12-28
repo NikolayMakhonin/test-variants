@@ -20,11 +20,6 @@ import {
   readErrorVariantFiles,
   saveErrorVariantFile,
 } from './saveErrorVariants'
-import { getMemoryUsage } from 'src/common/test-variants/log/getMemoryUsage'
-import {
-  formatMemory,
-  formatTestStats,
-} from 'src/common/test-variants/log/format'
 
 /** Node.js implementation of SaveErrorVariantsStore using file system */
 class SaveErrorVariantsStoreNode<
@@ -32,7 +27,6 @@ class SaveErrorVariantsStoreNode<
   SavedArgs = Args,
 > implements SaveErrorVariantsStore<Args> {
   private readonly options: SaveErrorVariantsOptions<Args, SavedArgs>
-  private readonly clockInternal: IClock
   private readonly filePath: string
 
   constructor(
@@ -40,7 +34,6 @@ class SaveErrorVariantsStoreNode<
     clockInternal: IClock,
   ) {
     this.options = options
-    this.clockInternal = clockInternal
     const sessionDate = new Date(clockInternal.date.value())
     this.filePath = path.resolve(
       options.dir,
@@ -66,9 +59,8 @@ class SaveErrorVariantsStoreNode<
       testOptions,
       findBestErrorEnabled,
       state,
-      logOptions,
+      runLogger,
     } = options
-    const { clockInternal } = this
     const useToFindBestError = this.options.useToFindBestError
     const extendTemplates = this.options.extendTemplates ?? false
     const attemptsPerVariant = this.options.attemptsPerVariant ?? 1
@@ -105,11 +97,8 @@ class SaveErrorVariantsStoreNode<
     for (let i = 0, len = files.length; i < len; i++) {
       if (getIndexes(variants[i]) != null) {
         filesArgs.push(variants[i])
-      } else if (logOptions.replay) {
-        logOptions.func(
-          'replay',
-          `[test-variants] replay skipped, args not in template; file: ${files[i]}`,
-        )
+      } else {
+        runLogger.logReplaySkipped(files[i])
       }
     }
 
@@ -117,19 +106,7 @@ class SaveErrorVariantsStoreNode<
       return
     }
 
-    const logReplay = logOptions.replay
-    const progressInterval = logOptions.replay && logOptions.progress
-    const timeStart = clockInternal.time.value()
-    const startTests = state.tests
-    const startIterationsAsync = state.iterationsAsync
-    const startMemory = getMemoryUsage()
-
-    if (logReplay) {
-      logOptions.func(
-        'replay',
-        `[test-variants] replay, files: ${filesArgs.length}/${files.length}${formatMemory(startMemory)}`,
-      )
-    }
+    runLogger.logReplayStart(filesArgs.length, files.length)
 
     function compareArgs(a: ArgsWithSeed<Args>, b: ArgsWithSeed<Args>): number {
       return compareJsonLike(getIndexes(a), getIndexes(b))
@@ -141,10 +118,6 @@ class SaveErrorVariantsStoreNode<
     // specified in the file name.
     filesArgs.sort(compareArgs)
 
-    // The interval of the progress messages begins here, because reading the files can take longer than it
-    state.timePrevLog = timeStart
-    state.prevLogMemory = startMemory
-
     for (
       let argsIndex = 0, len = filesArgs.length;
       argsIndex < len;
@@ -153,25 +126,7 @@ class SaveErrorVariantsStoreNode<
       const args = filesArgs[argsIndex]
       for (let retry = 0; retry < attemptsPerVariant; retry++) {
         testOptions.abortSignal.throwIfAborted()
-
-        if (progressInterval) {
-          const time = clockInternal.time.value()
-          if (time - state.timePrevLog >= progressInterval) {
-            state.timePrevLog = time
-            const stats = formatTestStats(
-              state.tests - startTests,
-              time - timeStart,
-              state.maxTestDuration,
-              state.iterationsAsync - startIterationsAsync,
-            )
-            const memory = getMemoryUsage()
-            logOptions.func(
-              'progress',
-              `[test-variants] replay, ${stats}${formatMemory(memory, state.prevLogMemory)}`,
-            )
-            state.prevLogMemory = memory ?? state.prevLogMemory
-          }
-        }
+        runLogger.logReplayProgress()
 
         const tests = state.tests
         state.tests++
@@ -194,16 +149,7 @@ class SaveErrorVariantsStoreNode<
       }
     }
 
-    if (logReplay) {
-      const stats = formatTestStats(
-        state.tests - startTests,
-        clockInternal.time.value() - timeStart,
-        state.maxTestDuration,
-        state.iterationsAsync - startIterationsAsync,
-      )
-      const memory = formatMemory(getMemoryUsage(), startMemory)
-      logOptions.func('replay', `[test-variants] replay end, ${stats}${memory}`)
-    }
+    runLogger.logReplayEnd()
   }
 }
 

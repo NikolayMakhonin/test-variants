@@ -6,13 +6,13 @@ import {
   waitMicrotasks,
 } from '@flemist/simple-utils'
 import type { VariantsIterator } from './iterator/VariantsIterator'
+import { RunLogger } from './log/RunLogger'
 import { createRunResult } from './run/createRunResult'
 import type { RunState } from './run/createRunState'
 import { handleModeChange } from './run/handleModeChange'
 import type { RunOptionsResolved } from './run/resolveRunOptions'
 import type { RunContext } from './run/RunContext'
 import { runIterationLoop } from './run/runIterationLoop'
-import { logStart, logCompleted, logModeChange } from './run/runLogger'
 import type { TestVariantsTestRun } from './run/types'
 import type { TestVariantsResult, TestVariantsTestOptions } from './types'
 
@@ -29,9 +29,16 @@ export async function testVariantsRun<Args extends Obj>(
     findBestError,
     dontThrowIfError,
     clock,
+    clockInternal,
     parallel,
   } = options
 
+  const runLogger = new RunLogger(
+    logOptions,
+    clockInternal.time,
+    state,
+    variantsIterator,
+  )
   const abortController = new AbortControllerFast()
 
   const testOptions: TestVariantsTestOptions = {
@@ -47,6 +54,7 @@ export async function testVariantsRun<Args extends Obj>(
     abortController,
     pool: parallel <= 1 ? null : new Pool(parallel),
     state,
+    runLogger,
   }
 
   // The loop reads aborted twice per variant. With a signal of combineAbortSignals,
@@ -63,18 +71,18 @@ export async function testVariantsRun<Args extends Obj>(
         testOptions,
         findBestErrorEnabled: !!findBestError,
         state,
-        logOptions,
+        runLogger,
       })
     }
 
-    logStart(logOptions)
+    runLogger.logStart()
     abortController.signal.throwIfAborted()
 
     const modeChangeResult = handleModeChange(runContext)
     if (isPromiseLike(modeChangeResult)) {
       await modeChangeResult
     }
-    logModeChange(runContext)
+    runLogger.logMode()
 
     await runIterationLoop(runContext)
     abortController.signal.throwIfAborted()
@@ -84,7 +92,7 @@ export async function testVariantsRun<Args extends Obj>(
     abortController.abort(new AbortError('[test-variants] the run has ended'))
   }
 
-  logCompleted(runContext)
+  runLogger.logEnd()
   // This wait ends in a later macrotask, so timers and other events can run before it ends. Without it,
   // short runs of sync tests in a row would block them until the last run ends
   await waitMicrotasks()

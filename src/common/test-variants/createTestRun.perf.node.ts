@@ -25,7 +25,7 @@ describe('createTestRun perf', () => {
       ...options,
       logOptions: resolveLogOptions(false),
       clockInternal: clockReal,
-      state: createRunState(clockReal, null),
+      state: createRunState(clockReal),
     })
   }
 

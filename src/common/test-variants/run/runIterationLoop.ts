@@ -10,7 +10,6 @@ import { shouldTriggerGC, triggerGC } from './gcManager'
 import { handleError } from './handleError'
 import { handleModeChange } from './handleModeChange'
 import type { RunContext } from './RunContext'
-import { logProgress } from './runLogger'
 
 function updateIterationState(
   state: RunContext<any>['state'],
@@ -92,7 +91,7 @@ async function runParallelTest<Args extends Obj>(
 function handlePeriodicTasks(
   runContext: RunContext<any>,
 ): PromiseOrValue<void> {
-  logProgress(runContext)
+  runContext.runLogger.logProgress()
 
   if (shouldTriggerGC(runContext)) {
     return triggerGC(runContext)

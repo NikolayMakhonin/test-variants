@@ -1,6 +1,5 @@
 import type { Obj } from '@flemist/simple-utils'
 import type { TestVariantsTemplates } from './iterator/types'
-import { getMemoryUsage } from './log/getMemoryUsage'
 import { createRunState } from './run/createRunState'
 import { resolveRunOptions } from './run/resolveRunOptions'
 import type { CreateSaveErrorVariantsStore } from './run/types'
@@ -31,7 +30,7 @@ export function createTestVariantsWithStore<Args extends Obj>(
         createSaveErrorVariantsStore,
       )
       const { logOptions, clockInternal, findBestError } = optionsResolved
-      const state = createRunState(clockInternal, getMemoryUsage())
+      const state = createRunState(clockInternal)
 
       const testRun = createTestRun<Args>(test, {
         ...options,

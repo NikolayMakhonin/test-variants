@@ -26,8 +26,9 @@ export class LogInvariant {
   private readonly _errorMessages: string[] = []
   /** The errors of callbacks that no message has shown yet */
   private readonly _callbackErrors: CallbackError[] = []
-  /** The last mode that has begun, as long as no message has shown it */
+  /** The last mode that has begun, as long as the log has shown another one last */
   private _modeNotShown: ModeChangeEvent | null = null
+  private _modeIndexShown: number | null = null
   /** When the last progress message has come. Before the first one, when the run has begun */
   private _timeProgress: number
 
@@ -40,7 +41,7 @@ export class LogInvariant {
   /** Call when onModeChange begins */
   onModeChange(event: ModeChangeEvent): void {
     this._checkFirstMode()
-    this._modeNotShown = event
+    this._modeNotShown = event.modeIndex === this._modeIndexShown ? null : event
   }
 
   /** Call when the run has picked the args of the next test */
@@ -183,6 +184,7 @@ export class LogInvariant {
       )
     }
     this._modeNotShown = null
+    this._modeIndexShown = event.modeIndex
   }
 
   /** Checks a progress message. The last mode that has begun is shown before it */

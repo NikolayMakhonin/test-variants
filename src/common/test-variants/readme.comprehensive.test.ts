@@ -352,33 +352,46 @@ describe('README comprehensive', () => {
   })
 
   it('log.modeChange: the first mode is logged at the start, later modes only together with a progress message', async () => {
-    const clockInternal = new ClockMock()
-    const logs: string[] = []
-
-    const testVariants = createTestVariants(() => {
-      clockInternal.time.addValue(10)
-    })
-
-    // Each test takes 10 ms, so the only progress message comes before the sixth test, in the third mode
-    await testVariants({ a: [1, 2] })({
-      log: {
-        progress: 45,
-        func: (type, message) => {
-          logs.push(type === 'modeChange' ? message : type)
+    // Each test takes 10 ms, so the only progress message comes before the sixth test
+    async function getLogs(
+      options: TestVariantsRunOptions<{ a: number }>,
+    ): Promise<string[]> {
+      const clockInternal = new ClockMock()
+      const logs: string[] = []
+      await createTestVariants((_: { a: number }) => {
+        clockInternal.time.addValue(10)
+      })({ a: [1, 2] })({
+        log: {
+          progress: 45,
+          func: (type, message) => {
+            logs.push(type === 'modeChange' ? message : type)
+          },
         },
-      },
-      clockInternal,
-      iterationModes: [
-        { mode: 'forward' },
-        { mode: 'backward' },
-        { mode: 'forward' },
-      ],
-    })
+        clockInternal,
+        ...options,
+      })
+      return logs
+    }
 
-    expect(logs).toEqual([
+    expect(
+      await getLogs({
+        iterationModes: [
+          { mode: 'forward' },
+          { mode: 'backward' },
+          { mode: 'forward' },
+        ],
+      }),
+    ).toEqual([
       'start',
       '[test-variants] mode[0]: forward',
       '[test-variants] mode[2]: forward',
+      'progress',
+      'completed',
+    ])
+    // The only mode has a new turn in each cycle, but the log has shown it already
+    expect(await getLogs({ cycles: 4 })).toEqual([
+      'start',
+      '[test-variants] mode[0]: forward',
       'progress',
       'completed',
     ])

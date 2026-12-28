@@ -1,14 +1,7 @@
 import type { IClock } from '@flemist/simple-utils'
-import type { ModeChangeEvent } from '../types'
 
 /** Runtime state for test variants run */
 export type RunState = {
-  timeStart: number
-
-  // Memory tracking
-  startMemory: number | null
-
-  // Iteration state
   /** Number of variants that repeat now while the user steps through them in the JS debugger */
   debugVariants: number
   /** A variant has failed since the end of the replay of saved variants */
@@ -25,12 +18,6 @@ export type RunState = {
   /** Maximum duration of a single test run in ms */
   maxTestDuration: number
 
-  // Logging state
-  timePrevLog: number
-  prevLogMemory: number | null
-  /** Mode change event waiting to be logged with next progress */
-  pendingModeChange: ModeChangeEvent | null
-
   // GC tracking
   timePrevGc: number
   prevGcIterations: number
@@ -38,25 +25,15 @@ export type RunState = {
 }
 
 /** Create initial run state */
-export function createRunState(
-  clockInternal: IClock,
-  startMemory: number | null,
-): RunState {
-  const timeStart = clockInternal.time.value()
-
+export function createRunState(clockInternal: IClock): RunState {
   return {
-    timeStart,
-    startMemory,
     debugVariants: 0,
     hasError: false,
     tests: 0,
     iterations: 0,
     iterationsAsync: 0,
     maxTestDuration: 0,
-    timePrevLog: timeStart,
-    prevLogMemory: startMemory,
-    pendingModeChange: null,
-    timePrevGc: timeStart,
+    timePrevGc: clockInternal.time.value(),
     prevGcIterations: 0,
     prevGcIterationsAsync: 0,
   }
