@@ -58,7 +58,7 @@ const testVariants = createTestVariants(async (
     // use for time-dependent operations: clock.time.value(), clock.time.setTimeout(callback, 1000),
     // delay(1000, abortSignal, clock) of @flemist/simple-utils, etc.
     clock,
-  }: TestVariantsState,
+  }: TestVariantsTestOptions,
 ) => {
   // test body
 
@@ -227,6 +227,7 @@ const result = await testVariants({
 
   // Saving error variants to files for subsequent checks
   // or continuing best error search
+  // Works only in Node.js; in a browser, this option does nothing
   // Before iterating all variants, saved variants from files will be checked first
   // in lexicographic order, so the first error found is the best error among them
   // The same variant saved with different seeds is checked in descending order of save date (newest first)

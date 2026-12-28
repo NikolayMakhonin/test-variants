@@ -7,13 +7,14 @@ import {
 } from '@flemist/simple-utils'
 import { resolveLogOptions } from '../log/logOptions'
 import type {
-  TestVariantsLogOptions,
   FindBestErrorOptions,
   OnModeChangeCallback,
   ParallelOptions,
+  TestVariantsLogOptions,
+  TestVariantsRunOptions,
 } from '../types'
 import type {
-  TestVariantsRunOptionsInternal,
+  CreateSaveErrorVariantsStore,
   SaveErrorVariantsStore,
 } from './types'
 
@@ -65,14 +66,18 @@ export type RunOptionsResolved<Args extends Obj> = {
   sequentialOnError: boolean
 }
 
-/** Resolve run options into normalized structure */
+/**
+ * Resolve run options into normalized structure. Without createSaveErrorVariantsStore, the option saveErrorVariants does
+ * nothing
+ */
 export function resolveRunOptions<Args extends Obj, SavedArgs = Args>(
-  options: TestVariantsRunOptionsInternal<Args, SavedArgs> | null | undefined,
+  options: TestVariantsRunOptions<Args, SavedArgs> | null | undefined,
+  createSaveErrorVariantsStore: CreateSaveErrorVariantsStore | null,
 ): RunOptionsResolved<Args> {
   const saveErrorVariantsOptions = options?.saveErrorVariants
   const store: SaveErrorVariantsStore<Args> | null =
-    saveErrorVariantsOptions && options.createSaveErrorVariantsStore
-      ? options.createSaveErrorVariantsStore(saveErrorVariantsOptions)
+    saveErrorVariantsOptions && createSaveErrorVariantsStore
+      ? createSaveErrorVariantsStore(saveErrorVariantsOptions)
       : null
 
   const findBestError = options?.findBestError

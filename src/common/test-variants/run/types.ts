@@ -4,28 +4,18 @@ import type {
   PromiseOrValue,
   RequiredNonNullable,
 } from '@flemist/simple-utils'
-import type {
-  TestVariantsTemplatesExt,
-  VariantsIterator,
-} from '../iterator/types'
+import type { VariantsIterator } from '../iterator/types'
 import type {
   ArgsWithSeed,
   OnErrorCallback,
   OnTestEndCallback,
   OnTestStartCallback,
   SaveErrorVariantsOptions,
-  TestVariantsState,
+  TestIterations,
   TestVariantsLogOptions,
-  TestVariantsResult,
-  TestVariantsRunOptions,
+  TestVariantsTestOptions,
 } from '../types'
 import type { RunState } from './createRunState'
-
-/** Result of test run (internal format with separate sync/async counts) */
-export type TestFuncResult = {
-  iterationsAsync: number
-  iterationsSync: number
-}
 
 /**
  * Test run function (internal - wraps user's test with error handling).
@@ -34,22 +24,10 @@ export type TestFuncResult = {
 export type TestVariantsTestRun<Args extends Obj> = (
   args: ArgsWithSeed<Args>,
   tests: number,
-  options: TestVariantsState,
-) => PromiseOrValue<void | TestFuncResult>
+  options: TestVariantsTestOptions,
+) => PromiseOrValue<void | TestIterations>
 
-/** Result of user's test function (number treated as iterationsSync) */
-export type TestVariantsTestResult = number | void | TestFuncResult
-
-/** User's test function */
-export type TestVariantsTest<Args extends Obj> = (
-  args: ArgsWithSeed<Args>,
-  options: TestVariantsState,
-) => PromiseOrValue<TestVariantsTestResult>
-
-/**
- * Store for saving and loading error-causing parameter combinations.
- * Node.js implementation uses file system. Browser returns null (not supported).
- */
+/** Store for saving and loading error-causing parameter combinations */
 export interface SaveErrorVariantsStore<Args extends Obj> {
   /**
    * Save error-causing args to storage.
@@ -72,7 +50,7 @@ export type SaveErrorVariantsStoreReplayOptions<Args extends Obj> = {
   /** Iterator to add limits to */
   variantsIterator: VariantsIterator<Args>
   /** Options passed to test function */
-  testOptions: TestVariantsState
+  testOptions: TestVariantsTestOptions
   /** Whether findBestError is enabled */
   findBestErrorEnabled?: null | boolean
   /** Mutable run state for tracking test count during replay */
@@ -83,21 +61,10 @@ export type SaveErrorVariantsStoreReplayOptions<Args extends Obj> = {
   clockInternal: IClock
 }
 
-/** Factory function for creating SaveErrorVariantsStore */
-export type CreateSaveErrorVariantsStore<Args extends Obj, SavedArgs = Args> = (
+/** Creates the store for the option saveErrorVariants of a run */
+export type CreateSaveErrorVariantsStore = <Args extends Obj, SavedArgs = Args>(
   options: SaveErrorVariantsOptions<Args, SavedArgs>,
-) => SaveErrorVariantsStore<Args> | null
-
-/** Internal run options with injected dependencies */
-export type TestVariantsRunOptionsInternal<
-  Args extends Obj = Obj,
-  SavedArgs = Args,
-> = TestVariantsRunOptions<Args, SavedArgs> & {
-  createSaveErrorVariantsStore?: null | CreateSaveErrorVariantsStore<
-    Args,
-    SavedArgs
-  >
-}
+) => SaveErrorVariantsStore<Args>
 
 export type TestVariantsCreateTestRunOptions<Args extends Obj> = {
   onStart?: null | OnTestStartCallback<Args>
@@ -114,11 +81,3 @@ export type TestVariantsCreateTestRunOptions<Args extends Obj> = {
   /** Resolved option clockInternal of the run */
   clockInternal: IClock
 }
-
-export type TestVariantsCall<Args extends Obj> = <SavedArgs = Args>(
-  options?: null | TestVariantsRunOptionsInternal<Args, SavedArgs>,
-) => PromiseOrValue<TestVariantsResult<Args>>
-
-export type TestVariantsSetArgs<Args extends Obj> = <ArgsExtra extends Obj>(
-  args: TestVariantsTemplatesExt<Omit<Args, 'seed'>, ArgsExtra>,
-) => TestVariantsCall<Args>

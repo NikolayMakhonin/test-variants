@@ -9,7 +9,7 @@ import {
   EMPTY_FUNC,
   type PromiseOrValue,
 } from '@flemist/simple-utils'
-import type { TestFuncResult } from '../../run/types'
+import type { TestIterations } from '../../types'
 import { ITERATIONS_ASYNC, ITERATIONS_SYNC } from '../constants'
 import type { TestCase } from '../generators/generateTestCase'
 import { isLogEnabled, log } from './log'
@@ -20,7 +20,7 @@ type CallControllerCallOptions = {
   /** Called at the start of the test */
   start: () => void
   /** Called when the test ends by itself. The test returns what this function returns, and fails when it throws */
-  end: (result: TestFuncResult) => TestFuncResult
+  end: (result: TestIterations) => TestIterations
   /** Called when the abort of the signal ends the test. The test then fails with the reason of the abort */
   interrupt: (reason: unknown) => void
 }
@@ -44,7 +44,7 @@ export class CallController {
    * Makes one test. An async test ends by itself after its duration, and an abortable one also at once when its signal
    * aborts
    */
-  call(options: CallControllerCallOptions): PromiseOrValue<TestFuncResult> {
+  call(options: CallControllerCallOptions): PromiseOrValue<TestIterations> {
     const { abortSignal, start, end, interrupt } = options
     const { isAsync, isAbortable, testDurations } = this._testCase
     // Not the index of the test in the run, because the run never starts a test whose onStart throws

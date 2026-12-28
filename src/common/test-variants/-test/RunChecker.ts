@@ -5,7 +5,7 @@ import type {
   TestVariantsLogType,
   TestVariantsResult,
   TestVariantsRunOptions,
-  TestVariantsState,
+  TestVariantsTestOptions,
 } from '../types'
 import type { CallbackName } from './generators/generateCallbackTypes'
 import type { TestCase } from './generators/generateTestCase'
@@ -114,7 +114,7 @@ export class RunChecker {
   }
 
   /** Call at the start of a test. Returns its index, which the run gives only to the callbacks */
-  onTestStart(args: TestArgs, callOptions: TestVariantsState): number {
+  onTestStart(args: TestArgs, callOptions: TestVariantsTestOptions): number {
     return this._check(() => {
       if (this._testCase.callbackTypes.onStart === 'none') {
         this._onPick(args)

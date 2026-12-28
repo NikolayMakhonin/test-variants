@@ -42,7 +42,8 @@ describe('build', { timeout: 2 * 60 * 1000 }, () => {
     return result
   }
 
-  it('cjs and esm entries export the same names', async () => {
+  it('cjs and esm entries export the public names alone', async () => {
+    const names = ['TimeoutError', 'createTestVariants']
     const require = createRequire(import.meta.url)
     for (let i = 0; i < ENTRIES.length; i++) {
       const entry = path.join(OUT_DIR, ENTRIES[i])
@@ -52,8 +53,8 @@ describe('build', { timeout: 2 * 60 * 1000 }, () => {
         `import(${JSON.stringify(pathToFileURL(path.join(entry, 'index.mjs')).href)})
           .then(o => console.log(JSON.stringify(Object.keys(o))))`,
       ])
-      expect(namesCjs.length).toBeGreaterThan(0)
-      expect(namesCjs.sort()).toEqual(JSON.parse(stdout).sort())
+      expect(namesCjs.sort()).toEqual(names)
+      expect(JSON.parse(stdout).sort()).toEqual(names)
     }
   })
 

@@ -1,18 +1,8 @@
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
 import type { IClock, Obj, PromiseOrValue } from '@flemist/simple-utils'
-import type { TestFuncResult } from './run/types'
-
-// region Re-exports for public types from submodules
+import type { TestVariantsTemplatesExt } from './iterator/types'
 
 export type { TestVariantsTemplatesExt } from './iterator/types'
-
-export type {
-  TestVariantsCall,
-  TestVariantsSetArgs,
-  TestVariantsTestResult,
-} from './run/types'
-
-// endregion
 
 // region Public API types
 
@@ -158,14 +148,29 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
 
 // endregion
 
-// region Test options
+// region Test function
 
 /** Options passed to test function */
-export type TestVariantsState = {
+export type TestVariantsTestOptions = {
   abortSignal: IAbortSignalFast
   /** The option `clock` of the run. A test that takes its dates, times, and timers from it can run with a mocked time */
   clock: IClock
 }
+
+/** How many iterations a test has made */
+export type TestIterations = {
+  iterationsAsync: number
+  iterationsSync: number
+}
+
+/** Result of user's test function (number treated as iterationsSync) */
+export type TestVariantsTestResult = number | void | TestIterations
+
+/** User's test function */
+export type TestVariantsTest<Args extends Obj> = (
+  args: ArgsWithSeed<Args>,
+  options: TestVariantsTestOptions,
+) => PromiseOrValue<TestVariantsTestResult>
 
 // endregion
 
@@ -207,7 +212,7 @@ export type TestVariantsResult<Args extends Obj> = {
 // region Error event
 
 /** Error event passed to onError callback */
-export type ErrorEvent<Args extends Obj> = {
+export type TestErrorEvent<Args extends Obj> = {
   error: any
   args: Args
   /** Number of tests run before this error (including attemptsPerVariant) */
@@ -216,7 +221,7 @@ export type ErrorEvent<Args extends Obj> = {
 
 /** Callback invoked when a test variant throws an error */
 export type OnErrorCallback<Args extends Obj> = (
-  event: ErrorEvent<Args>,
+  event: TestErrorEvent<Args>,
 ) => PromiseOrValue<void>
 
 // endregion
@@ -243,7 +248,7 @@ export type OnTestStartCallback<Args extends Obj> = (
 /** Test end event passed to onEnd callback */
 export type TestEndEvent<Args extends Obj> = TestStartEvent<Args> & {
   /** Iteration counts returned by the test; absent when the test threw */
-  result?: TestFuncResult
+  result?: TestIterations
   /** Error thrown by the test; absent on success */
   error?: any
 }
@@ -323,7 +328,7 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   /** Iteration modes (variant traversal methods); each mode runs until its limits are reached */
   iterationModes?: null | readonly ModeConfig[]
   findBestError?: null | FindBestErrorOptions
-  /** Save error-causing args to files and replay them before normal iteration */
+  /** Save error-causing args to files and replay them before normal iteration. Does nothing in a browser */
   saveErrorVariants?: null | SaveErrorVariantsOptions<Args, SavedArgs>
   /** Maximum total number of tests run (including attemptsPerVariant), not counting saveErrorVariants replay; default null - unlimited */
   limitTests?: null | number
@@ -343,6 +348,18 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
 
 // endregion
 
+// region Run
+
+/** Runs the test with the variants of the templates. The promise rejects with the error that ends the run */
+export type TestVariantsCall<Args extends Obj> = <SavedArgs = Args>(
+  options?: null | TestVariantsRunOptions<Args, SavedArgs>,
+) => Promise<TestVariantsResult<Args>>
+
+/** Sets the templates, which give the values of each arg */
+export type TestVariantsSetArgs<Args extends Obj> = <ArgsExtra extends Obj>(
+  args: TestVariantsTemplatesExt<Omit<Args, 'seed'>, ArgsExtra>,
+) => TestVariantsCall<Args>
+
 // endregion
 
-export class TimeoutError extends Error {}
+// endregion

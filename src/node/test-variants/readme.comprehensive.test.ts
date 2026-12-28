@@ -4,10 +4,24 @@
  * Each test verifies actual behavior, not just that options are accepted
  */
 
+import { delay, withTimeout } from '@flemist/simple-utils'
 import { describe, it, expect } from 'vitest'
-import { createTestVariants, TimeoutError } from 'src/node'
+import {
+  createTestVariants,
+  type TestVariantsTest,
+  TimeoutError,
+} from 'src/node'
 
 describe('README comprehensive node', () => {
+  it('types: the test function has an exported type, and a run is a promise', async () => {
+    const test: TestVariantsTest<{ a: number }> = ({ a }) => a
+
+    const iterations = await createTestVariants(test)({ a: [1, 2] })({
+      log: false,
+    }).then(o => o.iterations)
+    expect(iterations).toBe(3)
+  })
+
   // region saveErrorVariants
 
   it('saveErrorVariants: saves error variant to file and replays on next run', async () => {
@@ -288,13 +302,17 @@ describe('README comprehensive node', () => {
 
   // region timeout
 
-  it('timeout: the error is an instance of the exported TimeoutError', async () => {
-    const testVariants = createTestVariants(async () => {
-      await new Promise(r => setTimeout(r, 50))
-    })
-
+  it('timeout: the error is an instance of the exported TimeoutError, like that of withTimeout in a test', async () => {
+    const testWithDelay = createTestVariants(() => delay(50))
     await expect(
-      testVariants({ a: [1] })({ log: false, timeout: 10 }),
+      testWithDelay({ a: [1] })({ log: false, timeout: 10 }),
+    ).rejects.toBeInstanceOf(TimeoutError)
+
+    const testWithTimeout = createTestVariants(() =>
+      withTimeout(() => delay(50), { timeout: 10 }),
+    )
+    await expect(
+      testWithTimeout({ a: [1] })({ log: false }),
     ).rejects.toBeInstanceOf(TimeoutError)
   })
 

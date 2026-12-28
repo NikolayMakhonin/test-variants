@@ -16,16 +16,16 @@ import {
   clockReal,
   delay,
   type IClock,
+  TimeoutError,
   waitClockTimeMock,
   waitMicrotasks,
 } from '@flemist/simple-utils'
-import {
-  TimeoutError,
-  type ModeChangeEvent,
-  type ParallelOptions,
-  type TestVariantsLogOptions,
-  type TestVariantsLogType,
-  type TestVariantsRunOptions,
+import type {
+  ModeChangeEvent,
+  ParallelOptions,
+  TestVariantsLogOptions,
+  TestVariantsLogType,
+  TestVariantsRunOptions,
 } from 'src/common/test-variants/types'
 import { ClockStalled } from './-test/helpers/ClockStalled'
 import { runWithClock } from './-test/helpers/runWithClock'

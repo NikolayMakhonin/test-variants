@@ -1,6 +1,6 @@
 import { type ClockMock, formatAny } from '@flemist/simple-utils'
 import type {
-  ErrorEvent,
+  TestErrorEvent,
   ModeChangeEvent,
   TestVariantsLogType,
 } from '../../types'
@@ -54,7 +54,7 @@ export class LogInvariant {
   }
 
   /** Call when onError begins */
-  onError({ error, tests }: ErrorEvent<TestArgs>): void {
+  onError({ error, tests }: TestErrorEvent<TestArgs>): void {
     if (!this._isEnabled('error')) {
       return
     }

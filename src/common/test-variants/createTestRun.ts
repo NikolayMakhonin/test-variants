@@ -3,18 +3,18 @@ import {
   isPromiseLike,
   type Obj,
   type PromiseOrValue,
-} from '@flemist/simple-utils'
-import {
-  type ArgsWithSeed,
-  type TestVariantsState,
-  type TestVariantsTestResult,
   TimeoutError,
+} from '@flemist/simple-utils'
+import type {
+  ArgsWithSeed,
+  TestIterations,
+  TestVariantsTest,
+  TestVariantsTestOptions,
+  TestVariantsTestResult,
 } from './types'
 import { callWithErrorLog } from './run/callWithErrorLog'
 import type {
-  TestFuncResult,
   TestVariantsCreateTestRunOptions,
-  TestVariantsTest,
   TestVariantsTestRun,
 } from './run/types'
 import { NowObservable } from './NowObservable'
@@ -87,7 +87,7 @@ function createTimeoutError(timeout: number): TimeoutError {
 function normalizeTestResult(
   value: TestVariantsTestResult,
   isAsync: boolean,
-): TestFuncResult {
+): TestIterations {
   if (typeof value === 'number') {
     return { iterationsAsync: 0, iterationsSync: value }
   }
@@ -159,7 +159,7 @@ export function createTestRun<Args extends Obj>(
   /** Runs the test, and interrupts an async test with TimeoutError when it runs longer than timeout */
   function testWithTimeout(
     args: ArgsWithSeed<Args>,
-    testOptions: TestVariantsState,
+    testOptions: TestVariantsTestOptions,
     timeout: number,
     timeStart: number,
   ): PromiseOrValue<TestVariantsTestResult> {
@@ -213,9 +213,9 @@ export function createTestRun<Args extends Obj>(
   function testRunOnce(
     args: ArgsWithSeed<Args>,
     tests: number,
-    testOptions: TestVariantsState,
+    testOptions: TestVariantsTestOptions,
     onRepeatFail?: null | (() => void),
-  ): PromiseOrValue<void | TestFuncResult> {
+  ): PromiseOrValue<void | TestIterations> {
     const promiseOrVoid =
       onStart &&
       callWithErrorLog('onStart', onStart, { args, tests }, logOptions)
@@ -231,16 +231,16 @@ export function createTestRun<Args extends Obj>(
   function testRunAfterStart(
     args: ArgsWithSeed<Args>,
     tests: number,
-    testOptions: TestVariantsState,
+    testOptions: TestVariantsTestOptions,
     onRepeatFail: null | undefined | (() => void),
-  ): PromiseOrValue<void | TestFuncResult> {
+  ): PromiseOrValue<void | TestIterations> {
     const timeStart = clockInternal.time.value()
     let timeout: number | null = null
 
     function onTestSuccess(
       value: TestVariantsTestResult,
       isAsync: boolean,
-    ): PromiseOrValue<void | TestFuncResult> {
+    ): PromiseOrValue<void | TestIterations> {
       const duration = clockInternal.time.value() - timeStart
       // A test can exceed its timeout and still end by itself, because testWithTimeout
       // checks the time once in 100 ms, and never while the test blocks the thread
@@ -316,7 +316,7 @@ export function createTestRun<Args extends Obj>(
     error: unknown,
     args: ArgsWithSeed<Args>,
     tests: number,
-    testOptions: TestVariantsState,
+    testOptions: TestVariantsTestOptions,
   ): PromiseOrValue<void> {
     const promiseOrVoid =
       onError &&
@@ -331,7 +331,7 @@ export function createTestRun<Args extends Obj>(
   function throwFirstError(
     error: unknown,
     args: ArgsWithSeed<Args>,
-    testOptions: TestVariantsState,
+    testOptions: TestVariantsTestOptions,
   ): Promise<never> {
     if (pauseInDebugger(0)) {
       return debugVariant(error, args, testOptions)
@@ -347,7 +347,7 @@ export function createTestRun<Args extends Obj>(
   async function debugVariant(
     firstError: unknown,
     args: ArgsWithSeed<Args>,
-    testOptions: TestVariantsState,
+    testOptions: TestVariantsTestOptions,
   ): Promise<never> {
     state.debugVariants++
     try {

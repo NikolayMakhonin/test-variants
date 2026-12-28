@@ -3,14 +3,25 @@ import type { TestVariantsTemplates } from './iterator/types'
 import { getMemoryUsage } from './log/getMemoryUsage'
 import { resolveLogOptions } from './log/logOptions'
 import { createRunState } from './run/createRunState'
-import type { TestVariantsTest } from './run/types'
+import type { CreateSaveErrorVariantsStore } from './run/types'
 import { createTestRun } from './createTestRun'
 import { createVariantsIterator } from './iterator/createVariantsIterator'
 import { testVariantsRun } from './testVariantsRun'
-import type { TestVariantsSetArgs } from './types'
+import type { TestVariantsSetArgs, TestVariantsTest } from './types'
 
 export function createTestVariants<Args extends Obj>(
   test: TestVariantsTest<Args>,
+): TestVariantsSetArgs<Args> {
+  return createTestVariantsWithStore(test, null)
+}
+
+/**
+ * Like createTestVariants, but with a store for the option saveErrorVariants. Without createSaveErrorVariantsStore, this
+ * option does nothing
+ */
+export function createTestVariantsWithStore<Args extends Obj>(
+  test: TestVariantsTest<Args>,
+  createSaveErrorVariantsStore: CreateSaveErrorVariantsStore | null,
 ): TestVariantsSetArgs<Args> {
   return function testVariantsArgs(args) {
     return async function testVariantsCall(options) {
@@ -44,7 +55,13 @@ export function createTestVariants<Args extends Obj>(
         limitTime: options?.limitTime,
       })
 
-      return testVariantsRun(testRun, variantsIterator, state, options)
+      return testVariantsRun(
+        testRun,
+        variantsIterator,
+        state,
+        createSaveErrorVariantsStore,
+        options,
+      )
     }
   }
 }

@@ -58,8 +58,10 @@ If your `onError` does something that every failed test needs, for example close
 
 These options are now called `clock` and `clockInternal`, and they take a clock of `@flemist/simple-utils`, such as `ClockMock`, instead of a time controller. TypeScript reports an old name only if you write it in the call itself. If you keep your options in a variable, it reports nothing, and the run ignores the old name and uses the real time. So search your code for both names.
 
-### `timeout`
+### `timeout`, `TimeoutError`
 
 An async test that takes longer than its `timeout` now always fails with a `TimeoutError`. Version 5 checked the time only once in 100 ms, so a test that ended before the next check passed. For example, a test of 90 ms passed with `timeout: 20`. If your tests need more time, raise `timeout`.
 
 If your test throws an error of its own because the timeout has aborted its signal, the run now always rejects with the `TimeoutError`, and your error is lost. In version 5 the run could reject with your error. If your error tells you something, for example at which step the test hangs, write it to the console before you throw it.
+
+`TimeoutError` is now the class of `@flemist/simple-utils`. If your code checks `error instanceof TimeoutError`, this is now also true for a timeout of that package inside of your test, for example of its `withTimeout`. In version 5 it was true only for the option `timeout`. If you need to tell the two apart, look at the message of the error: for the option `timeout`, it begins with `[test-variants]`.

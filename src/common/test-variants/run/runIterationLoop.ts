@@ -5,17 +5,16 @@ import {
   poolWait,
   type PromiseOrValue,
 } from '@flemist/simple-utils'
-import type { ArgsWithSeed } from '../types'
+import type { ArgsWithSeed, TestIterations } from '../types'
 import { shouldTriggerGC, triggerGC } from './gcManager'
 import { handleError } from './handleError'
 import { handleModeChange } from './handleModeChange'
 import type { RunContext } from './RunContext'
 import { logProgress } from './runLogger'
-import type { TestFuncResult } from './types'
 
 function updateIterationState(
   state: RunContext<any>['state'],
-  result: void | TestFuncResult,
+  result: void | TestIterations,
 ): void {
   // There is no result when the abort of the run interrupted the test
   if (result) {

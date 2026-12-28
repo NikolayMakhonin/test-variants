@@ -1,6 +1,6 @@
 import { type ClockMock, formatAny } from '@flemist/simple-utils'
 import type {
-  ErrorEvent,
+  TestErrorEvent,
   TestVariantsResult,
   TestVariantsRunOptions,
 } from '../../types'
@@ -11,7 +11,7 @@ import type { TestArgs } from '../types'
 
 type VariantError = {
   /** The error of a failed test, or in place of it the error that a callback of the test throws */
-  event: ErrorEvent<TestArgs>
+  event: TestErrorEvent<TestArgs>
   /** The index of the variant */
   variantIndex: number
   /** When the last callback of the test has ended */
@@ -39,7 +39,7 @@ export class ErrorInvariant {
   }
 
   /** Call after the last callback of a failed test, with the error that the run should take for its variant */
-  onError(event: ErrorEvent<TestArgs>, variantIndex: number): void {
+  onError(event: TestErrorEvent<TestArgs>, variantIndex: number): void {
     const time = this._clock.time.value()
     this._variantErrors.push({ event, variantIndex, time })
   }
@@ -77,7 +77,7 @@ export class ErrorInvariant {
 
   /** The errors one of which the run should throw. When there are none, the run should throw nothing */
   private _getErrorsToThrow(
-    bestErrors: ErrorEvent<TestArgs>[],
+    bestErrors: TestErrorEvent<TestArgs>[],
     abortReason: unknown,
     modeChangeError: Error | null,
   ): unknown[] {
@@ -95,7 +95,7 @@ export class ErrorInvariant {
   }
 
   /** The errors that the run can end with. A parallel run handles the errors of one moment in an unknown order */
-  private _getBestErrors(): ErrorEvent<TestArgs>[] {
+  private _getBestErrors(): TestErrorEvent<TestArgs>[] {
     const variantErrors = this._variantErrors
     const best = this._runOptions.findBestError
       ? variantErrors.filter(o => this._runModel.isBestError(o.variantIndex))

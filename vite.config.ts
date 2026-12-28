@@ -58,6 +58,9 @@ export default defineConfig(({ command }) => {
         },
       },
       rollupOptions: {
+        // The entry for Node.js shares internal functions with the common one. With ssr, Vite lets the bundler add them to
+        // the exports of the common entry, where users see them under names of one letter
+        preserveEntrySignatures: 'strict',
         output: [
           {
             format: 'es',

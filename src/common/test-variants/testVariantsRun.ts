@@ -14,18 +14,26 @@ import type { RunContext } from './run/RunContext'
 import { runIterationLoop } from './run/runIterationLoop'
 import { logStart, logCompleted, logModeChange } from './run/runLogger'
 import type {
+  CreateSaveErrorVariantsStore,
   TestVariantsTestRun,
-  TestVariantsRunOptionsInternal,
 } from './run/types'
-import type { TestVariantsState, TestVariantsResult } from './types'
+import type {
+  TestVariantsResult,
+  TestVariantsRunOptions,
+  TestVariantsTestOptions,
+} from './types'
 
 export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
   testRun: TestVariantsTestRun<Args>,
   variantsIterator: VariantsIterator<Args>,
   state: RunState,
-  options?: null | TestVariantsRunOptionsInternal<Args, SavedArgs>,
+  createSaveErrorVariantsStore: CreateSaveErrorVariantsStore | null,
+  options?: null | TestVariantsRunOptions<Args, SavedArgs>,
 ): Promise<TestVariantsResult<Args>> {
-  const optionsResolved = resolveRunOptions(options)
+  const optionsResolved = resolveRunOptions(
+    options,
+    createSaveErrorVariantsStore,
+  )
   const {
     store,
     logOptions,
@@ -39,7 +47,7 @@ export async function testVariantsRun<Args extends Obj, SavedArgs = Args>(
 
   const abortController = new AbortControllerFast()
 
-  const testOptions: TestVariantsState = {
+  const testOptions: TestVariantsTestOptions = {
     abortSignal: abortController.signal,
     clock,
   }

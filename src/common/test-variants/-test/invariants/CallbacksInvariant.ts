@@ -1,5 +1,5 @@
-import { formatAny } from '@flemist/simple-utils'
-import { type TestEndEvent, TimeoutError } from '../../types'
+import { formatAny, TimeoutError } from '@flemist/simple-utils'
+import type { TestEndEvent } from '../../types'
 import type { TestCase } from '../generators/generateTestCase'
 import { getParallelLimit } from '../helpers/getParallelLimit'
 import { isShallowEqual } from '../helpers/isShallowEqual'

@@ -1,10 +1,9 @@
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
-import { type ClockMock, formatAny } from '@flemist/simple-utils'
-import {
-  type TestStartEvent,
-  type TestVariantsRunOptions,
-  type TestVariantsState,
-  TimeoutError,
+import { type ClockMock, formatAny, TimeoutError } from '@flemist/simple-utils'
+import type {
+  TestStartEvent,
+  TestVariantsRunOptions,
+  TestVariantsTestOptions,
 } from '../../types'
 import { TIMEOUT_DELAY_MAX } from '../constants'
 import type { TestArgs } from '../types'
@@ -45,7 +44,7 @@ export class CallOptionsInvariant {
    */
   onTestStart(
     { args, tests }: TestStartEvent<TestArgs>,
-    callOptions: TestVariantsState,
+    callOptions: TestVariantsTestOptions,
     isRunInterrupted: boolean,
   ): void {
     const { abortSignal, clock } = callOptions
