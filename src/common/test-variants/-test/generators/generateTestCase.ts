@@ -2,11 +2,19 @@ import { Random } from '@flemist/simple-utils'
 import type { TestVariantsRunOptions } from '../../types'
 import { getVariants, type Variant } from '../helpers/getVariants'
 import { isLogEnabled } from '../log'
-import type { LogOptions, StressTestArgs, Template, TestArgs } from '../types'
+import type {
+  LogOptions,
+  StressTestArgs,
+  Template,
+  TestArgs,
+  TestStep,
+} from '../types'
 import {
   type CallbackTypes,
   generateCallbackTypes,
 } from './generateCallbackTypes'
+import { generateErrorSteps } from './generateErrorSteps'
+import { generateModeChangeErrorIndex } from './generateModeChangeErrorIndex'
 import { generateBoolean, generateBoundaryInt } from './primitives'
 import { generateLogOptions, generateRunOptions } from './run'
 import { generateTemplate } from './template'
@@ -37,6 +45,10 @@ export type TestCase = {
   errorVariantIndexes: readonly number[]
   /** How often such a variant passes before each of its errors */
   retriesToError: number
+  /** What throws in a failing test: the test itself, a callback around it, or both */
+  errorSteps: readonly TestStep[]
+  /** Which call of onModeChange throws, by its index, or null when none does */
+  modeChangeErrorIndex: number | null
   callbackTypes: CallbackTypes
   runOptions: TestVariantsRunOptions<TestArgs>
   logOptions: LogOptions
@@ -54,6 +66,7 @@ export function generateTestCase(options: StressTestArgs): TestCase {
     variants.length,
     testDurations,
   )
+  const callbackTypes = generateCallbackTypes(rnd, options)
   return {
     isAsync: options.async,
     testDurations,
@@ -71,7 +84,9 @@ export function generateTestCase(options: StressTestArgs): TestCase {
       variants.length,
     ),
     retriesToError: generateBoundaryInt(rnd, options.retriesToErrorMax),
-    callbackTypes: generateCallbackTypes(rnd, options),
+    errorSteps: generateErrorSteps(rnd, options, callbackTypes),
+    modeChangeErrorIndex: generateModeChangeErrorIndex(rnd, options),
+    callbackTypes,
     runOptions,
     // Last, because a repeat with the log takes no random values here
     logOptions: isLogEnabled() ? LOG_ALL : generateLogOptions(rnd, options),

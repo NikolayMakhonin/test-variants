@@ -3,10 +3,7 @@ import { type TestEndEvent, TimeoutError } from '../../types'
 import type { TestCase } from '../generators/generateTestCase'
 import { getParallelLimit } from '../helpers/getParallelLimit'
 import { isShallowEqual } from '../helpers/isShallowEqual'
-import type { TestArgs } from '../types'
-
-/** What happens to a test, in this order. A run can lack onStart and onEnd, and onError comes only after an error */
-type TestStep = 'onStart' | 'test' | 'onEnd' | 'onError'
+import type { TestArgs, TestStep } from '../types'
 
 type TestRecord = {
   /** What the next callback of the test should get. After the end of the test, it holds its result or its error too */
@@ -29,7 +26,7 @@ export class CallbacksInvariant {
   /** The count of the tests that have steps left */
   private _activeCount = 0
   private _isModeChanging = false
-  private _isErrorReported = false
+  private _hasError = false
 
   constructor(testCase: TestCase) {
     this._testCase = testCase
@@ -85,11 +82,18 @@ export class CallbacksInvariant {
       }
     }
     if (step === 'onError') {
-      this._isErrorReported = true
+      this._hasError = true
     }
     if (record.steps.length === 0) {
       this._activeCount--
     }
+  }
+
+  /** Call before the end of a callback of a test that throws. The test should get no other callback then */
+  onCallbackError(tests: number): void {
+    // The first step is the callback itself
+    this._records.get(tests)?.steps.splice(1)
+    this._hasError = true
   }
 
   /** Call when onModeChange begins */
@@ -111,14 +115,14 @@ export class CallbacksInvariant {
     this._isModeChanging = false
   }
 
-  /** Call after the end of the run. isAborted says whether the run was aborted from outside */
+  /** Call after the end of the run. isAborted says whether an abort from outside or an error of onModeChange has ended it */
   validateFinal(isAborted: boolean): void {
-    // An abort from outside ends a parallel run, and without findBestError its first error does too. The run then drops
-    // the errors of its other tests, also of those that have failed at the same moment
+    // Such an end, and without findBestError the first error of a variant, makes a parallel run drop the errors of its other
+    // tests, also of those that have failed at the same moment
     const canDropErrors =
       this._parallelLimit > 1 &&
       (isAborted ||
-        (this._isErrorReported && !this._testCase.runOptions.findBestError))
+        (this._hasError && !this._testCase.runOptions.findBestError))
     this._records.forEach(record => {
       const isDropped =
         canDropErrors && record.steps[0] === 'onError' && !record.isStepRunning

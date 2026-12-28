@@ -48,7 +48,8 @@ export class CallController {
   call(options: CallControllerCallOptions): PromiseOrValue<TestFuncResult> {
     const { abortSignal, start, end, interrupt } = options
     const { isAsync, isAbortable, testDurations } = this._testCase
-    const tests = this._callCount
+    // Not the index of the test in the run, because the run never starts a test whose onStart throws
+    const startIndex = this._callCount
     this._callCount++
     this._currentConcurrent++
     if (this._currentConcurrent > this._maxConcurrent) {
@@ -57,11 +58,11 @@ export class CallController {
 
     start()
 
-    const shouldBeAsync = isAsync ?? tests % 2 === 1
-    const duration = testDurations[tests % testDurations.length]
+    const shouldBeAsync = isAsync ?? startIndex % 2 === 1
+    const duration = testDurations[startIndex % testDurations.length]
     if (isLogEnabled()) {
       log('[test][CallController][call] the test starts', {
-        tests,
+        startIndex,
         currentConcurrent: this._currentConcurrent,
         maxConcurrent: this._maxConcurrent,
         shouldBeAsync,

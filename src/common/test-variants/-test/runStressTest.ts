@@ -53,6 +53,7 @@ export async function runStressTest(
     withOnStart: [false, true, null],
     withOnEnd: [false, true, null],
     asyncCallbacks: [false, true, null],
+    withCallbackErrors: [false, true, null],
     async: [false, true, null],
     withDelay: [false, true, null],
     testDurationsCountMax: ({ withDelay }) =>
@@ -73,7 +74,7 @@ export async function runStressTest(
     saveErrorVariants: {
       // The date of the last change of the generators. A saved variant holds the args with a seed, from which changed
       // generators make another case. So with such a change, begin a new folder
-      dir: 'tmp/test/runStressTest/variants-2026-12-27',
+      dir: 'tmp/test/runStressTest/variants-2026-12-28',
       attemptsPerVariant: 10,
       useToFindBestError: options?.useToFindBestError,
     },

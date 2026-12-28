@@ -1670,6 +1670,63 @@ describe('README comprehensive', () => {
     await checkRejection('onError', 2)
   })
 
+  it('onStart, onEnd, onError: with findBestError, an error that they throw counts as an error of the variant', async () => {
+    async function checkError(
+      name: 'onStart' | 'onEnd' | 'onError',
+      isTestFailing: boolean,
+      isAsync: boolean,
+      parallel: number,
+    ): Promise<void> {
+      const calls: number[] = []
+      const onErrorEvents: unknown[] = []
+
+      const testVariants = createTestVariants(({ a }: { a: number }) => {
+        calls.push(a)
+        if (isTestFailing && a > 1) {
+          throw new Error('error of test')
+        }
+      })
+
+      const { bestError } = await testVariants({ a: [1, 2, 3] })({
+        log: false,
+        parallel,
+        iterationModes: [{ mode: 'backward' }],
+        findBestError: { dontThrowIfError: true },
+        onError: event => {
+          onErrorEvents.push(event)
+        },
+        [name]: ({ args }: VariantEvent) => {
+          if (args.a === 1) {
+            return
+          }
+          const error = new Error(`error of ${name} for ${args.a}`)
+          if (isAsync) {
+            return Promise.reject(error)
+          }
+          throw error
+        },
+      })
+
+      // The search goes on after each error, and the callback fails for the variants 3 and 2
+      expect(calls).toEqual(name === 'onStart' ? [1] : [3, 2, 1])
+      expect(bestError).toEqual({
+        error: new Error(`error of ${name} for 2`),
+        args: { a: 2 },
+        tests: 1,
+      })
+      expect(onErrorEvents).toEqual([])
+    }
+
+    for (const isAsync of [false, true]) {
+      for (const parallel of [1, 2]) {
+        await checkError('onStart', false, isAsync, parallel)
+        await checkError('onEnd', false, isAsync, parallel)
+        await checkError('onEnd', true, isAsync, parallel)
+        await checkError('onError', true, isAsync, parallel)
+      }
+    }
+  })
+
   it('onStart, onEnd: the time of the promises that they return is no part of timeout', async () => {
     const calls: number[] = []
     const clockInternal = new ClockMock()
@@ -1858,27 +1915,30 @@ describe('README comprehensive', () => {
     }
   })
 
-  it('onModeChange: a rejection of the promise that it returns ends the run', async () => {
-    for (const parallel of [1, 2]) {
-      const calls: number[] = []
+  it('onModeChange: a rejection of the promise that it returns ends the run, also with findBestError', async () => {
+    for (const findBestError of [null, { dontThrowIfError: true }]) {
+      for (const parallel of [1, 2]) {
+        const calls: number[] = []
 
-      const testVariants = createTestVariants(({ a }: { a: number }) => {
-        calls.push(a)
-      })
+        const testVariants = createTestVariants(({ a }: { a: number }) => {
+          calls.push(a)
+        })
 
-      await expect(
-        testVariants({ a: [1, 2] })({
-          log: false,
-          parallel,
-          onModeChange: async ({ modeIndex }) => {
-            if (modeIndex === 1) {
-              throw new Error('error of onModeChange')
-            }
-          },
-          iterationModes: [{ mode: 'forward' }, { mode: 'backward' }],
-        }),
-      ).rejects.toThrow('error of onModeChange')
-      expect(calls).toEqual([1, 2])
+        await expect(
+          testVariants({ a: [1, 2] })({
+            log: false,
+            parallel,
+            findBestError,
+            onModeChange: async ({ modeIndex }) => {
+              if (modeIndex === 1) {
+                throw new Error('error of onModeChange')
+              }
+            },
+            iterationModes: [{ mode: 'forward' }, { mode: 'backward' }],
+          }),
+        ).rejects.toThrow('error of onModeChange')
+        expect(calls).toEqual([1, 2])
+      }
     }
   })
 

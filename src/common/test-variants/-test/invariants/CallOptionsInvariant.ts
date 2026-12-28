@@ -1,12 +1,12 @@
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
 import { type ClockMock, formatAny } from '@flemist/simple-utils'
 import {
+  type TestStartEvent,
   type TestVariantsRunOptions,
   type TestVariantsState,
   TimeoutError,
 } from '../../types'
 import { TIMEOUT_DELAY_MAX } from '../constants'
-import { getParallelLimit } from '../helpers/getParallelLimit'
 import type { TestArgs } from '../types'
 
 type TestCall = {
@@ -31,45 +31,59 @@ type TestEnd = {
 export class CallOptionsInvariant {
   private readonly _runOptions: TestVariantsRunOptions<TestArgs>
   private readonly _clock: ClockMock
-  private readonly _isParallel: boolean
   /** What each test has got, by the index of the test */
-  private readonly _calls: TestCall[] = []
+  private readonly _calls = new Map<number, TestCall>()
 
   constructor(runOptions: TestVariantsRunOptions<TestArgs>, clock: ClockMock) {
     this._runOptions = runOptions
     this._clock = clock
-    this._isParallel = getParallelLimit(runOptions.parallel) > 1
   }
 
-  /** Call at the start of a test, with what it gets from the run */
-  onTestStart(args: TestArgs, callOptions: TestVariantsState): void {
+  /**
+   * Call at the start of a test, with what it gets from the run. isRunInterrupted says whether an abort or an error has
+   * ended the run before
+   */
+  onTestStart(
+    { args, tests }: TestStartEvent<TestArgs>,
+    callOptions: TestVariantsState,
+    isRunInterrupted: boolean,
+  ): void {
     const { abortSignal, clock } = callOptions
     if (clock !== this._clock) {
       throw new Error(
         `[test][CallOptionsInvariant] the test gets another clock than the option clock of the run`,
       )
     }
-    // In a parallel run, another test can end the run while this one waits for the promise of its onStart
-    const canAbortBefore = this._isParallel && this._calls.length > 0
-    if (abortSignal.aborted && !canAbortBefore) {
+    // A parallel run can end while the test waits for the promise of its onStart, and then the test still starts
+    if (abortSignal.aborted && !isRunInterrupted) {
       throw new Error(
-        `[test][CallOptionsInvariant] the signal of the test ${this._calls.length} has aborted before its start, with the reason ${formatAny(abortSignal.reason)}`,
+        `[test][CallOptionsInvariant] the signal of the test ${tests} has aborted before its start, with the reason ${formatAny(abortSignal.reason)}`,
       )
     }
 
     const { timeout } = this._runOptions
-    this._calls.push({
+    this._calls.set(tests, {
       abortSignal,
       timeStart: this._clock.time.value(),
       timeout: typeof timeout === 'function' ? timeout(args) : timeout,
     })
   }
 
-  /** Call at the end of a test. Returns what the run should make of this end */
-  onTestEnd(tests: number): TestEnd {
-    const { abortSignal, timeStart, timeout } = this._calls[tests]
+  /**
+   * Call at the end of a test. timeInterrupted says when an abort or an error has ended the run, if there was one. Returns
+   * what the run should make of the end of the test
+   */
+  onTestEnd(tests: number, timeInterrupted: number | null): TestEnd {
+    const { abortSignal, timeStart, timeout } = this._calls.get(tests)!
     const { aborted } = abortSignal
-    const duration = this._clock.time.value() - timeStart
+    const time = this._clock.time.value()
+    // The run handles an abort or an error before the clock moves
+    if (!aborted && timeInterrupted != null && time > timeInterrupted) {
+      throw new Error(
+        `[test][CallOptionsInvariant] the signal of the test ${tests} has not aborted ${time - timeInterrupted} ms after an abort or an error has ended the run`,
+      )
+    }
+    const duration = time - timeStart
     if (timeout == null || duration <= timeout) {
       return { timeoutError: null, isRunAborted: aborted }
     }
@@ -90,12 +104,13 @@ export class CallOptionsInvariant {
 
   /** Call after the end of the run. Nothing that the run or a test has started should go on then */
   validateFinal(): void {
-    const tests = this._calls.findIndex(o => !o.abortSignal.aborted)
-    if (tests >= 0) {
-      throw new Error(
-        `[test][CallOptionsInvariant] the signal of the test ${tests} has not aborted by the end of the run`,
-      )
-    }
+    this._calls.forEach(({ abortSignal }, tests) => {
+      if (!abortSignal.aborted) {
+        throw new Error(
+          `[test][CallOptionsInvariant] the signal of the test ${tests} has not aborted by the end of the run`,
+        )
+      }
+    })
     // With clockReal, a timer that is left would keep a Node.js process alive
     const { queueSize } = this._clock.time
     if (queueSize > 0) {

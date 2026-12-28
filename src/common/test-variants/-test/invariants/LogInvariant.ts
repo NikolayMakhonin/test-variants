@@ -5,7 +5,13 @@ import type {
   TestVariantsLogType,
 } from '../../types'
 import { LOG_OPTIONS_DEFAULT } from '../constants'
+import type { CallbackName } from '../generators/generateCallbackTypes'
 import type { LogOptions, TestArgs } from '../types'
+
+type CallbackError = {
+  name: CallbackName
+  error: Error
+}
 
 /**
  * Checks the messages in the log of a run: which of them come and at which moment, and what they say of its tests, modes,
@@ -18,6 +24,8 @@ export class LogInvariant {
   private readonly _types: TestVariantsLogType[] = []
   /** The messages about failed tests whose error onError has not got yet */
   private readonly _errorMessages: string[] = []
+  /** The errors of callbacks that no message has shown yet */
+  private readonly _callbackErrors: CallbackError[] = []
   /** The last mode that has begun, as long as no message has shown it */
   private _modeNotShown: ModeChangeEvent | null = null
   /** When the last progress message has come. Before the first one, when the run has begun */
@@ -50,17 +58,27 @@ export class LogInvariant {
     if (!this._isEnabled('error')) {
       return
     }
-    const index = this._errorMessages.findIndex(
-      o =>
-        o.includes(`\ntests: ${tests}\n`) &&
-        o.includes((error as Error).message),
-    )
-    if (index < 0) {
+    const message = this._takeErrorMessage(tests)
+    if (!message?.includes((error as Error).message)) {
       throw new Error(
-        `[test][LogInvariant] onError gets ${formatAny(error)} of the test ${tests}; expected before it: a message about this error; messages about errors that onError has not got: ${formatAny(this._errorMessages)}`,
+        `[test][LogInvariant] onError gets ${formatAny(error)} of the test ${tests}; expected before it: a message about this error; the message about this test: ${formatAny(message)}`,
       )
     }
-    this._errorMessages.splice(index, 1)
+  }
+
+  /** Call before a callback of a test throws the error. tests is the index of the test */
+  onCallbackError(name: CallbackName, error: Error, tests: number): void {
+    this._callbackErrors.push({ name, error })
+    if (name === 'onEnd') {
+      // If the test has failed too, onError does not get its error
+      this._takeErrorMessage(tests)
+    }
+  }
+
+  /** Call before onModeChange throws the error. The run then ends before a message shows the mode */
+  onModeChangeError(error: Error): void {
+    this._callbackErrors.push({ name: 'onModeChange', error })
+    this._modeNotShown = null
   }
 
   /** Call for each message. tests is the count of the tests that have begun */
@@ -81,7 +99,7 @@ export class LogInvariant {
         checkTests(message, tests)
         break
       case 'error':
-        this._errorMessages.push(message)
+        this._onErrorShown(message)
         break
       default:
     }
@@ -96,11 +114,25 @@ export class LogInvariant {
     const isCompletedWrong =
       this._isEnabled('completed') &&
       types.includes('completed') === isCompletedSkipped
-    if (isStartMissing || isCompletedWrong || this._errorMessages.length > 0) {
+    const isErrorMissing =
+      this._isEnabled('error') && this._callbackErrors.length > 0
+    if (
+      isStartMissing ||
+      isCompletedWrong ||
+      isErrorMissing ||
+      this._errorMessages.length > 0
+    ) {
       throw new Error(
-        `[test][LogInvariant] at the end of the run, the types of the messages are: ${types.join(', ')}; whether the message about the end should be missing: ${isCompletedSkipped}; messages about errors that onError has not got: ${formatAny(this._errorMessages)}; options of the log: ${formatAny(this._options)}`,
+        `[test][LogInvariant] at the end of the run, the types of the messages are: ${types.join(', ')}; whether the message about the end should be missing: ${isCompletedSkipped}; errors of callbacks that no message has shown: ${formatAny(this._callbackErrors)}; messages about errors that onError has not got: ${formatAny(this._errorMessages)}; options of the log: ${formatAny(this._options)}`,
       )
     }
+  }
+
+  /** Gives the message about the failed test, which then no longer waits for onError */
+  private _takeErrorMessage(tests: number): string | undefined {
+    const messages = this._errorMessages
+    const index = messages.findIndex(o => o.includes(`\ntests: ${tests}\n`))
+    return index < 0 ? undefined : messages.splice(index, 1)[0]
   }
 
   /** Whether the log shows messages of this type. An option that is left out has its default */
@@ -119,6 +151,21 @@ export class LogInvariant {
       // The message about the start comes once, before all others
       (!this._isEnabled('start') || (type === 'start') === (types.length === 0))
     )
+  }
+
+  /** Sorts a message about an error: it shows the error of a callback, or tells of a failed test */
+  private _onErrorShown(message: string): void {
+    const errors = this._callbackErrors
+    const index = errors.findIndex(
+      ({ name, error }) =>
+        message.includes(`error in ${name}: `) &&
+        message.includes(error.message),
+    )
+    if (index < 0) {
+      this._errorMessages.push(message)
+    } else {
+      errors.splice(index, 1)
+    }
   }
 
   /** Checks a message about a mode. The first mode is shown at once, and a later one with the next progress message */

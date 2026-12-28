@@ -85,8 +85,10 @@ export class RunModel {
    * each exclude the variant of the other, so there can be several. A variant whose error limits nothing is left out
    */
   private _bestErrorIndexes: readonly number[] = []
-  /** Whether the run was aborted from outside */
+  /** Whether an abort from outside or an error of onModeChange has ended the run */
   private _isAborted = false
+  /** When an abort, an error of onModeChange, or without findBestError the error of a variant has ended the run */
+  private _timeInterrupted: number | null = null
   /** Counts the steps also where the model does not know them, to find a run that never ends */
   private _stepsCount = 0
   /**
@@ -185,7 +187,7 @@ export class RunModel {
     return variantIndex
   }
 
-  /** Call when a test of the variant fails, before it throws */
+  /** Call when a test of the variant or a callback around it fails, before it throws */
   onError(variantIndex: number): void {
     const { variants, runOptions } = this._options
     const { findBestError } = runOptions
@@ -207,14 +209,24 @@ export class RunModel {
         variantIndex,
       ]
     }
+    const time = this._options.clock.time.value()
     if (this._isParallel) {
-      this._timeParallelError = this._options.clock.time.value()
+      this._timeParallelError = time
+    }
+    if (!findBestError) {
+      this._timeInterrupted ??= time
     }
   }
 
-  /** Call before the abort of the run from outside. After it, no mode and no test should begin */
+  /** Call before an abort from outside or an error of onModeChange. After it, no mode and no test should begin */
   onAbort(): void {
     this._isAborted = true
+    this._timeInterrupted ??= this._options.clock.time.value()
+  }
+
+  /** When an abort or an error has ended the run, or null. With findBestError, an error does not end it */
+  get timeInterrupted(): number | null {
+    return this._timeInterrupted
   }
 
   /** Whether the errors of this variant are among the best ones that limit the run */
@@ -308,12 +320,7 @@ export class RunModel {
 
   /** Whether an abort, a limit of the run, or an error ends it */
   private _isOver(): boolean {
-    const { findBestError } = this._options.runOptions
-    return (
-      this._isAborted ||
-      this._isRunLimitReached() ||
-      (this._bestErrorIndexes.length > 0 && !findBestError)
-    )
+    return this._timeInterrupted != null || this._isRunLimitReached()
   }
 
   private _isRunLimitReached(): boolean {

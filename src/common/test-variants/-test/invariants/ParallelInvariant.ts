@@ -14,7 +14,7 @@ export class ParallelInvariant {
   private readonly _parallelLimit: number
   /**
    * Whether as many async tests as allowed should run at the same time. While the run waits for the promise of
-   * onModeChange, tests without a timer end, so the others can come too late for that
+   * onModeChange, or of an onStart that then rejects, tests without a timer end, so the others can come too late for that
    */
   private readonly _isLimitExpected: boolean
   private readonly _sequentialOnError: boolean
@@ -25,12 +25,15 @@ export class ParallelInvariant {
   private _maxConcurrentAfterError = 0
 
   constructor(testCase: TestCase, callController: CallController) {
-    const { isAsync, testDurations, callbackTypes, runOptions } = testCase
+    const { isAsync, testDurations, errorSteps, callbackTypes, runOptions } =
+      testCase
     const { parallel } = runOptions
     this._callController = callController
     this._isAsync = isAsync
-    this._isLimitExpected =
-      testDurations.every(o => o > 0) || callbackTypes.onModeChange !== 'async'
+    const canWait =
+      callbackTypes.onModeChange === 'async' ||
+      (callbackTypes.onStart === 'async' && errorSteps.includes('onStart'))
+    this._isLimitExpected = !canWait || testDurations.every(o => o > 0)
     this._parallelLimit = getParallelLimit(parallel)
     this._sequentialOnError =
       typeof parallel === 'object' && !!parallel?.sequentialOnError
@@ -63,7 +66,7 @@ export class ParallelInvariant {
     this._timeError ??= this._callController.clock.time.value()
   }
 
-  /** Call after the end of the run. isAborted says whether the run was aborted from outside */
+  /** Call after the end of the run. isAborted says whether an abort from outside or an error of onModeChange has ended it */
   validateFinal(isAborted: boolean): void {
     const { currentConcurrent } = this._callController
     if (currentConcurrent !== 0) {
@@ -71,7 +74,7 @@ export class ParallelInvariant {
         `[test][ParallelInvariant] ${currentConcurrent} tests still run after the end of the run`,
       )
     }
-    // The abort can come before the run has filled its slots
+    // Such an end can come before the run has filled its slots
     if (
       this._isAsync &&
       this._parallelLimit > 1 &&

@@ -12,6 +12,8 @@ export type TestArgs = Record<string, TemplateValue>
 /** Gets the args before its own. The other args are missing or undefined */
 export type TemplateFunc = (args: Partial<TestArgs>) => TemplateArray
 export type Template = Record<string, TemplateArray | TemplateFunc>
+/** What happens to a test, in this order. A run can lack onStart and onEnd, and onError comes only after an error */
+export type TestStep = 'onStart' | 'test' | 'onEnd' | 'onError'
 export type StressTestArgs = {
   argType: 'static' | 'dynamic' | null
   argValueType: 'primitive' | 'object' | null
@@ -27,6 +29,8 @@ export type StressTestArgs = {
   withOnEnd: boolean | null
   /** Whether the callbacks of a run return promises. With null, some of them do */
   asyncCallbacks: boolean | null
+  /** Whether callbacks of a run throw. With null, those of some runs do */
+  withCallbackErrors: boolean | null
   findBestError: boolean | null
   limitArgOnError: false | true | 'func' | null
   includeErrorVariant: boolean | null

@@ -253,6 +253,10 @@ const result = await testVariants({
     extendTemplates: boolean, // default: false
   },
 
+  // When onStart, onEnd, or onError throws, the variant counts as failed with this error, even if its test has failed
+  // with another one. Without findBestError, the run ends with this error. With findBestError, the search
+  // for the best error goes on. After an error of onStart or onEnd, onError is not called for this test
+
   // Called before each single test run
   onStart: ({
     args,   // test parameters of the variant about to run (includes seed if getSeed is set)
@@ -279,6 +283,7 @@ const result = await testVariants({
 
   // Called when iteration mode changes
   // Invoked at test start and when switching to next mode
+  // An error that it throws ends the run, also with findBestError
   onModeChange: ({
     mode,      // current mode configuration (ModeConfig)
     modeIndex, // current mode index in iterationModes array

@@ -59,29 +59,24 @@
 import { createTestVariants } from '#this'
 import { generateTestCase } from './generators/generateTestCase'
 import { CallController } from './helpers/CallController'
+import { ErrorController } from './helpers/ErrorController'
 import { logProperties } from './helpers/log'
 import { runWithClock } from './helpers/runWithClock'
-import { TestError } from './helpers/TestError'
 import { isLogEnabled, runWithLogs } from './log'
 import { RunChecker } from './RunChecker'
 import type { StressTestArgs, TestArgs } from './types'
 
 async function executeStressTest(options: StressTestArgs): Promise<void> {
   const testCase = generateTestCase(options)
-  const {
-    template,
-    errorVariantIndexes,
-    retriesToError,
-    abortMoment,
-    runOptions,
-  } = testCase
+  const { template, abortMoment, runOptions } = testCase
   if (isLogEnabled()) {
     logProperties(testCase)
   }
 
   const callController = new CallController(testCase)
   const { clock } = callController
-  const runChecker = new RunChecker(testCase, callController)
+  const errorController = new ErrorController(testCase)
+  const runChecker = new RunChecker(testCase, callController, errorController)
 
   /** Aborts the run from outside, if the test case has this moment for it */
   function abortAtMoment(tests: number, place: 'start' | 'end'): void {
@@ -92,39 +87,22 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     }
   }
 
-  /** How many tests each of the failing variants has had */
-  const errorVariantTests = new Map<number, number>(
-    errorVariantIndexes.map(o => [o, 0]),
-  )
-
-  /** Whether this test of the variant fails. A failing variant passes retriesToError times before each of its errors */
-  function shouldFail(variantIndex: number): boolean {
-    let tests = errorVariantTests.get(variantIndex)
-    if (tests == null) {
-      return false
-    }
-    tests++
-    errorVariantTests.set(variantIndex, tests)
-    return tests % (retriesToError + 1) === 0
-  }
-
   const testFunc = createTestVariants(function innerTest(
     args: TestArgs,
     callOptions,
   ) {
-    const tests = callController.callCount
-    let variantIndex!: number
+    let tests!: number
 
     return callController.call({
       abortSignal: callOptions.abortSignal,
       start: () => {
-        variantIndex = runChecker.onTestStart({ args, tests }, callOptions)
+        tests = runChecker.onTestStart(args, callOptions)
         abortAtMoment(tests, 'start')
       },
       end: result => {
         abortAtMoment(tests, 'end')
-        if (shouldFail(variantIndex)) {
-          const error = new TestError(`the test ${tests} fails`)
+        const error = errorController.createError('test', tests)
+        if (error) {
           runChecker.onTestEnd({ args, tests, error })
           throw error
         }

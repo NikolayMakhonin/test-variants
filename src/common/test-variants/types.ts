@@ -289,13 +289,19 @@ export type ParallelOptions = {
 // region Run options
 
 export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
-  /** Callback invoked before each single test run */
+  /**
+   * Callback invoked before each single test run.
+   * When it throws, the variant counts as failed with this error, and onError is not called
+   */
   onStart?: null | OnTestStartCallback<Args>
-  /** Callback invoked after each single test run, on both success and error */
+  /**
+   * Callback invoked after each single test run, on both success and error.
+   * When it throws, the variant counts as failed with this error, and onError is not called
+   */
   onEnd?: null | OnTestEndCallback<Args>
-  /** Callback invoked when a test variant throws an error */
+  /** Callback invoked when a test variant throws an error. When the callback throws, its error replaces this error */
   onError?: null | OnErrorCallback<Args>
-  /** Callback invoked when iteration mode changes */
+  /** Callback invoked when iteration mode changes. When it throws, the run ends, also with findBestError */
   onModeChange?: null | OnModeChangeCallback
   /** Pause debugger on error */
   pauseDebuggerOnError?: null | boolean
