@@ -5,7 +5,6 @@ import type {
   ModeType,
   ParallelOptions,
 } from '../../types'
-import { ITERATIONS_SYNC } from '../constants'
 import { deepFreezeJsonLike } from '../helpers/deepFreezeJsonLike'
 import { getParallelLimit } from '../helpers/getParallelLimit'
 import type { RunOptions, StressTestArgs, Template, TestArgs } from '../types'
@@ -63,14 +62,8 @@ export function generateRunOptions(
   const timeout = generateBoolean(rnd, options.withTimeout)
     ? generateTimeout(rnd)
     : generateOptional(rnd, null, null)
-  const isParallel = getParallelLimit(parallel) > 1
-  // While a parallel run waits, its tests can end. So only without such waits, enough of them run at the same time to
-  // check their number
-  const valuesOfGC = isParallel && randomBoolean(rnd) ? [0] : VALUES_OF_GC
   const runOptions: RunOptions = {
-    GC_Iterations: randomItem(rnd, valuesOfGC),
-    GC_IterationsAsync: randomItem(rnd, valuesOfGC),
-    GC_Interval: randomItem(rnd, valuesOfGC),
+    yieldInterval: generateYieldInterval(rnd, getParallelLimit(parallel) > 1),
     timeout,
     parallel,
     cycles: generateOptional(rnd, generateCount(rnd, options.cyclesMax), 1),
@@ -165,19 +158,20 @@ function generateTimeout(rnd: Random): RunOptions['timeout'] {
   return randomBoolean(rnd) ? timeoutOfEven : timeout
 }
 
-/**
- * The values of the options GC_Iterations, GC_IterationsAsync, and GC_Interval. With 1, the run waits for other events
- * between its tests, and after its first wait, a sync run goes on as an async one. With the iterations of three sync
- * tests, a sync run makes some tests before that. With the defaults, the run waits after each async test, because of
- * ITERATIONS_ASYNC
- */
-const VALUES_OF_GC: readonly (null | undefined | number)[] = [
-  0,
-  1,
-  3 * ITERATIONS_SYNC,
-  null,
-  undefined,
-]
+/** Generates the option yieldInterval, by which the run waits for other events between its tests */
+function generateYieldInterval(
+  rnd: Random,
+  isParallel: boolean,
+): RunOptions['yieldInterval'] {
+  const off = randomItem(rnd, [false, 0])
+  // The default is so long that only a run with long tests reaches it
+  const byDefault = randomItem(rnd, [true, null, undefined])
+  // While a parallel run waits, its tests can end. So half of these runs never wait. Only in them, enough tests run at the
+  // same time to check their number
+  const isOff = isParallel && randomBoolean(rnd)
+  // With 1, the run waits after each test that takes time, and with 5, after some of them
+  return randomItem(rnd, isOff ? [off] : [off, 1, 5, byDefault])
+}
 
 /**
  * Generates a function that gives the count of the tests before as the seed. It throws when it is not called once for

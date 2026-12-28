@@ -217,56 +217,51 @@ describe('README comprehensive', () => {
 
   // endregion
 
-  // region Garbage collection
+  // region Waits for other events
 
-  it('GC_Iterations, GC_IterationsAsync, GC_Interval: each of them triggers garbage collection without the others', async () => {
-    // The run waits for a macrotask at each garbage collection and once before its end.
-    // So a macrotask queued before the run counts the tests before the first garbage collection,
-    // or all tests when there was none
-    async function countTestsBeforeGC(
+  it('yieldInterval: after this many milliseconds, 1000 by default, the run waits for other events before its next test', async () => {
+    async function countTestsBeforeEvent(
       isAsync: boolean,
       options: TestVariantsRunOptions<{ a: number }>,
     ): Promise<number> {
       const clockInternal = new ClockMock()
       let tests = 0
-      let testsBeforeGC = 0
+      let testsBeforeEvent = 0
 
       const testVariants = createTestVariants((_: { a: number }) => {
         tests++
-        clockInternal.time.addValue(10)
+        clockInternal.time.addValue(400)
         if (isAsync) {
           return Promise.resolve()
         }
       })
 
       void waitMicrotasks().then(() => {
-        testsBeforeGC = tests
+        testsBeforeEvent = tests
       })
       await testVariants({ a: [1, 2, 3, 4, 5, 6] })({
         log: false,
-        GC_Iterations: 0,
-        GC_IterationsAsync: 0,
-        GC_Interval: 0,
         clockInternal,
         ...options,
       })
 
-      return testsBeforeGC
+      return testsBeforeEvent
     }
 
-    expect({
-      none: await countTestsBeforeGC(false, {}),
-      GC_Iterations: await countTestsBeforeGC(false, { GC_Iterations: 2 }),
-      GC_IterationsAsync: await countTestsBeforeGC(true, {
-        GC_IterationsAsync: 3,
-      }),
-      GC_Interval: await countTestsBeforeGC(false, { GC_Interval: 40 }),
-    }).toEqual({
-      none: 6,
-      GC_Iterations: 2,
-      GC_IterationsAsync: 3,
-      GC_Interval: 4,
-    })
+    for (const isAsync of [false, true]) {
+      expect(
+        await countTestsBeforeEvent(isAsync, { yieldInterval: 1600 }),
+      ).toBe(4)
+      for (const yieldInterval of [undefined, null, true]) {
+        expect(await countTestsBeforeEvent(isAsync, { yieldInterval })).toBe(3)
+      }
+      // Without these waits, the event comes at the end of the run
+      for (const yieldInterval of [false, 0]) {
+        expect(await countTestsBeforeEvent(isAsync, { yieldInterval })).toBe(6)
+      }
+    }
+    // Here all tests start before the first of them ends, the fourth one after 1200 ms
+    expect(await countTestsBeforeEvent(true, { parallel: true })).toBe(4)
   })
 
   it('the run lets waiting events run before its end, so that short runs in a row do not block them', async () => {
@@ -443,7 +438,7 @@ describe('README comprehensive', () => {
           },
         },
         // While the run waited for other events, this clock would move on to the next message
-        GC_Interval: 0,
+        yieldInterval: false,
         clockInternal,
       }),
     )
@@ -561,11 +556,49 @@ describe('README comprehensive', () => {
         }),
       ).rejects.toThrow('error of getSeed')
 
+      // With the option off, this error is not logged
+      await expect(
+        testVariants({
+          a: () => {
+            throw new Error('error of a')
+          },
+          b: [3],
+        })({ parallel, log: { ...createErrorLog(messages), error: false } }),
+      ).rejects.toThrow('error of a')
+
       expect(messages).toEqual([
         '[test-variants] cannot create the next variant, args: {"a":2}\n"error of b"',
         '[test-variants] cannot create the next variant, args: {"a":2,"b":3}\n"error of getSeed"',
       ])
     }
+  })
+
+  it('log.debug: with findBestError, a message after each error tells whether it is the best one now', async () => {
+    const messages: string[] = []
+
+    const testVariants = createTestVariants((_: { a: object }) => {
+      throw new Error('error')
+    })
+
+    await testVariants({
+      // New objects at each call, so the run cannot find the variants of the errors. The first error then stays the best one
+      a: () => [{ id: 1 }, { id: 2 }],
+    })({
+      findBestError: { dontThrowIfError: true },
+      log: {
+        debug: true,
+        func: (type, message) => {
+          if (type === 'debug') {
+            messages.push(message)
+          }
+        },
+      },
+    })
+
+    expect(messages).toEqual([
+      '[test-variants] error of the test 0, the best one now: true',
+      '[test-variants] error of the test 1, the best one now: false',
+    ])
   })
 
   // endregion
@@ -659,6 +692,33 @@ describe('README comprehensive', () => {
       }),
     ).rejects.toBe(reason)
     expect(calls).toBe(0)
+  })
+
+  it('abortSignal: the run picks no other variant after an abort during its wait for other events', async () => {
+    const abortController = new AbortControllerFast()
+    const reason = new Error('aborted by user')
+    const clockInternal = new ClockMock()
+    let seeds = 0
+
+    const testVariants = createTestVariants(() => {
+      clockInternal.time.addValue(1)
+      void waitMicrotasks().then(() => {
+        abortController.abort(reason)
+      })
+    })
+
+    await expect(
+      testVariants({ a: [1, 2] })({
+        log: false,
+        yieldInterval: 1,
+        getSeed: () => {
+          seeds++
+        },
+        abortSignal: abortController.signal,
+        clockInternal,
+      }),
+    ).rejects.toBe(reason)
+    expect(seeds).toBe(1)
   })
 
   it('abortSignal: the run leaves no subscription in the signal after its end', async () => {
@@ -779,6 +839,30 @@ describe('README comprehensive', () => {
     await check({ count: Infinity })
   })
 
+  it('parallel: the run fills all free slots at once, also when each turn of a mode makes only one test', async () => {
+    let maxConcurrent = 0
+    let current = 0
+
+    // The tests end in a microtask. So they run at the same time only if the run starts them without a break
+    const testVariants = createTestVariants(async () => {
+      current++
+      maxConcurrent = Math.max(maxConcurrent, current)
+      await Promise.resolve()
+      current--
+    })
+
+    await testVariants({ a: [1, 2, 3, 4, 5, 6] })({
+      log: false,
+      parallel: 4,
+      iterationModes: [
+        { mode: 'forward', limitTests: 1 },
+        { mode: 'backward', limitTests: 1 },
+      ],
+    })
+
+    expect(maxConcurrent).toBe(4)
+  })
+
   it(
     'parallel: the tests of a parallel run can start parallel runs themselves',
     { timeout: 5000 },
@@ -850,13 +934,15 @@ describe('README comprehensive', () => {
     expect(reports).toEqual(['error', 'onError 1'])
   })
 
-  it('parallel: the run waits for its tests also when a template function throws', async () => {
+  it('parallel: when a template function throws, the run aborts the signals of its tests, and waits for their end', async () => {
     let running = 0
 
     const testVariants = createTestVariants(
-      async (_: { a: number; b: number }) => {
+      async (_: { a: number; b: number }, { abortSignal }) => {
         running++
-        await new Promise(r => setTimeout(r, 5))
+        await new Promise(resolve => {
+          abortSignal.subscribe(() => setTimeout(resolve, 5))
+        })
         running--
       },
     )
@@ -922,6 +1008,39 @@ describe('README comprehensive', () => {
     })
 
     expect(concurrentAfterError).toEqual([1, 1, 1])
+  })
+
+  it('parallel.sequentialOnError: the variants run one at a time also after an error during a wait for other events', async () => {
+    const clockInternal = new ClockMock()
+    let concurrent = 0
+    const concurrentAtStart: number[] = []
+
+    const testVariants = createTestVariants(async ({ a }: { a: number }) => {
+      concurrent++
+      concurrentAtStart.push(concurrent)
+      clockInternal.time.addValue(1)
+      if (a === 4) {
+        // Ends while the run waits after the start of the second test
+        await waitMicrotasks()
+      } else {
+        await new Promise(r => setTimeout(r, 20))
+      }
+      concurrent--
+      if (a === 4) {
+        throw new Error('error at 4')
+      }
+    })
+
+    await testVariants({ a: [1, 2, 3, 4] })({
+      log: false,
+      parallel: { count: 3, sequentialOnError: true },
+      yieldInterval: 1,
+      iterationModes: [{ mode: 'backward' }],
+      findBestError: { dontThrowIfError: true },
+      clockInternal,
+    })
+
+    expect(concurrentAtStart).toEqual([1, 2, 1, 1])
   })
 
   // endregion
@@ -2239,6 +2358,44 @@ describe('README comprehensive', () => {
     }
   })
 
+  it('onModeChange: not called after a template function has aborted the run', async () => {
+    for (const parallel of [1, 2]) {
+      const abortController = new AbortControllerFast()
+      const reason = new Error('aborted by user')
+      const events: string[] = []
+
+      const testVariants = createTestVariants(
+        ({ a }: { a: number; b: number }) => {
+          events.push(`test ${a}`)
+        },
+      )
+
+      await expect(
+        testVariants({
+          a: [1, 2],
+          b: ({ a }) => {
+            if (a === 1) {
+              return [1]
+            }
+            // Now the search finds no variant, so the turn of the mode ends too
+            abortController.abort(reason)
+            return []
+          },
+        })({
+          log: false,
+          abortSignal: abortController.signal,
+          parallel,
+          onModeChange: ({ mode }) => {
+            events.push(mode.mode)
+          },
+          iterationModes: [{ mode: 'forward' }, { mode: 'backward' }],
+        }),
+      ).rejects.toBe(reason)
+
+      expect(events).toEqual(['forward', 'test 1'])
+    }
+  })
+
   // endregion
 
   // region clock
@@ -2285,6 +2442,7 @@ describe('README comprehensive', () => {
 
     const testVariants = createTestVariants((_: { a: number }) => {
       tests++
+      clockInternal.time.addValue(1)
       // Another run can work for this long while this one waits
       void waitMicrotasks().then(() => {
         clockInternal.time.addValue(100)
@@ -2292,7 +2450,7 @@ describe('README comprehensive', () => {
     })
     await testVariants({ a: [1, 2] })({
       log: false,
-      GC_Iterations: 1,
+      yieldInterval: 1,
       limitTime: 100,
       clockInternal,
     })

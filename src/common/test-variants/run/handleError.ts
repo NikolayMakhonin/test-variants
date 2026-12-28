@@ -3,8 +3,9 @@ import type { ArgsWithSeed } from '../types'
 import type { RunContext } from './RunContext'
 
 /**
- * Saves the args of the variant that failed, when the run has a store, and ends the run with the error.
- * With findBestError, the run goes on, and only the args of a new best error are saved
+ * Handles the error of a test or of its callbacks. The first error ends the run, and is thrown. With findBestError, the
+ * run goes on instead, but only with variants that can give a better error. If the run has a store, it saves the args of
+ * the error that ends the run, or of a new best error
  */
 export function handleError<Args extends Obj>(
   runContext: RunContext<Args>,
@@ -12,19 +13,17 @@ export function handleError<Args extends Obj>(
   error: unknown,
   tests: number,
 ): PromiseOrValue<void> {
-  const { options, variantsIterator, abortController, pool, state } = runContext
+  const { options, variantsIterator, abortController, state } = runContext
   const { store, logOptions } = options
   const isFirstError = !state.hasError
   state.hasError = true
 
   if (options.findBestError) {
     const isBestError = variantsIterator.addError({ error, args, tests })
-    if (pool && logOptions.debug) {
+    if (logOptions.debug) {
       logOptions.func(
         'debug',
-        options.sequentialOnError && isFirstError
-          ? `[test-variants] sequentialOnError: switching to sequential`
-          : `[test-variants] parallel error in findBestError mode, continuing with new limits`,
+        `[test-variants] error of the test ${tests}, the best one now: ${isBestError}`,
       )
     }
     return isBestError ? store?.save(args) : undefined
@@ -32,7 +31,7 @@ export function handleError<Args extends Obj>(
 
   // Another error has already ended the run
   if (!isFirstError) {
-    return
+    return undefined
   }
   // Before the save, so that no other variant starts while it lasts
   abortController.abort(error)

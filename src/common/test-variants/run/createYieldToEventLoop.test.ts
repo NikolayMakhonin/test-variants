@@ -2,60 +2,31 @@ import { describe, expect, it } from 'vitest'
 import { ClockMock, waitMicrotasks } from '@flemist/simple-utils'
 import { createYieldToEventLoop } from './createYieldToEventLoop'
 
-type Options = {
-  GC_Iterations?: number
-  GC_IterationsAsync?: number
-  GC_Interval?: number
-}
-
 describe('createYieldToEventLoop', () => {
-  function create(options: Options) {
+  function create(yieldInterval: false | number) {
     const clock = new ClockMock()
-    const state = { iterations: 0, iterationsAsync: 0 }
     const yieldToEventLoop = createYieldToEventLoop(
+      { yieldInterval, clockInternal: clock },
       {
-        GC_Iterations: 0,
-        GC_IterationsAsync: 0,
-        GC_Interval: 0,
-        clockInternal: clock,
-        ...options,
+        // As if a test has ended just now
+        get timeLastTest() {
+          return clock.time.value()
+        },
       },
-      state,
     )
-    return { clock, state, yieldToEventLoop }
+    return { clock, yieldToEventLoop }
   }
 
-  it('0 turns each option off', () => {
-    const { clock, state, yieldToEventLoop } = create({})
-    clock.time.addValue(1e9)
-    state.iterations = 1e9
-    state.iterationsAsync = 1e9
-    expect(yieldToEventLoop()).toBeNull()
-  })
-
-  it('GC_Iterations and GC_IterationsAsync count from the last wait', async () => {
-    for (const [option, name] of [
-      ['GC_Iterations', 'iterations'],
-      ['GC_IterationsAsync', 'iterationsAsync'],
-    ] as const) {
-      const { state, yieldToEventLoop } = create({ [option]: 10 })
-      // One test can make many iterations, as the last one here
-      for (const [countBefore, count] of [
-        [9, 10],
-        [19, 25],
-      ]) {
-        state[name] = countBefore
-        expect(yieldToEventLoop()).toBeNull()
-        state[name] = count
-        const promise = yieldToEventLoop()
-        expect(promise).not.toBeNull()
-        await promise
-      }
+  it('false and 0 turn the waits off', () => {
+    for (const yieldInterval of [false, 0] as const) {
+      const { clock, yieldToEventLoop } = create(yieldInterval)
+      clock.time.addValue(1e9)
+      expect(yieldToEventLoop()).toBeNull()
     }
   })
 
-  it('GC_Interval counts from the end of the last wait, which another run can make long', async () => {
-    const { clock, yieldToEventLoop } = create({ GC_Interval: 10 })
+  it('the interval counts from the end of the last wait, which another run can make long', async () => {
+    const { clock, yieldToEventLoop } = create(10)
     for (const testDuration of [1, 6]) {
       clock.time.addValue(9)
       expect(yieldToEventLoop()).toBeNull()
@@ -67,14 +38,36 @@ describe('createYieldToEventLoop', () => {
     }
   })
 
-  it('other events run before the promise resolves', async () => {
-    const { state, yieldToEventLoop } = create({ GC_Iterations: 1 })
-    state.iterations = 1
-    let isEventHandled = false
-    void waitMicrotasks().then(() => {
-      isEventHandled = true
-    })
-    await yieldToEventLoop()
-    expect(isEventHandled).toBe(true)
+  it('a timer that is due, and any other event, comes before the promise resolves', async () => {
+    const { clock, yieldToEventLoop } = create(10)
+    for (const startEvent of [
+      (callback: () => void) => setTimeout(callback, 5),
+      (callback: () => void) => waitMicrotasks().then(callback),
+    ]) {
+      // After a message, Node.js goes through its timers only in the second turn of the event loop
+      await receiveMessage()
+      let isHandled = false
+      void startEvent(() => {
+        isHandled = true
+      })
+      const timeStart = performance.now()
+      while (performance.now() - timeStart < 50) {
+        // Blocks the event, as a sync test does. After only 10 ms, Firefox does not take the timer for due yet
+      }
+      clock.time.addValue(10)
+      await yieldToEventLoop()
+      expect(isHandled).toBe(true)
+    }
   })
 })
+
+/** Resolves in the event of a message */
+async function receiveMessage(): Promise<void> {
+  const { port1, port2 } = new MessageChannel()
+  await new Promise(resolve => {
+    port1.onmessage = resolve
+    port2.postMessage(null)
+  })
+  // Else the open port would keep Node.js running
+  port1.close()
+}

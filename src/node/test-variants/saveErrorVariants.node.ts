@@ -291,6 +291,32 @@ describe('test-variants > saveErrorVariants', () => {
       assert.strictEqual((await parseErrorVariantFile(files[0])).a, 2)
     })
 
+    it('with parallel, saves only the first error, and no other test starts meanwhile', async () => {
+      const calls: number[] = []
+      const testFunc = createTestVariants(async ({ a }: { a: number }) => {
+        calls.push(a)
+        await Promise.resolve()
+      })
+
+      await assert.rejects(
+        async () =>
+          testFunc({ a: [1, 2, 3, 4] })({
+            saveErrorVariants: { dir: TEST_DIR },
+            log: false,
+            parallel: 2,
+            onEnd: ({ args }) => {
+              throw new Error(`error of variant ${args.a}`)
+            },
+          }),
+        /error of variant 1/,
+      )
+      assert.deepStrictEqual(calls, [1, 2])
+
+      const files = await readErrorVariantFiles(TEST_DIR)
+      assert.strictEqual(files.length, 1)
+      assert.strictEqual((await parseErrorVariantFile(files[0])).a, 1)
+    })
+
     it('throws the error of the save when error-causing args cannot be saved', async () => {
       async function test(
         parallel: number,
@@ -523,7 +549,7 @@ describe('test-variants > saveErrorVariants', () => {
       })({ a: [1] })({
         saveErrorVariants: { dir: TEST_DIR, attemptsPerVariant: 3 },
         limitTests: 0, // The replay is not counted
-        GC_Interval: 10,
+        yieldInterval: 10,
         clockInternal,
         log: false,
       })

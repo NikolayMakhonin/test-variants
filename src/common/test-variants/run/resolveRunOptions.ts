@@ -44,9 +44,7 @@ function resolveParallelCount(
 /** Resolved configuration for test variants run */
 export type RunOptionsResolved<Args extends Obj> = {
   store: SaveErrorVariantsStore<Args> | null
-  GC_Iterations: number
-  GC_IterationsAsync: number
-  GC_Interval: number
+  yieldInterval: false | number
   logOptions: LogOptionsResolved
   abortSignalExternal: IAbortSignalFast | null | undefined
   onModeChange: OnModeChangeCallback | null | undefined
@@ -84,9 +82,10 @@ export function resolveRunOptions<Args extends Obj, SavedArgs = Args>(
 
   return {
     store,
-    GC_Iterations: options.GC_Iterations ?? 1000000,
-    GC_IterationsAsync: options.GC_IterationsAsync ?? 10000,
-    GC_Interval: options.GC_Interval ?? 1000,
+    yieldInterval:
+      options.yieldInterval == null || options.yieldInterval === true
+        ? 1000
+        : options.yieldInterval,
     logOptions: resolveLogOptions(options.log),
     abortSignalExternal: options.abortSignal,
     onModeChange: options.onModeChange,

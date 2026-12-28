@@ -15,7 +15,7 @@ export class ParallelInvariant {
   /**
    * Whether as many async tests as allowed should run at the same time. While the run waits for the promise of
    * onModeChange, or of an onStart that then rejects, tests without a timer end, so the others can come too late for that.
-   * The options GC_... make the run wait for other events, and then every test can end
+   * While it waits for other events because of yieldInterval, every test can end
    */
   private readonly _isLimitExpected: boolean
   private readonly _sequentialOnError: boolean
@@ -31,11 +31,7 @@ export class ParallelInvariant {
     const { parallel } = runOptions
     this._callController = callController
     this._isAsync = isAsync
-    const canWaitForEvents = [
-      runOptions.GC_Iterations,
-      runOptions.GC_IterationsAsync,
-      runOptions.GC_Interval,
-    ].some(o => o !== 0)
+    const canWaitForEvents = !!(runOptions.yieldInterval ?? true)
     const canWaitForCallback =
       callbackTypes.onModeChange === 'async' ||
       (callbackTypes.onStart === 'async' && errorSteps.includes('onStart'))

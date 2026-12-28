@@ -9,6 +9,8 @@ export type RunState = {
   iterations: number
   /** The sum of their async iterations. With the replay, because the log shows it beside `tests` */
   iterationsAsync: number
+  /** When a test has started or ended last, by the clock clockInternal. Before the first test, it is 0 */
+  timeLastTest: number
   /** How many milliseconds the longest test has taken */
   maxTestDuration: number
   /** Whether a variant has failed since the end of the replay */
@@ -22,6 +24,7 @@ export function createRunState(): RunState {
     tests: 0,
     iterations: 0,
     iterationsAsync: 0,
+    timeLastTest: 0,
     maxTestDuration: 0,
     hasError: false,
     debugVariants: 0,

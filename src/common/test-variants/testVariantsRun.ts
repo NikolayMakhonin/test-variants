@@ -54,7 +54,7 @@ export async function testVariantsRun<Args extends Obj>(
     variantsIterator,
     testOptions,
     abortController,
-    pool: parallel <= 1 ? null : new Pool(parallel),
+    pool: new Pool(parallel),
     state,
     yieldToEventLoop,
   }

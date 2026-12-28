@@ -58,6 +58,14 @@ If your `onError` does something that every failed test needs, for example close
 
 These options are now called `clock` and `clockInternal`, and they take a clock of `@flemist/simple-utils`, such as `ClockMock`, instead of a time controller. TypeScript reports an old name only if you write it in the call itself. If you keep your options in a variable, it reports nothing, and the run ignores the old name and uses the real time. So search your code for both names.
 
+### `GC_Iterations`, `GC_IterationsAsync`, `GC_Interval`
+
+One option, `yieldInterval`, takes the place of these three. It does what `GC_Interval` did in version 5: each time after this many milliseconds, the run waits until timers and other events have had their turn. The run now ignores the old names, and waits after each second by default. TypeScript reports an old name only if you write it in the call itself, not if you keep your options in a variable. So search your code for the three names:
+
+- If you have set one of them to a small number, because timers or other events must come often during the run, set `yieldInterval` to a small number of milliseconds instead.
+- If you have set all three to 0, so that the run never waits, set `yieldInterval` to `false` instead.
+- In all other cases, remove the old names.
+
 ### `timeout`, `TimeoutError`
 
 An async test that takes longer than its `timeout` now always fails with a `TimeoutError`. Version 5 checked the time only once in 100 ms, so a test that ended before the next check passed. For example, a test of 90 ms passed with `timeout: 20`. If your tests need more time, raise `timeout`.

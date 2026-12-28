@@ -164,20 +164,12 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   /** What to write into the log. true means the defaults of TestVariantsLogOptions, false nothing. Default: true */
   log?: null | boolean | TestVariantsLogOptions
   /**
-   * Each time after this many iterations, the run waits until timers and other events have had their turn. Sync tests
-   * block them, and so do async tests that wait only for promises. 0 turns this off. Default: 1000000
+   * Each time after this many milliseconds, the run waits before its next test until timers and other events have had
+   * their turn. Sync tests block them, and so do async tests that wait only for promises. Without these waits, a long
+   * run of such tests can exceed the browserDisconnectTimeout of Karma. true means 1000, and false and 0 turn the waits
+   * off. Default: 1000
    */
-  GC_Iterations?: null | number
-  /**
-   * Like GC_Iterations, but it counts only async iterations. In Node.js 20.0.0, such a wait also frees the memory of
-   * async tests that have failed. Default: 10000
-   */
-  GC_IterationsAsync?: null | number
-  /**
-   * Like GC_Iterations, but after this many milliseconds. Without it, a long run of sync tests can exceed the
-   * browserDisconnectTimeout of Karma. Default: 1000
-   */
-  GC_Interval?: null | number
+  yieldInterval?: null | boolean | number
   /**
    * The clock by which the run itself measures limitTime, timeout, and all its other times. It is separate from
    * `clock`, so that a mocked time of the tests does not stop these times. Pass a mock only to test this library.
@@ -402,8 +394,8 @@ export type TestVariantsLogOptions = {
   start?: null | boolean
   /**
    * How many tests have started, and how long the run has taken, each time after this many milliseconds, also while an
-   * async test runs. Sync tests block this message until the run waits as `GC_Interval` says, so it can come later. true
-   * means 5000, and false and 0 turn these messages off. Default: 5000
+   * async test runs. Sync tests block this message until the run waits as `yieldInterval` says, so it can come later.
+   * true means 5000, and false and 0 turn these messages off. Default: 5000
    */
   progress?: null | boolean | number
   /** The end of the run, unless an error or an abort has ended it. Default: true */

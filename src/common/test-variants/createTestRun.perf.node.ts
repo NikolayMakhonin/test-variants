@@ -129,8 +129,8 @@ describe('createTestRun perf', () => {
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [69829 +/- 16612, 84885 +/- 20219, 92036 +/- 24499, 607613 +/- 115108, 1489245 +/- 336538]
-    // gc.allocatedBytes.absoluteDiff: [43200 +/- 0, 51995 +/- 23, 96000 +/- 0, 64000 +/- 0, 77600 +/- 0]
+    // cycles.absoluteDiff: [48140 +/- 174, 58782 +/- 1385, 59715 +/- 253, 403079 +/- 560, 1034222 +/- 44867]
+    // gc.allocatedBytes.absoluteDiff: [44368 +/- 40, 53339 +/- 83, 97600 +/- 0, 64000 +/- 0, 77600 +/- 0]
   })
 
   it('async tests: alone, with callbacks, and with a timeout, also ten at a time', async () => {
@@ -150,7 +150,7 @@ describe('createTestRun perf', () => {
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [103528 +/- 18974, 122826 +/- 22402, 417937 +/- 66455, 322087 +/- 60730]
-    // gc.allocatedBytes.absoluteDiff: [89243 +/- 8027, 98037 +/- 8038, 251365 +/- 3452, 229875 +/- 11467]
+    // cycles.absoluteDiff: [79684 +/- 2535, 96210 +/- 1902, 308167 +/- 15121, 245923 +/- 24450]
+    // gc.allocatedBytes.absoluteDiff: [87376 +/- 0, 98043 +/- 8032, 251376 +/- 3442, 227208 +/- 0]
   })
 })

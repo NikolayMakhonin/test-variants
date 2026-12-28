@@ -77,15 +77,12 @@ const result = await testVariants({
   // All parameters are optional
   // Missing values or null mean default value is used
 
-  // Each time after N iterations, N async iterations, or N milliseconds,
-  // the run waits until timers and other events have had their turn
+  // Each time after N milliseconds, the run waits before its next test
+  // until timers and other events have had their turn
   // Sync tests block them, and so do async tests that wait only for promises
-  // Without these waits, a long run of sync tests can exceed the browserDisconnectTimeout of Karma,
-  // and Node.js 20.0.0 keeps the memory of async tests that have failed
-  // Each of the three options works independently of the others; 0 to disable it
-  GC_Iterations: number,      // default: 1000000
-  GC_IterationsAsync: number, // default: 10000
-  GC_Interval: number,        // default: 1000 (milliseconds)
+  // Without these waits, a long run of such tests can exceed the browserDisconnectTimeout of Karma
+  // true means the default, false/0 to disable
+  yieldInterval: number | boolean, // default: 1000 (milliseconds)
 
   // Console output parameters, default: true
   log: true, // all console output parameters default
@@ -95,7 +92,7 @@ const result = await testVariants({
     // message about test start
     start: boolean,           // default: true
     // every N milliseconds shows progress info and statistics; true means the default, false/0 to disable
-    // It is also shown while an async test runs. Sync tests delay it until the next wait of GC_Interval
+    // It is also shown while an async test runs. Sync tests delay it until the next wait of yieldInterval
     progress: number | boolean, // default: 5000 (milliseconds)
     // message about test completion
     completed: boolean,       // default: true

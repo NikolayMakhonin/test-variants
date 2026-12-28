@@ -74,7 +74,7 @@ export async function runStressTest(
     saveErrorVariants: {
       // The date of the last change of the generators. A saved variant holds the args with a seed, from which changed
       // generators make another case. So with such a change, begin a new folder
-      dir: 'tmp/test/runStressTest/variants-2026-12-28',
+      dir: 'tmp/test/runStressTest/variants-2026-12-29',
       attemptsPerVariant: 10,
       useToFindBestError: options?.useToFindBestError,
     },

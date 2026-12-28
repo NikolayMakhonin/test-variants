@@ -83,10 +83,16 @@ export function createTestRun<Args extends Obj>(
     }
   }
 
-  function updateMaxTestDuration(duration: number): void {
+  /** Call at the end of a test. Returns how long it has taken */
+  function recordTestEnd(timeStart: number): number {
+    const time = clockTime.value()
+    const duration = time - timeStart
+    state.timeLastTest = time
+    // With Math.max, so with a write for each test, a run of empty tests took 4 to 18% more time
     if (duration > state.maxTestDuration) {
       state.maxTestDuration = duration
     }
+    return duration
   }
 
   /**
@@ -118,19 +124,20 @@ export function createTestRun<Args extends Obj>(
     isRepeat: null | undefined | boolean,
   ): PromiseOrValue<TestIterations | null> {
     const timeStart = clockTime.value()
+    // Not only at the end, because a parallel run can start many tests before any of them ends
+    state.timeLastTest = timeStart
     let timeout: null | undefined | number
 
     function onTestSuccess(
       value: TestVariantsTestResult,
       isAsync: boolean,
     ): PromiseOrValue<TestIterations | null> {
-      const duration = clockTime.value() - timeStart
+      const duration = recordTestEnd(timeStart)
       // No timer can interrupt a test while it blocks the thread, so it can end by itself after its timeout
       if (timeout && duration > timeout) {
         return onTestFail(createTimeoutError(timeout))
       }
 
-      updateMaxTestDuration(duration)
       const result = normalizeTestResult(value, isAsync)
       const promiseOrVoid =
         onEnd &&
@@ -141,7 +148,7 @@ export function createTestRun<Args extends Obj>(
     }
 
     function onTestFail(error: unknown): PromiseOrValue<null> {
-      updateMaxTestDuration(clockTime.value() - timeStart)
+      recordTestEnd(timeStart)
       // An abort of the run, by the user or by the error of another variant, makes the running tests fail too. Such an error
       // tells nothing about its own variant. An abort that comes later, while onEnd lasts, is not the reason of the error
       const isReported = !isRepeat && !testOptions.abortSignal.aborted

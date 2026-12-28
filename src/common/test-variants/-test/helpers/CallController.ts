@@ -10,10 +10,14 @@ import {
   type PromiseOrValue,
 } from '@flemist/simple-utils'
 import type { TestIterations } from '../../types'
-import { ITERATIONS_ASYNC, ITERATIONS_SYNC } from '../constants'
 import type { TestCase } from '../generators/generateTestCase'
 import { getParallelLimit } from './getParallelLimit'
 import { isLogEnabled, log } from './log'
+
+// What the tests return. The numbers differ from each other, and from 1, which the run counts for a test that returns
+// nothing. So a wrong count of the tests of one kind changes the sum of the run
+const ITERATIONS_SYNC = 10
+const ITERATIONS_ASYNC = 1000
 
 type CallControllerCallOptions = {
   /** The signal that the library gives the test */
