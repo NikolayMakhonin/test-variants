@@ -1304,19 +1304,19 @@ describe('README comprehensive', () => {
   })
 
   it('findBestError.limitArgOnError function: custom per-arg limiting', async () => {
-    const limitedArgs: string[] = []
+    const limitedArgs = new Set<string>()
 
     const testVariants = createTestVariants(
       ({ a, b }: { a: number; b: number }) => {
-        if (a === 2 && b === 2) throw new Error('error')
+        if (a === 2 && b === 3) throw new Error('error')
       },
     )
 
     await testVariants({ a: [1, 2, 3], b: [1, 2, 3] })({
       log: false,
       findBestError: {
-        limitArgOnError: ({ name }) => {
-          limitedArgs.push(name)
+        limitArgOnError: ({ name, values, maxValueIndex }) => {
+          limitedArgs.add(`${name}=${values[maxValueIndex]}`)
           return name === 'b' // Only limit 'b', not 'a'
         },
         dontThrowIfError: true,
@@ -1324,9 +1324,8 @@ describe('README comprehensive', () => {
       cycles: 2,
     })
 
-    // Function was called for each arg
-    expect(limitedArgs).toContain('a')
-    expect(limitedArgs).toContain('b')
+    // The function is asked for each arg, with its value in the failed variant
+    expect(limitedArgs).toEqual(new Set(['a=2', 'b=3']))
   })
 
   it('findBestError.includeErrorVariant: includes error variant in subsequent iterations', async () => {
@@ -1377,6 +1376,34 @@ describe('README comprehensive', () => {
     // Seeds generated for each test
     expect(testsAtSeedGen).toEqual([0, 1, 2])
     expect(receivedSeeds).toEqual([0, 100, 200])
+  })
+
+  it('getSeed: timeout, the callbacks, and the best error get the seed too', async () => {
+    const seeds: unknown[] = []
+
+    const result = await createTestVariants((_: { a: number }) => {
+      throw new Error('error')
+    })({ a: [1] })({
+      log: false,
+      getSeed: () => 'seed',
+      timeout: ({ seed }) => {
+        seeds.push(seed)
+        return null
+      },
+      onStart: ({ args }) => {
+        seeds.push(args.seed)
+      },
+      onEnd: ({ args }) => {
+        seeds.push(args.seed)
+      },
+      onError: ({ args }) => {
+        seeds.push(args.seed)
+      },
+      findBestError: { dontThrowIfError: true },
+    })
+    seeds.push(result.bestError?.args.seed)
+
+    expect(seeds).toEqual(['seed', 'seed', 'seed', 'seed', 'seed'])
   })
 
   // endregion
@@ -2186,20 +2213,17 @@ describe('README comprehensive', () => {
     ).rejects.toThrow(TimeoutError)
   })
 
-  it('timeout: null from function form disables timeout for that variant', async () => {
-    const calls: number[] = []
+  it('timeout: null, undefined, and 0 mean no timeout, also from function form', async () => {
+    const run = createTestVariants((_: { a: number }) => delay(10))({ a: [1] })
 
-    const testVariants = createTestVariants(async ({ a }: { a: number }) => {
-      await new Promise(r => setTimeout(r, 10))
-      calls.push(a)
-    })
-
-    await testVariants({ a: [1, 2] })({
-      log: false,
-      timeout: () => null,
-    })
-
-    expect(calls).toEqual([1, 2])
+    for (const timeout of [null, undefined, 0]) {
+      expect(await run({ log: false, timeout })).toMatchObject({
+        iterations: 1,
+      })
+      expect(await run({ log: false, timeout: () => timeout })).toMatchObject({
+        iterations: 1,
+      })
+    }
   })
 
   it('timeout: sync test completing within timeout succeeds', async () => {

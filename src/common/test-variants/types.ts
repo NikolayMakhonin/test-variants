@@ -1,365 +1,433 @@
+/* eslint-disable max-lines -- The whole contract of the library is here, so its reader finds an option with all its parts in one file */
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
 import type { IClock, Obj, PromiseOrValue } from '@flemist/simple-utils'
 import type { TestVariantsTemplatesExt } from './iterator/types'
 
 export type { TestVariantsTemplatesExt } from './iterator/types'
 
-// region Public API types
-
-export type Equals = (a: any, b: any) => boolean
-
-/** Args with seed from getSeed */
-export type ArgsWithSeed<Args extends Obj> = Args & { seed: any }
-
-// region Mode configuration types
-
-/** Base mode configuration shared by all modes */
-export type BaseModeConfig = {
-  /** Maximum time in ms for this phase; does not interrupt a running test, only prevents starting the next iteration */
-  limitTime?: null | number
-  /** Maximum total picks in this phase */
-  limitTests?: null | number
-}
-
-/** Sequential mode configuration shared by forward and backward modes */
-export type SequentialModeConfig = BaseModeConfig & {
-  /** Number of full passes through all variants */
-  cycles?: null | number
-  /** Number of repeat tests per variant */
-  attemptsPerVariant?: null | number
-}
-
-/** Forward mode configuration */
-export type ForwardModeConfig = SequentialModeConfig & {
-  mode: 'forward'
-}
-
-/** Backward mode configuration - iterates from last to first combination within limits */
-export type BackwardModeConfig = SequentialModeConfig & {
-  mode: 'backward'
-}
-
-/** Random mode configuration */
-export type RandomModeConfig = BaseModeConfig & {
-  mode: 'random'
-}
-
-/** Mode configuration for iteration phase */
-export type ModeConfig =
-  ForwardModeConfig | BackwardModeConfig | RandomModeConfig
-
-export type ModeType = ModeConfig['mode']
-
-// endregion
-
-// region GetSeedParams
-
-/** Parameters passed to getSeed function for generating test seeds */
-export type GetSeedParams = {
-  /** Total number of tests run, not counting saveErrorVariants replay, so the seeds are the same with any saved variants */
-  tests: number
-}
-
-// endregion
-
-// region LimitArgOnError
-
-/** Options for limiting per-arg indexes on error */
-export type LimitArgOnErrorOptions = {
-  /** Arg name */
-  name: string
-  /** Current template values array for this arg */
-  values: readonly any[]
-  /** Current max value index limit for this arg; null if no limit */
-  maxValueIndex: number | null
-}
-
-/** Callback to decide whether to apply limit for specific arg */
-export type LimitArgOnError = (options: LimitArgOnErrorOptions) => boolean
-
-// endregion
-
-// region Log options
-
-/** Log entry type for custom log function */
-export type TestVariantsLogType = Exclude<
-  keyof TestVariantsLogOptions,
-  'func' | 'format'
->
-
-/** Custom log function signature */
-export type TestVariantsLogFunc = (
-  type: TestVariantsLogType,
-  message: string,
-) => void
-
-/** Custom format function for log output; converts any value to string */
-export type TestVariantsLogFormat = (obj: any) => string
-
-/** Logging options for test-variants */
-export type TestVariantsLogOptions = {
-  /** Log saved error variants replay; default true */
-  replay?: null | boolean
-  /** Log at test start with memory info; default true */
-  start?: null | boolean
-  /** Progress log interval in ms; false/0 to disable; default 5000 */
-  progress?: null | false | number
-  /** Log on completion; default true */
-  completed?: null | boolean
-  /** Log the errors of the test, the templates, getSeed, and timeout with the args, and of the callbacks with their event; default true */
-  error?: null | boolean
-  /** Log mode changes with all parameters, the first mode at the start, later modes only together with a progress message; default true */
-  modeChange?: null | boolean
-  /** Debug logging for internal behavior; default false */
-  debug?: null | boolean
-  /** Custom log function; receives log type and formatted message */
-  func?: null | TestVariantsLogFunc
-  /** Custom formatter for objects in log messages */
-  format?: null | TestVariantsLogFormat
-}
-
-// endregion
-
-// region SaveErrorVariants options
-
-/** Options for generating error variant file path */
-export type GenerateErrorVariantFilePathOptions = {
-  sessionDate: Date
-}
-
-/** Options for saving and replaying error-causing parameter combinations */
-export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
-  /** Directory path for error variant JSON files */
-  dir: string
-  /** Retry attempts per variant during replay phase (default: 1) */
-  attemptsPerVariant?: null | number
-  /** Custom file path generator; returns path relative to dir, or absolute path; null - use default path */
-  getFilePath?:
-    null | ((options: GenerateErrorVariantFilePathOptions) => string | null)
-  /** Transform args before JSON serialization */
-  argsToJson?: null | ((args: ArgsWithSeed<Args>) => string | SavedArgs)
-  /** Transform parsed JSON back to args */
-  jsonToArgs?: null | ((json: SavedArgs) => ArgsWithSeed<Args>)
-  /** Use saved errors to set findBestError limits instead of throwing on replay */
-  useToFindBestError?: null | boolean
-  /** Extend template with extra args from limit if they are missing */
-  extendTemplates?: null | boolean
-}
-
-// endregion
-
-// region Test function
-
-/** Options passed to test function */
-export type TestVariantsTestOptions = {
-  abortSignal: IAbortSignalFast
-  /** The option `clock` of the run. A test that takes its dates, times, and timers from it can run with a mocked time */
-  clock: IClock
-}
-
-/** How many iterations a test has made */
-export type TestIterations = {
-  iterationsAsync: number
-  iterationsSync: number
-}
-
-/** Result of user's test function (number treated as iterationsSync) */
-export type TestVariantsTestResult = number | void | TestIterations
-
-/** User's test function */
+/**
+ * Tests one variant, which is one combination of the values of the args. Each call counts as one test. The test fails if
+ * the function throws, or if the promise that it returns rejects
+ */
 export type TestVariantsTest<Args extends Obj> = (
   args: ArgsWithSeed<Args>,
   options: TestVariantsTestOptions,
 ) => PromiseOrValue<TestVariantsTestResult>
 
-// endregion
-
-// region FindBestError options
-
-/** Options for finding the earliest failing variant across multiple test runs */
-export type FindBestErrorOptions = {
-  /** Custom equality for comparing arg values when finding indexes; default Object.is */
-  equals?: null | Equals
-  /** Limit per-arg indexes on error; boolean enables/disables, function for custom per-arg logic */
-  limitArgOnError?: null | boolean | LimitArgOnError
-  /** When true, error variant is included in iteration (for debugging); default false excludes it */
-  includeErrorVariant?: null | boolean
-  /** Return found error instead of throwing after all cycles complete */
-  dontThrowIfError?: null | boolean
+/** The args of a test, with the seed that getSeed gives. Without getSeed, they have no seed */
+export type ArgsWithSeed<Args extends Obj> = Args & {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- getSeed can give any value, and tests use it without a cast
+  seed?: any
 }
 
-// endregion
-
-// region Result types
-
-/** Best error found during test run */
-export type TestVariantsBestError<Args extends Obj> = {
-  error: any
-  args: Args
-  /** Number of tests run before the error (including attemptsPerVariant) */
-  tests: number
-}
-
-/** Result of test variants run */
-export type TestVariantsResult<Args extends Obj> = {
-  /** Total number of sync and async iterations, not counting saveErrorVariants replay */
-  iterations: number
-  bestError: null | TestVariantsBestError<Args>
-}
-
-// endregion
-
-// region Error event
-
-/** Error event passed to onError callback */
-export type TestErrorEvent<Args extends Obj> = {
-  error: any
-  args: Args
-  /** Number of tests run before this error (including attemptsPerVariant) */
-  tests: number
-}
-
-/** Callback invoked when a test variant throws an error */
-export type OnErrorCallback<Args extends Obj> = (
-  event: TestErrorEvent<Args>,
-) => PromiseOrValue<void>
-
-// endregion
-
-// region Test start event
-
-/** Test start event passed to onStart callback */
-export type TestStartEvent<Args extends Obj> = {
-  /** Args of the variant about to run (including seed if getSeed provided) */
-  args: Args
-  /** Index of this test run; equals total tests run before this one (including attemptsPerVariant) */
-  tests: number
-}
-
-/** Callback invoked before each single test run */
-export type OnTestStartCallback<Args extends Obj> = (
-  event: TestStartEvent<Args>,
-) => PromiseOrValue<void>
-
-// endregion
-
-// region Test end event
-
-/** Test end event passed to onEnd callback */
-export type TestEndEvent<Args extends Obj> = TestStartEvent<Args> & {
-  /** Iteration counts returned by the test; absent when the test threw */
-  result?: TestIterations
-  /** Error thrown by the test; absent on success */
-  error?: any
-}
-
-/** Callback invoked after each single test run, on both success and error */
-export type OnTestEndCallback<Args extends Obj> = (
-  event: TestEndEvent<Args>,
-) => PromiseOrValue<void>
-
-// endregion
-
-// region Mode change event
-
-/** Mode change event passed to onModeChange callback */
-export type ModeChangeEvent = {
-  /** Current mode configuration */
-  mode: ModeConfig
-  /** Current mode index in iterationModes array */
-  modeIndex: number
-  /** Number of tests run before this mode change */
-  tests: number
-}
-
-/** Callback invoked when iteration mode changes */
-export type OnModeChangeCallback = (
-  event: ModeChangeEvent,
-) => PromiseOrValue<void>
-
-// endregion
-
-// region Parallel options
-
-/** Options for parallel test execution */
-export type ParallelOptions = {
-  /** Number of parallel threads; true = unlimited, false/1 = sequential */
-  count?: null | number | boolean
-  /** Switch to sequential mode after first error in findBestError mode */
-  sequentialOnError?: null | boolean
-}
-
-// endregion
-
-// region Run options
-
-export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
+export type TestVariantsTestOptions = {
   /**
-   * Callback invoked before each single test run.
-   * When it throws, the variant counts as failed with this error, and onError is not called
+   * Aborts when the test should stop: if it takes longer than its timeout, if the abortSignal of the run aborts, or if
+   * an error of a parallel test ends the run. It also aborts at the end of the run, so that everything that a test has
+   * left running can stop
    */
-  onStart?: null | OnTestStartCallback<Args>
-  /**
-   * Callback invoked after each single test run, on both success and error.
-   * When it throws, the variant counts as failed with this error, and onError is not called
-   */
-  onEnd?: null | OnTestEndCallback<Args>
-  /** Callback invoked when a test variant throws an error. When the callback throws, its error replaces this error */
-  onError?: null | OnErrorCallback<Args>
-  /** Callback invoked when iteration mode changes. When it throws, the run ends, also with findBestError */
-  onModeChange?: null | OnModeChangeCallback
-  /** Pause debugger on error */
-  pauseDebuggerOnError?: null | boolean
-  /** Wait for garbage collection after iterations; 0 to disable; default 1000000 */
-  GC_Iterations?: null | number
-  /** Same as GC_Iterations but only for async test variants, required for 10000 and more of Promise rejections; 0 to disable; default 10000 */
-  GC_IterationsAsync?: null | number
-  /** Wait for garbage collection after time interval in ms, required to prevent the karma browserDisconnectTimeout; 0 to disable; default 1000 */
-  GC_Interval?: null | number
-  /** Logging options; null/true uses defaults; false disables all; object for fine-grained control */
-  log?: null | boolean | TestVariantsLogOptions
-  abortSignal?: null | IAbortSignalFast
-  /** Parallel execution; true = unlimited, number = max parallel, false/1 = sequential, object = ParallelOptions */
-  parallel?: null | number | boolean | ParallelOptions
-  /** Number of full passes through all variants; default 1 */
-  cycles?: null | number
-  /** Generates seed for reproducible randomized testing; seed is added to args */
-  getSeed?: null | ((params: GetSeedParams) => any)
-  /** Iteration modes (variant traversal methods); each mode runs until its limits are reached */
-  iterationModes?: null | readonly ModeConfig[]
-  findBestError?: null | FindBestErrorOptions
-  /** Save error-causing args to files and replay them before normal iteration. Does nothing in a browser */
-  saveErrorVariants?: null | SaveErrorVariantsOptions<Args, SavedArgs>
-  /** Maximum total number of tests run (including attemptsPerVariant), not counting saveErrorVariants replay; default null - unlimited */
-  limitTests?: null | number
-  /** Maximum total duration in milliseconds; does not interrupt a running test, only prevents starting the next iteration; use timeout to interrupt individual tests; not applied during saveErrorVariants replay to ensure all previously failing variants are verified */
-  limitTime?: null | number
-  /** The clock that every test gets. Pass a ClockMock to run the tests with a mocked time. Default: clockReal */
-  clock?: null | IClock
-  /**
-   * The clock by which the run itself measures limitTime, timeout, and all its other times. It is separate from `clock`,
-   * so that a mocked time of the tests does not stop these times. Pass a mock only to test this library.
-   * Default: clockReal
-   */
-  clockInternal?: null | IClock
-  /** Throws TimeoutError if single test run exceeds this timeout */
-  timeout?: null | number | ((args: Args) => number | null | undefined)
+  abortSignal: IAbortSignalFast
+  /** The option `clock` of the run. A test that takes dates, times, and timers from it can run with a mocked time */
+  clock: IClock
 }
 
-// endregion
+/**
+ * How many iterations the test has made, for a test that checks many cases in a loop of its own. The result of the run
+ * holds their sum. A number counts as iterationsSync. Without a value, the test counts as one iteration, which is async
+ * if the test has returned a promise
+ */
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- Without void, a test that returns nothing would not fit
+export type TestVariantsTestResult = number | void | TestIterations
 
-// region Run
+export type TestIterations = {
+  iterationsAsync: number
+  iterationsSync: number
+}
 
-/** Runs the test with the variants of the templates. The promise rejects with the error that ends the run */
-export type TestVariantsCall<Args extends Obj> = <SavedArgs = Args>(
-  options?: null | TestVariantsRunOptions<Args, SavedArgs>,
-) => Promise<TestVariantsResult<Args>>
-
-/** Sets the templates, which give the values of each arg */
+/**
+ * Takes the templates. The template of an arg is an array of its values, or a function that gives this array. The
+ * function gets the args that stand before its own one in the templates. If it gives an empty array, no variant has
+ * these args
+ */
 export type TestVariantsSetArgs<Args extends Obj> = <ArgsExtra extends Obj>(
   args: TestVariantsTemplatesExt<Omit<Args, 'seed'>, ArgsExtra>,
 ) => TestVariantsCall<Args>
 
-// endregion
+/**
+ * Runs the tests. The promise rejects with the error that ends the run. With findBestError, an error of a test does not
+ * end the run, and the promise rejects at the end with the best error
+ */
+export type TestVariantsCall<Args extends Obj> = <SavedArgs = Args>(
+  options?: null | TestVariantsRunOptions<Args, SavedArgs>,
+) => Promise<TestVariantsResult<Args>>
 
-// endregion
+export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
+  /**
+   * The modes in which the run goes through the variants. They take turns in the order of this list, and after the last
+   * one the first one comes again. The turn of a mode ends when the mode has made its `cycles`, or when it reaches a
+   * limit of its own. Its next turn goes on from there. Default: one mode `forward`
+   */
+  iterationModes?: null | readonly ModeConfig[]
+  /**
+   * How many times the run goes through all variants. With iterationModes, it is how many times each mode `forward` and
+   * `backward` has to make its own `cycles`. The run checks this after each turn of the last mode in the list. Modes
+   * `random` do not count. With such modes alone, the run goes on until it reaches its own limitTests or limitTime, or
+   * until an error or an abort ends it. Default: 1
+   */
+  cycles?: null | number
+  /**
+   * How many tests the run can make. Each repeat of a variant counts, but the tests of saved variants do not. By
+   * default, there is no limit
+   */
+  limitTests?: null | number
+  /**
+   * How many milliseconds the run can take. After this time it starts no other test, but it does not interrupt a
+   * running one. Use `timeout` for that. The run tests all saved variants in any case, but the time of their tests
+   * counts too. By default, there is no limit
+   */
+  limitTime?: null | number
+  /**
+   * Gives a seed for each test, such as a random number. The test gets it as `seed` among its args. If the test makes
+   * all its random values from the seed, a test that has failed can be repeated with the same values
+   */
+  getSeed?: null | ((params: GetSeedParams) => unknown)
+  /**
+   * How many async tests can run at the same time. true means any number of them, and false means one. If a test fails,
+   * the run aborts the signals of the other running tests, and ends when they have ended. With findBestError, it lets
+   * them go on. Default: 1
+   */
+  parallel?: null | number | boolean | ParallelOptions
+  /**
+   * How many milliseconds a test can take, or a function that gives this number for each test. A test that takes longer
+   * fails with a TimeoutError. If it is async, its signal aborts up to 100 ms after this time, and the run does not
+   * wait for its end. With null, undefined, or 0, there is no limit
+   */
+  timeout?:
+    null | number | ((args: ArgsWithSeed<Args>) => number | null | undefined)
+  /**
+   * Aborts the run. The run then starts no other test, and aborts the signals of the running ones. When they have
+   * ended, it rejects with the reason of the abort
+   */
+  abortSignal?: null | IAbortSignalFast
+  /** The clock that every test gets. Pass a ClockMock to run the tests with a mocked time. Default: clockReal */
+  clock?: null | IClock
+  /**
+   * Searches for the best error instead of ending at the first one. The best error is that of the failing variant that
+   * comes first in the order of the mode `forward`. If the templates list their simplest values first, this variant is
+   * the easiest one to debug. After each error, the run goes on only with the variants before the failed one
+   */
+  findBestError?: null | FindBestErrorOptions
+  /**
+   * Saves the variant of an error into a file, and tests all saved variants at the start of each later run. Works only
+   * in Node.js. In a browser, this option does nothing
+   */
+  saveErrorVariants?: null | SaveErrorVariantsOptions<Args, SavedArgs>
+  /**
+   * Runs a `debugger` statement after an error, at which an attached debugger stops. If you stay there for more than 50
+   * ms, the run repeats the variant, up to 5 times, so that you can step through its test. Default: true
+   */
+  pauseDebuggerOnError?: null | boolean
+  /**
+   * Called before each test. If it throws, the test does not run, and its variant counts as failed with this error.
+   * Neither onEnd nor onError is called for it then
+   */
+  onStart?: null | OnTestStartCallback<Args>
+  /**
+   * Called after each test, also after a failed one. If it throws, the variant counts as failed with this error, and
+   * onError is not called for it
+   */
+  onEnd?: null | OnTestEndCallback<Args>
+  /**
+   * Called after onEnd if the test has failed, but not if it has failed after an abort of the run, by abortSignal or by
+   * an error of a parallel test. If it throws, its error takes the place of the error of the test
+   */
+  onError?: null | OnErrorCallback<Args>
+  /**
+   * Called when the turn of a mode begins, also at the start of the run, but after the tests of the saved variants. If
+   * it throws, the run ends with this error, also with findBestError
+   */
+  onModeChange?: null | OnModeChangeCallback
+  /** What to write into the log. true means the defaults of TestVariantsLogOptions, false nothing. Default: true */
+  log?: null | boolean | TestVariantsLogOptions
+  /**
+   * Each time after this many iterations, the run waits until timers and other events have had their turn. Sync tests
+   * block them, and so do async tests that wait only for promises. 0 turns this off. Default: 1000000
+   */
+  GC_Iterations?: null | number
+  /**
+   * Like GC_Iterations, but it counts only async iterations. In Node.js 20.0.0, such a wait also frees the memory of
+   * async tests that have failed. Default: 10000
+   */
+  GC_IterationsAsync?: null | number
+  /**
+   * Like GC_Iterations, but after this many milliseconds. Without it, a long run of sync tests can exceed the
+   * browserDisconnectTimeout of Karma. Default: 1000
+   */
+  GC_Interval?: null | number
+  /**
+   * The clock by which the run itself measures limitTime, timeout, and all its other times. It is separate from
+   * `clock`, so that a mocked time of the tests does not stop these times. Pass a mock only to test this library.
+   * Default: clockReal
+   */
+  clockInternal?: null | IClock
+}
+
+/** A way in which the run goes through the variants */
+export type ModeConfig =
+  ForwardModeConfig | BackwardModeConfig | RandomModeConfig
+
+/**
+ * Goes through all variants from the first one to the last one. The last arg of the templates changes first, like the
+ * last digit when counting: `{ a: [1, 2], b: [1, 2] }` gives a=1 b=1, a=1 b=2, a=2 b=1, a=2 b=2
+ */
+export type ForwardModeConfig = SequentialModeConfig & {
+  mode: 'forward'
+}
+
+/** Goes through all variants from the last one to the first one, in the reverse order of the mode `forward` */
+export type BackwardModeConfig = SequentialModeConfig & {
+  mode: 'backward'
+}
+
+/** Takes a random variant for each test. It can take the same one again, so this mode has no `cycles` */
+export type RandomModeConfig = BaseModeConfig & {
+  mode: 'random'
+}
+
+/** The options that only the modes `forward` and `backward` have */
+export type SequentialModeConfig = BaseModeConfig & {
+  /** How many times the mode goes through all variants until its turn ends. Default: 1 */
+  cycles?: null | number
+  /**
+   * How many times in a row each variant is tested. With getSeed, each of these tests has a seed of its own. Default: 1
+   */
+  attemptsPerVariant?: null | number
+}
+
+/** The limits of a turn, which each mode can have. When a turn reaches one of them, the next mode has its turn */
+export type BaseModeConfig = {
+  /**
+   * How many milliseconds a turn can take, from its first test on. A running test is not interrupted. By default, there
+   * is no limit
+   */
+  limitTime?: null | number
+  /** How many tests a turn can make. Each repeat by attemptsPerVariant counts. By default, there is no limit */
+  limitTests?: null | number
+}
+
+export type ModeType = ModeConfig['mode']
+
+export type GetSeedParams = {
+  /**
+   * How many tests have started before this one. The tests of saved variants do not count, so the seeds do not depend
+   * on them
+   */
+  tests: number
+}
+
+export type ParallelOptions = {
+  /** Means the same as the option `parallel` with a number or a boolean. Default: 1 */
+  count?: null | number | boolean
+  /** With findBestError, only one test runs at a time after the first error */
+  sequentialOnError?: null | boolean
+}
+
+export type FindBestErrorOptions = {
+  /**
+   * Tells whether two values of an arg are the same. By it, the run finds the variant of an error, and each saved
+   * variant, among the variants of the templates. Set it if a template function makes new objects at each call, or if a
+   * saved variant has objects. An error whose variant is not found does not narrow the search. Default: Object.is
+   */
+  equals?: null | Equals
+  /**
+   * With true, an error also limits each arg by itself. The run then leaves out the variants in which an arg has a
+   * value that comes later in its template than its value in the failed variant. For example, after an error of a=2
+   * b=1, it leaves out a=1 b=2, although this variant comes before the failed one. A function decides this for each arg
+   */
+  limitArgOnError?: null | boolean | LimitArgOnError
+  /** With true, the run can test the best failed variant again. This serves only to test this library */
+  includeErrorVariant?: null | boolean
+  /** With true, the run does not reject with the best error, but gives it as `bestError` of its result */
+  dontThrowIfError?: null | boolean
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- An arg can have values of any type, and the function reads their properties without a cast
+export type Equals = (a: any, b: any) => boolean
+
+/**
+ * Decides whether the run leaves out the values of an arg that come after the one at maxValueIndex. The run asks it anew
+ * for each variant, so it should be fast, and always give the same answer for the same options
+ */
+export type LimitArgOnError = (options: LimitArgOnErrorOptions) => boolean
+
+export type LimitArgOnErrorOptions = {
+  /** The name of the arg */
+  name: string
+  /**
+   * All values of the arg. If a template function gives them, they depend on the args before it, and can be fewer than in
+   * the failed variant
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- An arg can have values of any type, and the function compares them without a cast
+  values: readonly any[]
+  /** The index of the value that the arg has in the best failed variant */
+  maxValueIndex: number
+}
+
+export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
+  /**
+   * The folder of the saved variants. A run saves into one file, in which a better error of findBestError replaces the
+   * one before. At its start, a run tests the variants of all `*.json` files in this folder, but not in the folders
+   * inside it. It takes them in the order of the mode `forward`, and ends with the first error
+   */
+  dir: string
+  /** How many times to test each saved variant, for errors that do not come every time. Default: 1 */
+  attemptsPerVariant?: null | number
+  /**
+   * Gives the path of the file into which the run saves, absolute or relative to `dir`. By default, or with null, the
+   * file is in `dir`, with the date and a random text as its name, such as `2025-12-30_12-34-37_vw3h626wg7m.json`
+   */
+  getFilePath?:
+    null | ((options: GenerateErrorVariantFilePathOptions) => string | null)
+  /**
+   * Gives what to save for the args, for example if they hold instances of classes. A string goes into the file as it
+   * is, so it has to be JSON. Any other value is turned into JSON
+   */
+  argsToJson?: null | ((args: ArgsWithSeed<Args>) => string | SavedArgs)
+  /**
+   * Gets the parsed content of a file and returns the args. The run skips a saved variant whose values are not in the
+   * templates. Objects from a file are never there, because JSON makes new ones. So return the objects of the templates
+   * in place of them, or let `equals` of findBestError find them
+   */
+  jsonToArgs?: null | ((json: SavedArgs) => ArgsWithSeed<Args>)
+  /**
+   * With true and findBestError, the run does not end with the first error of a saved variant. It tests all of them,
+   * and then goes on with the variants before the best one that has failed
+   */
+  useToFindBestError?: null | boolean
+  /**
+   * With true, the run adds the values of the saved variants to the templates that do not have them, so it does not
+   * skip these variants. It still skips a saved variant with an arg that has no template
+   */
+  extendTemplates?: null | boolean
+}
+
+export type GenerateErrorVariantFilePathOptions = {
+  /** When the run has begun */
+  sessionDate: Date
+}
+
+/** If it returns a promise, the test waits for it */
+export type OnTestStartCallback<Args extends Obj> = (
+  event: TestStartEvent<Args>,
+) => PromiseOrValue<void>
+
+export type TestStartEvent<Args extends Obj> = {
+  args: ArgsWithSeed<Args>
+  /**
+   * How many tests have started before this one, so it is the index of the test. The tests of saved variants count here
+   */
+  tests: number
+}
+
+/** If it returns a promise, the run waits for it */
+export type OnTestEndCallback<Args extends Obj> = (
+  event: TestEndEvent<Args>,
+) => PromiseOrValue<void>
+
+export type TestEndEvent<Args extends Obj> = TestStartEvent<Args> & {
+  /** The iterations of the test. If the test has failed, it is undefined */
+  result?: TestIterations
+  /** The error of the test. If the test has passed, it is undefined */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- A test can throw any value, and code reads its message without a cast
+  error?: any
+}
+
+/** If it returns a promise, the run waits for it */
+export type OnErrorCallback<Args extends Obj> = (
+  event: TestErrorEvent<Args>,
+) => PromiseOrValue<void>
+
+export type TestErrorEvent<Args extends Obj> = {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- A test can throw any value, and code reads its message without a cast
+  error: any
+  args: ArgsWithSeed<Args>
+  /** The index of the test, as in the events of onStart and onEnd */
+  tests: number
+}
+
+/** If it returns a promise, the run waits for it */
+export type OnModeChangeCallback = (
+  event: ModeChangeEvent,
+) => PromiseOrValue<void>
+
+export type ModeChangeEvent = {
+  /** The mode whose turn begins */
+  mode: ModeConfig
+  /** The index of the mode in iterationModes */
+  modeIndex: number
+  /** How many tests have started before this turn. The tests of saved variants count here */
+  tests: number
+}
+
+/** Which messages the run writes into the log, and how */
+export type TestVariantsLogOptions = {
+  /** The start and the end of the tests of saved variants, and each file whose variant is skipped. Default: true */
+  replay?: null | boolean
+  /** The start of the run. Default: true */
+  start?: null | boolean
+  /**
+   * How many tests have run, and how long they have taken, each time after this many milliseconds. false and 0 turn
+   * these messages off. Default: 5000
+   */
+  progress?: null | false | number
+  /** The end of the run, unless an error or an abort has ended it. Default: true */
+  completed?: null | boolean
+  /**
+   * Each error of a test, a template, getSeed, or timeout, with the args, and each error of a callback, with its event.
+   * Default: true
+   */
+  error?: null | boolean
+  /**
+   * The mode and its options. The first mode is written at once. Later, the mode is written only together with a
+   * message of `progress`, if it has changed since the last one. Default: true
+   */
+  modeChange?: null | boolean
+  /** Messages that serve only to debug this library. Default: false */
+  debug?: null | boolean
+  /** Gets each message. Default: console.log */
+  func?: null | TestVariantsLogFunc
+  /** Gives the text of the args, the events, and the errors in the messages. Default: formatAny of simple-utils */
+  format?: null | TestVariantsLogFormat
+}
+
+/** The option that turns the message on */
+export type TestVariantsLogType = Exclude<
+  keyof TestVariantsLogOptions,
+  'func' | 'format'
+>
+
+export type TestVariantsLogFunc = (
+  type: TestVariantsLogType,
+  message: string,
+) => void
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- It can be any value, and functions read its properties without a cast
+export type TestVariantsLogFormat = (obj: any) => string
+
+export type TestVariantsResult<Args extends Obj> = {
+  /** The sum of the async and sync iterations of all tests that have passed, but not of the tests of saved variants */
+  iterations: number
+  /**
+   * The best error, if dontThrowIfError of findBestError is true and a test has failed, and otherwise null. Without
+   * dontThrowIfError, the run rejects with the error
+   */
+  bestError: null | TestVariantsBestError<Args>
+}
+
+export type TestVariantsBestError<Args extends Obj> = {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- A test can throw any value, and code reads its message without a cast
+  error: any
+  args: ArgsWithSeed<Args>
+  /** How many tests had started before the failed one. The tests of saved variants count here */
+  tests: number
+}

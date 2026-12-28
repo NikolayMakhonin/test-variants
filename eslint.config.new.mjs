@@ -9,6 +9,7 @@ import ts from 'typescript-eslint'
 
 // Must match include of tsconfig.new.json: the rules that need type information get it from that config
 const FILES = [
+  'src/common/test-variants/types.*',
   'src/common/test-variants/log/getMemoryUsage.*',
   'src/common/test-variants/iterator/helpers/findValueIndex.*',
   'src/common/test-variants/-test/RunChecker.*',

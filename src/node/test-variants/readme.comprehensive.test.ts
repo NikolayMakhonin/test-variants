@@ -188,13 +188,7 @@ describe('README comprehensive node', () => {
       saveErrorVariants: {
         dir: testDir,
         argsToJson: args => ({ customA: args.a.id }),
-        jsonToArgs: json =>
-          ({
-            a: {
-              id: (json as { customA: number }).customA,
-              data: 'restored',
-            },
-          }) as any,
+        jsonToArgs: json => ({ a: { id: json.customA, data: 'restored' } }),
         useToFindBestError: true,
         extendTemplates: true,
       },

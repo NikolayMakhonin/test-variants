@@ -6,6 +6,7 @@ import {
   AbortControllerFast,
   type IAbortSignalFast,
 } from '@flemist/abort-controller-fast'
+import { ClockMock, type Obj } from '@flemist/simple-utils'
 import { createTestVariants, type FindBestErrorOptions } from '../index'
 import {
   generateErrorVariantFilePath,
@@ -20,6 +21,17 @@ const TEST_DIR = path.resolve(`-tmp/-test/saveErrorVariants/${process.pid}`)
 
 async function cleanTestDir() {
   await fs.promises.rm(TEST_DIR, { recursive: true, force: true })
+}
+
+/** Writes each variant into a file of its own, as the runs of several days would do. The first one gets the oldest file */
+async function writeSavedVariants(...variants: Obj[]): Promise<void> {
+  await fs.promises.mkdir(TEST_DIR, { recursive: true })
+  for (let i = 0; i < variants.length; i++) {
+    await fs.promises.writeFile(
+      path.join(TEST_DIR, `2024-01-0${i + 1}_10-00-00.json`),
+      JSON.stringify(variants[i]),
+    )
+  }
 }
 
 describe('test-variants > saveErrorVariants', () => {
@@ -333,11 +345,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('replays saved variants before normal iteration', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: 2, seed: null }),
-      )
+      await writeSavedVariants({ a: 2, seed: null })
 
       const replayedArgs: number[] = []
       const normalArgs: number[] = []
@@ -363,18 +371,11 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('replays saved variants from the smallest one, and equal variants from the newest one', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      const savedArgs = [
+      await writeSavedVariants(
         { a: 2, seed: 1 },
         { a: 1, seed: 2 },
         { a: 2, seed: 3 },
-      ]
-      for (let i = 0; i < savedArgs.length; i++) {
-        await fs.promises.writeFile(
-          path.join(TEST_DIR, `2024-01-0${i + 1}_10-00-00.json`),
-          JSON.stringify(savedArgs[i]),
-        )
-      }
+      )
 
       const replayedSeeds: unknown[] = []
       const testFunc = createTestVariants(
@@ -415,11 +416,7 @@ describe('test-variants > saveErrorVariants', () => {
     it('skips a saved variant without an arg of the templates, and gives equals no undefined', async () => {
       type ObjArg = { id: number }
 
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: { id: 1 } }),
-      )
+      await writeSavedVariants({ a: { id: 1 } })
 
       const calls: number[][] = []
       const testFunc = createTestVariants(
@@ -439,12 +436,39 @@ describe('test-variants > saveErrorVariants', () => {
       assert.deepStrictEqual(calls, [[1, 2]])
     })
 
+    it('finds an object of a saved variant in the templates only by jsonToArgs or equals', async () => {
+      type ObjArg = { id: number }
+
+      await writeSavedVariants({ a: { id: 2 } })
+
+      const values: ObjArg[] = [{ id: 1 }, { id: 2 }]
+      const calls: number[] = []
+      const run = createTestVariants(({ a }: { a: ObjArg }) => {
+        calls.push(a.id)
+      })({ a: values })
+
+      await run({ saveErrorVariants: { dir: TEST_DIR }, log: false })
+      assert.deepStrictEqual(calls.splice(0), [1, 2])
+
+      await run({
+        saveErrorVariants: {
+          dir: TEST_DIR,
+          jsonToArgs: ({ a }) => ({ a: values[a.id - 1] }),
+        },
+        log: false,
+      })
+      assert.deepStrictEqual(calls.splice(0), [2, 1, 2])
+
+      await run({
+        saveErrorVariants: { dir: TEST_DIR },
+        findBestError: { equals: (x: ObjArg, y: ObjArg) => x.id === y.id },
+        log: false,
+      })
+      assert.deepStrictEqual(calls, [2, 1, 2])
+    })
+
     it('with extendTemplates, runs a saved value that the template lacks, and leaves the given array unchanged', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: 3 }),
-      )
+      await writeSavedVariants({ a: 3 })
 
       const calls: number[] = []
       const templates = { a: [1, 2] }
@@ -462,12 +486,26 @@ describe('test-variants > saveErrorVariants', () => {
       assert.deepStrictEqual(templates, { a: [1, 2] })
     })
 
+    it('limitTime: runs all saved variants, and their time counts', async () => {
+      await writeSavedVariants({ a: 1 }, { a: 2 })
+
+      const clockInternal = new ClockMock()
+      const calls: number[] = []
+      await createTestVariants(({ a }: { a: number }) => {
+        calls.push(a)
+        clockInternal.time.addValue(10)
+      })({ a: [1, 2, 3] })({
+        saveErrorVariants: { dir: TEST_DIR },
+        limitTime: 5,
+        clockInternal,
+        log: false,
+      })
+
+      assert.deepStrictEqual(calls, [1, 2])
+    })
+
     it('calls onModeChange after the replay, and counts the replayed variants in its tests', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: 2, seed: null }),
-      )
+      await writeSavedVariants({ a: 2, seed: null })
 
       const events: string[] = []
       const testFunc = createTestVariants((_: { a: number }) => {})
@@ -505,11 +543,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('logs the async iterations of the replayed variants, and leaves them out of the result', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: 2, seed: null }),
-      )
+      await writeSavedVariants({ a: 2, seed: null })
 
       const messages: string[] = []
       const testFunc = createTestVariants(async ({ a }: { a: number }) => ({
@@ -536,13 +570,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('gives the best error that the replay finds the same tests as onError', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      for (const a of [1, 2]) {
-        await fs.promises.writeFile(
-          path.join(TEST_DIR, `2024-01-0${a}_10-00-00.json`),
-          JSON.stringify({ a, seed: null }),
-        )
-      }
+      await writeSavedVariants({ a: 1, seed: null }, { a: 2, seed: null })
 
       const errorTests: number[] = []
       const testFunc = createTestVariants(({ a }: { a: number }) => {
@@ -565,11 +593,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('does not save again the best error that the replay finds, when a later error cannot replace it', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: 2, b: 0 }),
-      )
+      await writeSavedVariants({ a: 2, b: 0 })
 
       const testFunc = createTestVariants((_: { a: number; b: unknown }) => {
         throw new Error('test error')
@@ -592,11 +616,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('throws on replay failure without saving file', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: 1, seed: null }),
-      )
+      await writeSavedVariants({ a: 1, seed: null })
 
       const testFunc = createTestVariants(({ a }: { a: number }) => {
         if (a === 1) {
@@ -620,11 +640,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('throws on replay failure also when the variant passes in its repeat in debug mode', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: 1, seed: null }),
-      )
+      await writeSavedVariants({ a: 1, seed: null })
 
       let callCount = 0
       const clock = new ClockStalled()
@@ -649,13 +665,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('stops the replay when abortSignal aborts', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      for (const a of [1, 2]) {
-        await fs.promises.writeFile(
-          path.join(TEST_DIR, `2024-01-0${a}_10-00-00.json`),
-          JSON.stringify({ a, seed: null }),
-        )
-      }
+      await writeSavedVariants({ a: 1, seed: null }, { a: 2, seed: null })
 
       const abortController = new AbortControllerFast()
       const replayedArgs: number[] = []
@@ -677,11 +687,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('does not call onModeChange when abortSignal aborts in the last replayed variant', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: 1, seed: null }),
-      )
+      await writeSavedVariants({ a: 1, seed: null })
 
       const abortController = new AbortControllerFast()
       let modeChangeCount = 0
@@ -705,11 +711,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('aborts the signal of the tests on replay failure', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: 1, seed: null }),
-      )
+      await writeSavedVariants({ a: 1, seed: null })
 
       let abortSignal!: IAbortSignalFast
       const testFunc = createTestVariants((_: { a: number }, options) => {
@@ -729,11 +731,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('retries replay variants multiple times', async () => {
-      await fs.promises.mkdir(TEST_DIR, { recursive: true })
-      await fs.promises.writeFile(
-        path.join(TEST_DIR, '2024-01-01_10-00-00.json'),
-        JSON.stringify({ a: 1, seed: null }),
-      )
+      await writeSavedVariants({ a: 1, seed: null })
 
       let replayCount = 0
       const testFunc = createTestVariants(({ a }: { a: number }) => {

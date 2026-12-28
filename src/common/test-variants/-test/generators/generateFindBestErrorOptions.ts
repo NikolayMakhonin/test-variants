@@ -46,8 +46,7 @@ function generateLimitArgOnErrorFunc(
       values.length === 0 ||
       (typeof argTemplate !== 'function' &&
         !deepEqualJsonLike(values, argTemplate)) ||
-      (maxValueIndex != null &&
-        !(Number.isInteger(maxValueIndex) && maxValueIndex >= 0))
+      !(Number.isInteger(maxValueIndex) && maxValueIndex >= 0)
     ) {
       throw new Error(`[test][limitArgOnError] gets ${formatAny(options)}`)
     }

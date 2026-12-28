@@ -77,9 +77,11 @@ const result = await testVariants({
   // All parameters are optional
   // Missing values or null mean default value is used
 
-  // Automatic garbage collection after N iterations or after time interval
-  // Useful for preventing timeout in karma for sync tests,
-  // or preventing hangs in Node.js due to Promise bugs
+  // Each time after N iterations, N async iterations, or N milliseconds,
+  // the run waits until timers and other events have had their turn
+  // Sync tests block them, and so do async tests that wait only for promises
+  // Without these waits, a long run of sync tests can exceed the browserDisconnectTimeout of Karma,
+  // and Node.js 20.0.0 keeps the memory of async tests that have failed
   // Each of the three options works independently of the others; 0 to disable it
   GC_Iterations: number,      // default: 1000000
   GC_IterationsAsync: number, // default: 10000
@@ -131,7 +133,7 @@ const result = await testVariants({
   // Maximum total runtime of testVariants
   // Does not interrupt a running test, only prevents starting the next iteration
   // Use timeout to interrupt individual tests
-  // Not applied during saveErrorVariants replay to ensure all previously failing variants are verified
+  // All variants of saveErrorVariants are tested in any case, but the time of their tests counts too
   limitTime: number,          // default: null - unlimited, (milliseconds)
   // Test terminates when min(completedCount) across sequential modes (forward/backward) >= cycles
   // Random mode is excluded from this calculation - it is limited only by global limits
@@ -200,7 +202,7 @@ const result = await testVariants({
     limitArgOnError: ({
       name,          // argument name
       values,        // all possible argument values in template
-      maxValueIndex, // current max value index limit for this arg; null if no limit
+      maxValueIndex, // index of the value that the argument has in the best failed variant
     }) => boolean,
     // the following is equivalent to limitArgOnError: true
     limitArgOnError: () => true,
@@ -305,7 +307,7 @@ const result = await testVariants({
 
   // Maximum duration for a single test run (milliseconds)
   // Throws TimeoutError if exceeded
-  // Function form returns timeout per variant; null/undefined disables for that variant
+  // Function form returns timeout per variant; null, undefined, and 0 mean no timeout
   timeout: number | ((args: Args) => number | null | undefined), // default: null - no timeout
 })
 
