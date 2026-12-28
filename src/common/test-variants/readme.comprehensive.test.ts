@@ -1153,6 +1153,31 @@ describe('README comprehensive', () => {
     expect(await getTurns(3, options, 1)).toEqual(['forward 1'])
   })
 
+  it('iterationModes: a random mode with nearBestError and one without it in the same run', async () => {
+    // Each random pick goes to the same variant, because Math.random always gives the same number
+    const mathRandom = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const turns = await getTurns(
+      9,
+      {
+        limitTests: 12,
+        iterationModes: [
+          { mode: 'random', limitTests: 3 },
+          { mode: 'random', limitTests: 3, nearBestError: true },
+        ],
+        findBestError: { dontThrowIfError: true },
+      },
+      5,
+    )
+    mathRandom.mockRestore()
+    expect(turns).toEqual([
+      'random 5 3 3',
+      // The variants near a=5, and then random ones again
+      'random 1 3 4',
+      'random 3 3 3',
+      'random 3 3 3',
+    ])
+  })
+
   it('findBestError: an error that excludes all variants that another mode has left completes the cycle of this mode', async () => {
     const options: TestVariantsRunOptions<{ a: number }> = {
       iterationModes: [

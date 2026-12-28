@@ -101,6 +101,7 @@ function generateMode(
     const limitTests = isLimited ? generateLimit(rnd, variantsCount) : null
     return {
       mode,
+      nearBestError: generateOptional(rnd, randomBoolean(rnd), false),
       limitTests: generateOptional(rnd, limitTests, null),
       limitTime,
     }

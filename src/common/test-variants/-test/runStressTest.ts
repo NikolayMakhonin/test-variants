@@ -86,6 +86,7 @@ export async function runStressTest(
       {
         mode: 'random',
         limitTests: 100,
+        nearBestError: true,
       },
     ],
     parallel: 1,

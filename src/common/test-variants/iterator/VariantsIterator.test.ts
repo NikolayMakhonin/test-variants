@@ -1,5 +1,11 @@
-import { ClockMock } from '@flemist/simple-utils'
-import { describe, expect, it } from 'vitest'
+import {
+  ClockMock,
+  deepEqualJsonLike,
+  Random,
+  randomFloat,
+  randomItem,
+} from '@flemist/simple-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModeConfig, ModeType, SequentialModeConfig } from '../types'
 import {
   VariantsIterator,
@@ -46,6 +52,10 @@ function getTurns(
 }
 
 describe('VariantsIterator', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('base', () => {
     function test(
       variantsCount: number,
@@ -312,6 +322,74 @@ describe('VariantsIterator', () => {
     test(1, true)
     expect(iterator.next()).toBeNull()
     expect(iterator.nextMode()).toBe(false)
+  })
+
+  it('nearBestError: one mode random can have it, and another one in the same run can lack it', () => {
+    // Without the option, each random move goes to the same value, because Math.random always gives the same number
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const iterator = createIterator(9, {
+      iterationModes: [
+        { mode: 'random', limitTests: 3 },
+        { mode: 'random', limitTests: 3, nearBestError: true },
+      ],
+      limitTests: 12,
+    })
+    const turns = getTurns(iterator, args => {
+      if (args.a === 5) {
+        iterator.addError({ args, error: 'error', tests: 0 })
+      }
+    })
+    // Near a=5 are a=1, a=3, and a=4
+    expect(turns).toBe('r533 r134 r333 r333')
+  })
+
+  it('nearBestError: from the first error to the best one, it takes at least ten times fewer tests', () => {
+    const RUNS = 100
+    const VALUES = [0, 1, 2, 3, 4, 5, 6, 7]
+    const templates = { a: VALUES, b: VALUES, c: VALUES, d: VALUES }
+
+    function countTests(rnd: Random, nearBestError: boolean): number {
+      const best = {
+        a: randomItem(rnd, VALUES),
+        b: randomItem(rnd, VALUES),
+        c: randomItem(rnd, VALUES),
+        d: randomItem(rnd, VALUES),
+      }
+      const iterator = new VariantsIterator<typeof best>({
+        templates,
+        iterationModes: [{ mode: 'random', nearBestError }],
+      })
+      let tests = 0
+      // A variant fails if none of its values is below that of `best`, so the last variant always fails
+      let args = { a: 7, b: 7, c: 7, d: 7 }
+      while (!deepEqualJsonLike(args, best)) {
+        if (
+          args.a >= best.a &&
+          args.b >= best.b &&
+          args.c >= best.c &&
+          args.d >= best.d
+        ) {
+          iterator.addError({ args, error: 'error', tests })
+        }
+        args = iterator.next()!
+        tests++
+      }
+      return tests
+    }
+
+    function sumTests(nearBestError: boolean): number {
+      let sum = 0
+      for (let seed = 0; seed < RUNS; seed++) {
+        const rnd = new Random(seed)
+        vi.spyOn(Math, 'random').mockImplementation(() =>
+          randomFloat(rnd, 0, 1),
+        )
+        sum += countTests(rnd, nearBestError)
+      }
+      return sum
+    }
+
+    expect(sumTests(true) * 10).toBeLessThan(sumTests(false))
   })
 
   it('getSeed: gets the count of the tests before, and each test has its own args with its seed', () => {

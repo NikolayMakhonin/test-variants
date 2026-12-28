@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModeConfig } from '../types'
 import { ModeCursor } from './ModeCursor'
 
@@ -30,6 +30,10 @@ function getTests(cursor: ModeCursor<Args>, count: number): string {
 }
 
 describe('ModeCursor', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('goes through the variants without an end, and counts how often it has made its cycles', () => {
     function test(
       variantsCount: number,
@@ -90,6 +94,49 @@ describe('ModeCursor', () => {
     cursor.setLimit([0])
     expect(getTests(cursor, 3)).toBe('-')
     expect(getTests(cursor, 3)).toBe('-')
+  })
+
+  it('nearBestError: after an error, the near variants come in turn, and random ones between them more and more often', () => {
+    // Each random move goes to the same place too, because Math.random always gives the same number
+    function test(
+      random: number,
+      nearBestError: null | undefined | boolean,
+      beforeError: string,
+      afterError: string,
+      afterNextError: string,
+    ): void {
+      vi.spyOn(Math, 'random').mockReturnValue(random)
+      const cursor = createCursor(9, { mode: 'random', nearBestError })
+      expect(getTests(cursor, beforeError.length)).toBe(beforeError)
+      // Near a=6 are a=1, a=4, and a=5
+      cursor.setLimit([5])
+      expect(getTests(cursor, afterError.length)).toBe(afterError)
+      // Near a=4 are a=1 and a=3
+      cursor.setLimit([3])
+      expect(getTests(cursor, afterNextError.length)).toBe(afterNextError)
+    }
+
+    test(0, true, '11', '1451451', '13131')
+    test(0.5, true, '55', '1454444', '13333')
+    test(0.99, true, '99', '1555555', '13333')
+    for (const nearBestError of [null, undefined, false]) {
+      test(0, nearBestError, '11', '1111111', '11111')
+      test(0.5, nearBestError, '55', '4444444', '33333')
+    }
+  })
+
+  it('nearBestError: a random variant comes in place of a near one that the templates do not give', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const cursor = new ModeCursor<{ a: number; b: number }>(
+      { mode: 'random', nearBestError: true },
+      { templates: { a: [1, 2, 3], b: ({ a }) => (a === 1 ? [] : [a]) } },
+    )
+    // Near a=3 are a=1, for which the template gives no value of b, and a=2
+    cursor.setLimit([2, 0])
+    for (let i = 0; i < 4; i++) {
+      expect(cursor.findVariant()).toBe(true)
+      expect(cursor.beginTest()).toEqual({ a: 2, b: 2 })
+    }
   })
 
   it('canTest: 0 as cycles, attemptsPerVariant, or limitTests turns a mode off', () => {

@@ -180,6 +180,16 @@ const result = await testVariants({
       limitTime: 10000,
       limitTests: 1000,
     },
+    {
+      // The same, but after an error with findBestError it looks for a better one near it first:
+      // it tests the failed variant with one argument moved closer to the first value of its template
+      // The longer this brings no better error, the more random variants come between such variants
+      // This mostly finds the best error in far fewer tests than random variants alone
+      // A run can have random modes with and without this option together, or only one of them
+      mode: 'random',
+      nearBestError: true,        // default: false
+      limitTests: 1000,
+    },
   ],
 
   // Iteration modes are best used in tandem with best error search

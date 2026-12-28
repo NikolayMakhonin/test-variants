@@ -206,6 +206,13 @@ export type BackwardModeConfig = SequentialModeConfig & {
 /** Takes a random variant for each test. It can take the same one again, so this mode has no `cycles` */
 export type RandomModeConfig = BaseModeConfig & {
   mode: 'random'
+  /**
+   * With true, the mode looks for a better error near the best one first. This mostly takes far fewer tests than a search by
+   * random variants alone. After each new best error of findBestError, it takes the failed variant with one arg moved closer
+   * to the first value of its template. The longer this brings no better error, the more random variants come between such
+   * variants. Until the first error, and without findBestError, this option changes nothing
+   */
+  nearBestError?: null | boolean
 }
 
 /** The options that only the modes `forward` and `backward` have */

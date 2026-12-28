@@ -99,12 +99,39 @@ export class VariantCursor<Args extends Obj> {
    * excludes the variant. The cursor then stands at no variant
    */
   moveTo(args: Args): boolean {
+    return this.#moveWith(argIndex => {
+      const value = args[this.#argNames[argIndex]]
+      return findValueIndex(
+        this.#argValues[argIndex],
+        value,
+        // A saved variant can lack an arg that was added to the templates later. The custom equals can throw for undefined,
+        // because it expects values of the templates
+        value === undefined ? null : this.#options.equals,
+      )
+    })
+  }
+
+  /** Like moveTo, but takes the indexes of the values. An arg that has fewer values gets its last one */
+  moveToIndexes(indexes: readonly number[]): boolean {
+    return this.#moveWith(argIndex =>
+      Math.min(indexes[argIndex], this.#argValues[argIndex].length - 1),
+    )
+  }
+
+  /** Moves to the variant whose values have the indexes that getIndex gives. Returns false like moveTo */
+  #moveWith(getIndex: (argIndex: number) => number): boolean {
+    const argsCount = this.#argNames.length
     this.#cut(0)
-    if (this.#fillWith(args)) {
-      this.#excludedArgIndex = this.#findExcludedArg()
-      if (this.isAllowed()) {
-        return true
+    for (let i = 0; i < argsCount; i++) {
+      this.#calcNextArgValues()
+      const index = getIndex(i)
+      if (index < 0 || index > this.#getMaxIndex(i)) {
+        break
       }
+      this.#push(index)
+    }
+    if (this.#indexes.length === argsCount && this.isAllowed()) {
+      return true
     }
     this.#cut(0)
     return false
@@ -179,26 +206,6 @@ export class VariantCursor<Args extends Obj> {
       untried[i] = untried[count - 1]
     }
     return false
-  }
-
-  /** Gives each arg its value of these args. Returns false at a value that the template of its arg does not give */
-  #fillWith(args: Args): boolean {
-    for (let i = 0, len = this.#argNames.length; i < len; i++) {
-      this.#calcNextArgValues()
-      const value = args[this.#argNames[i]]
-      const index = findValueIndex(
-        this.#argValues[i],
-        value,
-        // A saved variant can lack an arg that was added to the templates later. The custom equals can throw for undefined,
-        // because it expects values of the templates
-        value === undefined ? null : this.#options.equals,
-      )
-      if (index < 0) {
-        return false
-      }
-      this.#push(index)
-    }
-    return true
   }
 
   /** Gets the values of the first arg without a value from its template */

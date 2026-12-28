@@ -74,6 +74,10 @@ describe('formatModeConfig', () => {
     test({ mode: 'forward', cycles: null, limitTests: undefined }, 'forward')
     test({ mode: 'random', limitTests: 0 }, 'random, limitTests=0')
     test(
+      { mode: 'random', nearBestError: true, limitTests: 10 },
+      'random, nearBestError=true, limitTests=10',
+    )
+    test(
       { mode: 'backward', limitTests: 10, limitTime: 90_000 },
       'backward, limitTests=10, limitTime=1.5m',
     )

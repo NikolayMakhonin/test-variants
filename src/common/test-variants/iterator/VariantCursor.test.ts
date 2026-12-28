@@ -35,7 +35,12 @@ const MOVES_WITHOUT_TARGET = [
   'moveToPrev',
   'moveToRandom',
 ] as const
-const MOVES = [...MOVES_WITHOUT_TARGET, 'moveTo', 'setLimit'] as const
+const MOVES = [
+  ...MOVES_WITHOUT_TARGET,
+  'moveTo',
+  'moveToIndexes',
+  'setLimit',
+] as const
 
 /** Moves the cursor until no variant is left. Gives each variant as a text, such as 1-2 for a=1 b=2 */
 function getCycle(
@@ -237,6 +242,37 @@ describe('VariantCursor', () => {
     expect(equals).not.toHaveBeenCalled()
   })
 
+  it('moveToIndexes: an arg that has fewer values gets its last one', () => {
+    const cursor = new VariantCursor<Args>({
+      templates: {
+        a: [1, 2, 3, 4],
+        b: ({ a }) => [5, 6, 7, 8].slice(0, a - 1),
+      },
+    })
+
+    function test(indexes: readonly number[], expected: string | null): void {
+      // The move does not depend on the variant where the cursor stands
+      expect(cursor.moveToRandom()).toBe(true)
+      expect(cursor.moveToIndexes(indexes)).toBe(expected != null)
+      expect(
+        cursor.indexes.length > 0 ? Object.values(cursor.args).join('-') : null,
+      ).toBe(expected)
+    }
+
+    test([1, 0], '2-5')
+    test([3, 2], '4-7')
+    test([2, 2], '3-6')
+    test([9, 9], '4-7')
+    // The template gives no value of b for a=1
+    test([0, 0], null)
+    cursor.setLimit([2, 1])
+    test([2, 0], '3-5')
+    test([1, 1], '2-5')
+    test([2, 1], null)
+    test([3, 0], null)
+    expect(new VariantCursor({ templates: {} }).moveToIndexes([])).toBe(false)
+  })
+
   it('moveToRandom: each value that leads to a variant has the same chance', () => {
     const COUNT = 10_000
     const VALUES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
@@ -352,6 +388,11 @@ function findWrongMove(rnd: Random): string | null {
       const canFind = options?.equals != null || !hasNewObjects
       place = canFind && isAllowed(index) ? index : -1
       return cursor.moveTo(args)
+    },
+    moveToIndexes(): boolean {
+      const index = randomInt(rnd, 0, variants.length)
+      place = isAllowed(index) ? index : -1
+      return cursor.moveToIndexes(variants[index].indexes)
     },
     setLimit(): boolean {
       limit = randomInt(rnd, 0, variants.length)

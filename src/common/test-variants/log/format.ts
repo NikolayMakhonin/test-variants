@@ -35,10 +35,15 @@ export function formatModeConfig(
   modeIndex: number,
 ): string {
   const { mode, ...options } = modeConfig
+  const { limitTime } = options
+  const values = {
+    ...options,
+    limitTime: limitTime == null ? null : formatDuration(limitTime),
+  }
   let result = `mode[${modeIndex}]: ${mode}`
-  for (const [name, value] of Object.entries(options)) {
+  for (const [name, value] of Object.entries(values)) {
     if (value != null) {
-      result += `, ${name}=${name === 'limitTime' ? formatDuration(value) : value}`
+      result += `, ${name}=${value}`
     }
   }
   return result

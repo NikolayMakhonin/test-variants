@@ -1,5 +1,6 @@
 import type { Obj } from '@flemist/simple-utils'
 import type { ModeConfig, ModeType, SequentialModeConfig } from '../types'
+import { getNearIndexes } from './helpers/getNearIndexes'
 import { VariantCursor, type VariantCursorOptions } from './VariantCursor'
 
 const MODE_TYPES: readonly ModeType[] = ['forward', 'backward', 'random']
@@ -20,6 +21,10 @@ export class ModeCursor<Args extends Obj> {
   /** How many of its cycles the mode has made. After the last one, it counts from 0 again */
   #cyclesCount = 0
   #completedCount = 0
+  /** The indexes of the variants near the best failed one. Without an error or without nearBestError, there are none */
+  #nearIndexes: readonly (readonly number[])[] = []
+  /** How many moves have gone to them since this error */
+  #nearMovesCount = 0
 
   constructor(config: ModeConfig, cursorOptions: VariantCursorOptions<Args>) {
     // A program without types can pass any text
@@ -51,6 +56,10 @@ export class ModeCursor<Args extends Obj> {
   /** Leaves only the variants before the failed one with these indexes */
   setLimit(indexes: readonly number[]): void {
     this.#cursor.setLimit(indexes)
+    if (this.config.mode === 'random' && this.config.nearBestError) {
+      this.#nearIndexes = getNearIndexes(indexes)
+      this.#nearMovesCount = 0
+    }
   }
 
   /**
@@ -92,7 +101,26 @@ export class ModeCursor<Args extends Obj> {
         return this.#cursor.moveToPrev()
       // Only random is left, because the constructor lets no other mode through
       default:
-        return this.#cursor.moveToRandom()
+        return this.#moveNear() || this.#cursor.moveToRandom()
     }
+  }
+
+  /**
+   * Moves to the next one of the variants near the best failed one. Returns false if there is none, and also by chance, so
+   * that random variants come between them
+   */
+  #moveNear(): boolean {
+    const variantsCount = this.#nearIndexes.length
+    // The chance is 1 right after an error, a half when each near variant has come once, and falls further with each move.
+    // So a better error near the best one comes soon, and one elsewhere hardly later than by random variants alone
+    if (
+      variantsCount === 0 ||
+      Math.random() * (variantsCount + this.#nearMovesCount) >= variantsCount
+    ) {
+      return false
+    }
+    const indexes = this.#nearIndexes[this.#nearMovesCount % variantsCount]
+    this.#nearMovesCount++
+    return this.#cursor.moveToIndexes(indexes)
   }
 }
