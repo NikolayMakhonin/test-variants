@@ -5,7 +5,7 @@ import { createRunState } from './run/createRunState'
 import { resolveRunOptions } from './run/resolveRunOptions'
 import type { CreateSaveErrorVariantsStore } from './run/types'
 import { createTestRun } from './createTestRun'
-import { createVariantsIterator } from './iterator/createVariantsIterator'
+import { VariantsIterator } from './iterator/VariantsIterator'
 import { testVariantsRun } from './testVariantsRun'
 import type { TestVariantsSetArgs, TestVariantsTest } from './types'
 
@@ -44,18 +44,18 @@ export function createTestVariantsWithStore<Args extends Obj>(
         clockInternal,
       })
 
-      // Extended templates include extra args beyond Args; iterator accepts base Args structure
-      const variantsIterator = createVariantsIterator<Args>({
-        argsTemplates: args as TestVariantsTemplates<Args>,
-        getSeed: options.getSeed,
-        iterationModes: options.iterationModes,
+      const variantsIterator = new VariantsIterator<Args>({
+        // The templates can have more args than the test function declares
+        templates: args as TestVariantsTemplates<Args>,
         equals: findBestError?.equals,
         limitArgOnError: findBestError?.limitArgOnError,
         includeErrorVariant: findBestError?.includeErrorVariant,
-        clockInternal,
-        limitCompletionCount: options.cycles ?? 1,
+        iterationModes: options.iterationModes,
+        cycles: options.cycles,
         limitTests: options.limitTests,
         limitTime: options.limitTime,
+        getSeed: options.getSeed,
+        clockInternal,
       })
 
       return testVariantsRun(testRun, variantsIterator, state, optionsResolved)

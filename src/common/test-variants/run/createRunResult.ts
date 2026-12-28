@@ -1,6 +1,6 @@
 import type { Obj } from '@flemist/simple-utils'
-import type { VariantsIterator } from '../iterator/types'
-import type { TestVariantsResult, TestVariantsBestError } from '../types'
+import type { VariantsIterator } from '../iterator/VariantsIterator'
+import type { TestVariantsResult } from '../types'
 import type { RunState } from './createRunState'
 
 /** Create test variants run result */
@@ -9,14 +9,7 @@ export function createRunResult<Args extends Obj>(
   variantsIterator: VariantsIterator<Args>,
   dontThrowIfError: boolean | null | undefined,
 ): TestVariantsResult<Args> {
-  const bestError: TestVariantsBestError<Args> | null = variantsIterator.limit
-    ? {
-        error: variantsIterator.limit.error,
-        args: variantsIterator.limit.args,
-        tests: variantsIterator.limit.tests,
-      }
-    : null
-
+  const { bestError } = variantsIterator
   if (bestError && !dontThrowIfError) {
     throw bestError.error
   }

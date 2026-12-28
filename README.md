@@ -95,6 +95,7 @@ const result = await testVariants({
     // message about test start
     start: boolean,           // default: true
     // every N milliseconds shows progress info and statistics; true means the default, false/0 to disable
+    // It is shown only before the start of a test, so a long test delays it
     progress: number | boolean, // default: 5000 (milliseconds)
     // message about test completion
     completed: boolean,       // default: true
@@ -139,7 +140,7 @@ const result = await testVariants({
   // Random mode is excluded from this calculation - it is limited only by global limits
   // (limitTests, limitTime) or when no valid variants exist within current constraints
   // Until termination conditions are met, iteration modes switch in a circle
-  // If all modes executed zero tests in their last round, the cycle terminates (stuck)
+  // When no variant is left, for example after an error of the first one with findBestError, the run ends at once
   cycles: 3,                  // default: 1
 
   // Iteration modes (variant traversal), default: forward

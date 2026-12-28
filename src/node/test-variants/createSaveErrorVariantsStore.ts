@@ -176,11 +176,7 @@ class SaveErrorVariantsStoreNode<
           }
         } catch (error) {
           if (useToFindBestError && findBestErrorEnabled) {
-            variantsIterator.addLimit({
-              args,
-              error,
-              tests,
-            })
+            variantsIterator.addError({ error, args, tests })
             break
           }
           throw error

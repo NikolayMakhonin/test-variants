@@ -5,7 +5,7 @@ import {
   Pool,
   waitMicrotasks,
 } from '@flemist/simple-utils'
-import type { VariantsIterator } from './iterator/types'
+import type { VariantsIterator } from './iterator/VariantsIterator'
 import { createRunResult } from './run/createRunResult'
 import type { RunState } from './run/createRunState'
 import { handleModeChange } from './run/handleModeChange'

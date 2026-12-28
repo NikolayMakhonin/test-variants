@@ -1,5 +1,5 @@
 import type { IClock, Obj, PromiseOrValue } from '@flemist/simple-utils'
-import type { VariantsIterator } from '../iterator/types'
+import type { VariantsIterator } from '../iterator/VariantsIterator'
 import type { LogOptionsResolved } from '../log/logOptions'
 import type {
   ArgsWithSeed,

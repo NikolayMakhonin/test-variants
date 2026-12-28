@@ -2,12 +2,12 @@ import { inspect } from 'util'
 import { describe, it } from 'vitest'
 import { calcPerformance } from 'rdtsc/node'
 import type { LimitArgOnError, ModeType } from '../types'
-import { createVariantsIterator } from './createVariantsIterator'
+import { VariantsIterator } from './VariantsIterator'
 import type { TestVariantsTemplates } from './types'
 
 type Args = Record<string, number>
 
-describe('createVariantsIterator perf', () => {
+describe('VariantsIterator perf', () => {
   // The time is measured in steps of a counter. Each measured function takes many variants, so that it lasts many steps
   const VARIANTS_COUNT = 100
   const VALUES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
@@ -30,18 +30,20 @@ describe('createVariantsIterator perf', () => {
   // Goes on without an end: after a cycle of the mode, its next turn begins
   function createRepeatedNext(
     mode: ModeType,
-    argsTemplates: TestVariantsTemplates<Args>,
+    templates: TestVariantsTemplates<Args>,
     limitArgs?: Args,
     limitArgOnError?: LimitArgOnError,
   ) {
-    const iterator = createVariantsIterator({
-      argsTemplates,
+    const iterator = new VariantsIterator({
+      templates,
       iterationModes: [{ mode }],
-      limitCompletionCount: Infinity,
+      cycles: Infinity,
       limitArgOnError,
     })
-    iterator.addLimit({ args: limitArgs })
-    const argName = Object.keys(argsTemplates)[0]
+    if (limitArgs) {
+      iterator.addError({ args: limitArgs, error: null, tests: 0 })
+    }
+    const argName = Object.keys(templates)[0]
     return () => {
       let sum = 0
       for (let i = 0; i < VARIANTS_COUNT; i++) {
@@ -78,12 +80,12 @@ describe('createVariantsIterator perf', () => {
       ],
     })
     console.log(
-      '[test][createVariantsIterator] measured next in every mode' +
+      '[test][VariantsIterator] measured next in every mode' +
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [118265 +/- 5119, 118166 +/- 1577, 92557 +/- 2191, 119003 +/- 5618, 118058 +/- 5772,
-    // 99064 +/- 9452, 124664 +/- 1217, 124349 +/- 4424, 107902 +/- 7299, 140808 +/- 2167, 222409 +/- 3977]
+    // cycles.absoluteDiff: [21779 +/- 450, 22031 +/- 341, 61346 +/- 1251, 22391 +/- 1311, 22670 +/- 1068,
+    // 66719 +/- 6190, 27998 +/- 311, 28340 +/- 9005, 80111 +/- 31309, 41718 +/- 204, 204654 +/- 5184]
     // gc.allocatedBytes.absoluteDiff: [5600 +/- 0, 5600 +/- 0, 10400 +/- 0, 5600 +/- 0, 5600 +/- 0, 10400 +/- 0,
     // 5600 +/- 0, 5600 +/- 0, 10400 +/- 0, 12000 +/- 0, 28000 +/- 0]
   })

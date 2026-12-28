@@ -12,6 +12,8 @@ const FILES = [
   'src/common/test-variants/types.*',
   'src/common/test-variants/log/*',
   'src/common/test-variants/iterator/VariantCursor.*',
+  'src/common/test-variants/iterator/ModeCursor.*',
+  'src/common/test-variants/iterator/VariantsIterator.*',
   'src/common/test-variants/iterator/helpers/findValueIndex.*',
   'src/common/test-variants/iterator/helpers/template.*',
   'src/common/test-variants/-test/RunChecker.*',

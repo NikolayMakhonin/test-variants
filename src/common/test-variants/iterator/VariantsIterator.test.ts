@@ -1,0 +1,419 @@
+import { ClockMock } from '@flemist/simple-utils'
+import { describe, expect, it } from 'vitest'
+import type { ModeConfig, ModeType, SequentialModeConfig } from '../types'
+import {
+  VariantsIterator,
+  type VariantsIteratorOptions,
+} from './VariantsIterator'
+
+type Args = { a: number }
+type Options = Omit<VariantsIteratorOptions<Args>, 'templates'>
+
+function createIterator(
+  variantsCount: number,
+  options: Options,
+): VariantsIterator<Args> {
+  const a = Array.from({ length: variantsCount }, (_, i) => i + 1)
+  return new VariantsIterator<Args>({ templates: { a }, ...options })
+}
+
+/**
+ * Takes all tests of the iterator. Gives for each turn the first letter of its mode and the value of `a` in each of its
+ * tests, such as `f12 b2` for a turn of the mode forward with a=1 and a=2, and a turn of the mode backward with a=2
+ */
+function getTurns(
+  iterator: VariantsIterator<Args>,
+  onTest?: (args: Args) => void,
+): string {
+  const TESTS_MAX = 100
+  const turns: string[] = []
+  let tests = 0
+  do {
+    let turn = iterator.mode.mode[0]
+    let args = iterator.next()
+    while (args) {
+      tests++
+      if (tests > TESTS_MAX) {
+        throw new Error(`The iterator does not end: ${turns.join(' ')} ${turn}`)
+      }
+      turn += String(args.a)
+      onTest?.(args)
+      args = iterator.next()
+    }
+    turns.push(turn)
+  } while (iterator.nextMode() && turns.length < TESTS_MAX)
+  return turns.join(' ')
+}
+
+describe('VariantsIterator', () => {
+  it('base', () => {
+    function test(
+      variantsCount: number,
+      options: Options,
+      expected: string,
+    ): void {
+      const iterator = createIterator(variantsCount, options)
+      expect(getTurns(iterator)).toBe(expected)
+      expect(iterator.next()).toBeNull()
+      expect(iterator.nextMode()).toBe(false)
+    }
+
+    test(0, {}, 'f')
+    test(1, {}, 'f1')
+    test(3, {}, 'f123')
+    test(2, { iterationModes: null }, 'f12')
+    test(2, { iterationModes: [] }, 'f12')
+    test(2, { iterationModes: [{ mode: 'forward' }] }, 'f12')
+    test(2, { iterationModes: [{ mode: 'backward' }] }, 'b21')
+    test(1, { iterationModes: [{ mode: 'random' }], limitTests: 3 }, 'r111')
+
+    test(2, { cycles: 0 }, 'f')
+    test(2, { cycles: 2 }, 'f12 f12')
+    test(2, { limitTests: 0 }, 'f')
+    test(2, { limitTests: 1 }, 'f1')
+    test(2, { limitTests: 2 }, 'f12')
+    test(2, { limitTests: 3 }, 'f12')
+    test(2, { cycles: 2, limitTests: 3 }, 'f12 f1')
+
+    test(
+      2,
+      {
+        cycles: null,
+        limitTests: null,
+        limitTime: null,
+        getSeed: null,
+        clockInternal: null,
+      },
+      'f12',
+    )
+    test(2, { cycles: -1 }, 'f')
+    test(2, { limitTests: -1 }, 'f')
+  })
+
+  it('cycles, attemptsPerVariant, and limitTests of a mode', () => {
+    function test(
+      modeOptions: SequentialModeConfig,
+      expected: string,
+      cycles?: number,
+    ): void {
+      const iterationModes = [{ mode: 'forward' as const, ...modeOptions }]
+      const iterator = createIterator(2, { iterationModes, cycles })
+      expect(getTurns(iterator)).toBe(expected)
+    }
+
+    test({ cycles: 0 }, 'f')
+    test({ cycles: 1 }, 'f12')
+    test({ cycles: 2 }, 'f1212')
+    test({ cycles: 2 }, 'f1212 f1212', 2)
+    test({ attemptsPerVariant: 0 }, 'f')
+    test({ attemptsPerVariant: 1 }, 'f12')
+    test({ attemptsPerVariant: 2 }, 'f1122')
+
+    test({ limitTests: 0 }, 'f')
+    test({ limitTests: 1 }, 'f1 f2')
+    // The last test of the cycle completes it, whether it reaches the limit of the turn or not
+    test({ limitTests: 2 }, 'f12')
+    test({ limitTests: 3 }, 'f12')
+    test({ limitTests: 1 }, 'f1 f2 f1 f2', 2)
+    test({ limitTests: 2 }, 'f12 f12', 2)
+    test({ limitTests: 3 }, 'f12 f12', 2)
+
+    test({ cycles: 2, limitTests: 3 }, 'f121 f2')
+    test({ cycles: 2, limitTests: 4 }, 'f1212')
+    test({ attemptsPerVariant: 2, limitTests: 1 }, 'f1 f1 f2 f2')
+    test({ attemptsPerVariant: 2, limitTests: 3 }, 'f112 f2')
+
+    test(
+      {
+        cycles: null,
+        attemptsPerVariant: null,
+        limitTests: null,
+        limitTime: null,
+      },
+      'f12',
+    )
+    test({ cycles: -1 }, 'f')
+    test({ attemptsPerVariant: -1 }, 'f')
+    test({ limitTests: -1 }, 'f')
+  })
+
+  it('several modes take turns until each mode forward and backward has made its cycles', () => {
+    function test(
+      variantsCount: number,
+      iterationModes: ModeConfig[],
+      expected: string,
+      options?: Options,
+    ): void {
+      const iterator = createIterator(variantsCount, {
+        iterationModes,
+        ...options,
+      })
+      expect(getTurns(iterator)).toBe(expected)
+    }
+
+    const forward: ModeConfig = { mode: 'forward' }
+    const backward: ModeConfig = { mode: 'backward' }
+    const random: ModeConfig = { mode: 'random', limitTests: 2 }
+
+    test(2, [forward, backward], 'f12 b21')
+    test(2, [forward, backward], 'f12 b21 f12 b21', { cycles: 2 })
+    test(2, [forward, backward], 'f12 b2', { limitTests: 3 })
+    test(
+      4,
+      [
+        { mode: 'forward', limitTests: 3 },
+        { mode: 'backward', limitTests: 1 },
+      ],
+      'f123 b4 f4 b3 f123 b2 f4 b1',
+    )
+
+    // A random mode beside them does not count
+    test(1, [forward, random], 'f1 r11')
+    test(1, [random, forward], 'r11 f1')
+    test(1, [forward, random], 'f1 r11 f1 r11', { cycles: 2 })
+    // Random modes alone go on until a limit of the run
+    test(1, [random, random], 'r11 r11 r1', { limitTests: 5, cycles: 0 })
+
+    // A mode that can make no test does not count either
+    test(2, [{ mode: 'forward', limitTests: 0 }, backward], 'f b21')
+    test(2, [backward, { mode: 'forward', cycles: 0 }], 'b21 f')
+    test(2, [{ mode: 'forward', attemptsPerVariant: 0 }, backward], 'f b21')
+    test(1, [{ mode: 'random', limitTests: 0 }, forward], 'r f1')
+    test(1, [{ mode: 'random', limitTests: 0 }], 'r')
+    test(1, [{ mode: 'forward', limitTests: 0 }, random], 'f')
+
+    // Without a variant, no other mode begins
+    test(0, [forward, backward, random], 'f', { cycles: 2 })
+    test(0, [{ mode: 'random', limitTests: 0 }, forward], 'r')
+  })
+
+  it('limitTime: the time of the run begins at its creation, and the time of a turn with its first test', () => {
+    // 10 ms pass before the first test, and each test takes 10 ms
+    function test(options: Options, expected: string): void {
+      const clockInternal = new ClockMock()
+      const iterator = createIterator(4, { ...options, clockInternal })
+      clockInternal.time.addValue(10)
+      const turns = getTurns(iterator, () => {
+        clockInternal.time.addValue(10)
+      })
+      expect(turns).toBe(expected)
+    }
+
+    test({ limitTime: 0 }, 'f')
+    test({ limitTime: 10 }, 'f')
+    test({ limitTime: 11 }, 'f1')
+    test({ limitTime: 30 }, 'f12')
+    test({ limitTime: 31 }, 'f123')
+
+    function testMode(limitTime: number, expected: string): void {
+      test({ iterationModes: [{ mode: 'forward', limitTime }] }, expected)
+    }
+
+    testMode(0, 'f1 f2 f3 f4')
+    testMode(10, 'f1 f2 f3 f4')
+    testMode(11, 'f12 f34')
+    testMode(20, 'f12 f34')
+    testMode(21, 'f123 f4')
+  })
+
+  it('addError: leaves only better variants, and completes each cycle that has none of them left', () => {
+    // Each test of the failed variant fails. If a mode is given, it fails only in the turns of this mode
+    function test(
+      variantsCount: number,
+      options: Options,
+      failedVariant: number,
+      expected: string,
+      failedMode?: ModeType,
+    ): void {
+      const iterator = createIterator(variantsCount, options)
+      const turns = getTurns(iterator, args => {
+        if (
+          args.a === failedVariant &&
+          (!failedMode || iterator.mode.mode === failedMode)
+        ) {
+          iterator.addError({ args, error: 'error', tests: 0 })
+        }
+      })
+      expect(turns).toBe(expected)
+    }
+
+    test(3, { cycles: 2 }, 1, 'f1')
+    test(3, { cycles: 2 }, 2, 'f12 f1')
+    test(3, { cycles: 2 }, 3, 'f123 f12')
+    test(3, { cycles: 2, includeErrorVariant: true }, 1, 'f1 f1')
+    test(3, { cycles: 2, includeErrorVariant: true }, 2, 'f12 f12')
+    test(3, { iterationModes: [{ mode: 'backward' }] }, 2, 'b321')
+    // The failed variant gets no further attempts
+    test(
+      3,
+      { iterationModes: [{ mode: 'forward', attemptsPerVariant: 2 }] },
+      2,
+      'f112',
+    )
+
+    function testModes(
+      iterationModes: ModeConfig[],
+      failedVariant: number,
+      expected: string,
+    ): void {
+      test(4, { iterationModes }, failedVariant, expected, 'backward')
+    }
+
+    // The error leaves forward without a variant after its turn, so the round completes its cycle
+    testModes(
+      [{ mode: 'forward', limitTests: 2 }, { mode: 'backward' }],
+      3,
+      'f12 b4321',
+    )
+    testModes(
+      [
+        { mode: 'forward', limitTests: 1 },
+        { mode: 'backward', limitTests: 1 },
+      ],
+      3,
+      'f1 b4 f2 b3 f1 b2 f2 b1',
+    )
+    // The error does so before its turn, so its cycle is over there, and it makes no test
+    testModes(
+      [
+        { mode: 'backward', limitTests: 1 },
+        { mode: 'forward', limitTests: 2 },
+      ],
+      3,
+      'b4 f12 b3 f b2 f12 b1 f12',
+    )
+    // No variant is left for any mode
+    testModes(
+      [{ mode: 'forward', limitTests: 2 }, { mode: 'backward' }],
+      1,
+      'f12 b4321',
+    )
+  })
+
+  it('addError: returns whether the error is the best one, which bestError then gives', () => {
+    const iterator = createIterator(3, {})
+    expect(iterator.bestError).toBeNull()
+
+    function test(a: number, isBest: boolean): void {
+      const { bestError } = iterator
+      const error = { args: { a, seed: 1 }, error: `error ${a}`, tests: a }
+      expect(iterator.addError(error)).toBe(isBest)
+      expect(iterator.bestError).toBe(isBest ? error : bestError)
+    }
+
+    // The templates do not give this value. Its error limits nothing, and each other one that they give is better
+    test(9, true)
+    test(8, false)
+    expect(iterator.calcIndexes({ a: 3 })).toEqual([2])
+    test(2, true)
+    test(3, false)
+    test(2, false)
+    test(9, false)
+    test(1, true)
+    expect(iterator.next()).toBeNull()
+    expect(iterator.nextMode()).toBe(false)
+  })
+
+  it('getSeed: gets the count of the tests before, and each test has its own args with its seed', () => {
+    function getTests(options: Options): Args[] {
+      const tests: Args[] = []
+      getTurns(createIterator(2, options), args => {
+        tests.push(args)
+      })
+      return tests
+    }
+
+    expect(getTests({})).toStrictEqual([{ a: 1 }, { a: 2 }])
+    expect(
+      getTests({ cycles: 2, getSeed: ({ tests }) => tests * 10 }),
+    ).toStrictEqual([
+      { a: 1, seed: 0 },
+      { a: 2, seed: 10 },
+      { a: 1, seed: 20 },
+      { a: 2, seed: 30 },
+    ])
+  })
+
+  it('args: when a template function or getSeed throws, they are what the search has picked by then', () => {
+    const iterationModes: ModeConfig[] = [
+      { mode: 'forward', limitTests: 1 },
+      { mode: 'backward', limitTests: 1 },
+    ]
+
+    const iterator = new VariantsIterator<{ a: number; b: number }>({
+      templates: {
+        a: [1, 2, 3],
+        b: ({ a }) => {
+          if (a === 3) {
+            throw new Error('template')
+          }
+          return [0]
+        },
+      },
+      iterationModes,
+    })
+    expect(iterator.next()).toEqual({ a: 1, b: 0 })
+    expect(iterator.next()).toBeNull()
+    expect(iterator.nextMode()).toBe(true)
+    expect(() => iterator.next()).toThrow('template')
+    expect(iterator.args).toEqual({ a: 3, b: undefined })
+
+    // In its second turn, forward already stands at a=2, and backward has moved after it
+    const iteratorWithSeed = createIterator(5, {
+      getSeed: ({ tests }) => {
+        if (tests === 2) {
+          throw new Error('getSeed')
+        }
+      },
+      iterationModes,
+    })
+    for (const a of [1, 5]) {
+      expect(iteratorWithSeed.next()).toEqual({ a, seed: undefined })
+      expect(iteratorWithSeed.next()).toBeNull()
+      expect(iteratorWithSeed.nextMode()).toBe(true)
+    }
+    expect(() => iteratorWithSeed.next()).toThrow('getSeed')
+    expect(iteratorWithSeed.args).toEqual({ a: 2 })
+  })
+
+  it('extendTemplates and calcIndexes: the templates of the user and the places of the modes stay as they are', () => {
+    const a = Object.freeze([1, 2])
+    const templates = { a }
+    const iterator = new VariantsIterator<Args>({ templates })
+    expect(iterator.calcIndexes({ a: 5 })).toBeNull()
+    iterator.extendTemplates([{ a: 5 }, { a: 4 }])
+    expect(templates.a).toBe(a)
+
+    expect(iterator.next()).toEqual({ a: 1 })
+    const indexes = iterator.calcIndexes({ a: 5 })
+    expect(iterator.calcIndexes({ a: 4 })).toEqual([3])
+    expect(indexes).toEqual([2])
+    expect(getTurns(iterator)).toBe('f254')
+  })
+
+  it('mode and modeIndex: the mode that has the turn', () => {
+    const iterationModes: ModeConfig[] = [
+      { mode: 'forward', limitTests: 1 },
+      { mode: 'backward', limitTests: 1 },
+    ]
+    const iterator = createIterator(2, { iterationModes })
+    for (const modeIndex of [0, 1, 0, 1]) {
+      expect(iterator.modeIndex).toBe(modeIndex)
+      expect(iterator.mode).toBe(iterationModes[modeIndex])
+      iterator.next()
+      iterator.next()
+      iterator.nextMode()
+    }
+    expect(iterator.nextMode()).toBe(false)
+  })
+
+  it('an unknown mode throws before the first test', () => {
+    const iterationModes = [
+      { mode: 'forward' },
+      { mode: 'other' },
+    ] as ModeConfig[]
+    expect(() => createIterator(1, { iterationModes })).toThrow(
+      'unknown mode: other',
+    )
+  })
+})

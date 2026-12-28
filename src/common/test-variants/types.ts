@@ -114,8 +114,8 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   /**
    * Searches for the best error instead of ending at the first one. The best error is that of the failing variant that
    * comes first in the order of the mode `forward`. If the templates list their simplest values first, this variant is
-   * the easiest one to debug. After each error, the run goes on only with the variants before the failed one. With true,
-   * the options of the search have their defaults
+   * the easiest one to debug. After each error, the run goes on only with the variants before the failed one, and ends
+   * if there is none. With true, the options of the search have their defaults
    */
   findBestError?: null | boolean | FindBestErrorOptions
   /**
@@ -381,8 +381,9 @@ export type TestVariantsLogOptions = {
   /** The start of the run. Default: true */
   start?: null | boolean
   /**
-   * How many tests have run, and how long they have taken, each time after this many milliseconds. true means 5000, and
-   * false and 0 turn these messages off. Default: 5000
+   * How many tests have run, and how long they have taken, each time after this many milliseconds. The run writes this
+   * message only before it starts a test, so a long test delays it. true means 5000, and false and 0 turn these messages
+   * off. Default: 5000
    */
   progress?: null | boolean | number
   /** The end of the run, unless an error or an abort has ended it. Default: true */

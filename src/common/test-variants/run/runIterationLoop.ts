@@ -33,11 +33,9 @@ function nextVariant<Args extends Obj>(
   } catch (error) {
     const { logOptions } = options
     if (logOptions.error) {
-      const { modeStates, modeIndex } = variantsIterator
-      const { args } = modeStates[modeIndex].cursor
       logOptions.func(
         'error',
-        `[test-variants] cannot create the next variant, args: ${logOptions.format(args)}\n${logOptions.format(error)}`,
+        `[test-variants] cannot create the next variant, args: ${logOptions.format(variantsIterator.args)}\n${logOptions.format(error)}`,
       )
     }
     throw error

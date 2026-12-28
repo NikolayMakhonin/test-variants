@@ -18,8 +18,7 @@ export function handleError<Args extends Obj>(
   state.hasError = true
 
   if (options.findBestError) {
-    const prevLimit = variantsIterator.limit
-    variantsIterator.addLimit({ args, error, tests })
+    const isBestError = variantsIterator.addError({ error, args, tests })
     if (pool && logOptions.debug) {
       logOptions.func(
         'debug',
@@ -28,11 +27,7 @@ export function handleError<Args extends Obj>(
           : `[test-variants] parallel error in findBestError mode, continuing with new limits`,
       )
     }
-    // The limit holds the best error, and stays the same when this error does not replace it
-    if (variantsIterator.limit === prevLimit) {
-      return
-    }
-    return store?.save(args)
+    return isBestError ? store?.save(args) : undefined
   }
 
   // Another error has already ended the run

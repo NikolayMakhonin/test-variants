@@ -8,10 +8,10 @@ export function handleModeChange(
   runContext: RunContext<any>,
 ): PromiseOrValue<void> {
   const { options, variantsIterator, state } = runContext
-  const { modeConfigs, modeIndex } = variantsIterator
+  const { mode, modeIndex } = variantsIterator
 
   const event: ModeChangeEvent = {
-    mode: modeConfigs[modeIndex],
+    mode,
     modeIndex,
     // The iterator counts neither the replayed variants nor the repeats in the debugger
     tests: state.tests,

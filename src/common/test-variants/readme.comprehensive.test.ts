@@ -1084,6 +1084,94 @@ describe('README comprehensive', () => {
     expect(modeChanges).toEqual(['forward', 'random', 'backward'])
   })
 
+  /** Runs the variants a=1, a=2, etc. Gives for each turn of a mode the mode and the values of `a` that it tests */
+  async function getTurns(
+    variantsCount: number,
+    options: TestVariantsRunOptions<{ a: number }>,
+    failedVariant?: number,
+  ): Promise<string[]> {
+    const turns: string[] = []
+    const testVariants = createTestVariants(({ a }: { a: number }) => {
+      turns[turns.length - 1] += ` ${a}`
+      if (a === failedVariant) {
+        throw new Error('error')
+      }
+    })
+    await testVariants({
+      a: Array.from({ length: variantsCount }, (_, i) => i + 1),
+    })({
+      log: false,
+      onModeChange: ({ mode }) => {
+        turns.push(mode.mode)
+      },
+      ...options,
+    })
+    return turns
+  }
+
+  it('cycles: the last test of a cycle completes it, also when it reaches the limitTests of the mode', async () => {
+    expect(
+      await getTurns(2, {
+        iterationModes: [{ mode: 'forward', limitTests: 2 }],
+      }),
+    ).toEqual(['forward 1 2'])
+
+    expect(
+      await getTurns(2, {
+        cycles: 2,
+        iterationModes: [{ mode: 'backward', limitTests: 2 }],
+      }),
+    ).toEqual(['backward 2 1', 'backward 2 1'])
+
+    expect(
+      await getTurns(4, {
+        iterationModes: [
+          { mode: 'forward', limitTests: 3 },
+          { mode: 'backward', limitTests: 1 },
+        ],
+      }),
+    ).toEqual([
+      ...['forward 1 2 3', 'backward 4'],
+      ...['forward 4', 'backward 3'],
+      ...['forward 1 2 3', 'backward 2'],
+      ...['forward 4', 'backward 1'],
+    ])
+  })
+
+  it('iterationModes: when no variant is left, the run ends, and no other mode begins', async () => {
+    const options: TestVariantsRunOptions<{ a: number }> = {
+      cycles: 3,
+      iterationModes: [
+        { mode: 'forward' },
+        { mode: 'random', limitTests: 5 },
+        { mode: 'backward' },
+      ],
+      findBestError: { dontThrowIfError: true },
+    }
+    expect(await getTurns(0, options)).toEqual(['forward'])
+    // After an error of the first variant, there is no better one
+    expect(await getTurns(3, options, 1)).toEqual(['forward 1'])
+  })
+
+  it('findBestError: an error that excludes all variants that another mode has left completes the cycle of this mode', async () => {
+    const options: TestVariantsRunOptions<{ a: number }> = {
+      iterationModes: [
+        { mode: 'forward', limitTests: 2 },
+        { mode: 'backward' },
+      ],
+      findBestError: { dontThrowIfError: true },
+    }
+    // Without the error, forward has 3 and 4 left after its first turn
+    expect(await getTurns(4, options)).toEqual([
+      ...['forward 1 2', 'backward 4 3 2 1'],
+      ...['forward 3 4', 'backward 4 3 2 1'],
+    ])
+    expect(await getTurns(4, options, 3)).toEqual([
+      'forward 1 2',
+      'backward 4 3 2 1',
+    ])
+  })
+
   // endregion
 
   // region findBestError
@@ -1268,7 +1356,8 @@ describe('README comprehensive', () => {
       5,
       [3, 3, 2, 2, 1],
     )
-    // The turn of the mode forward ends after the first attempt of 2, which then fails in the mode backward
+    // The turn of the mode forward ends after the first attempt of 2, which then fails in the mode backward. So the cycle
+    // of forward is over, and its second turn starts over with 1
     await test(
       {
         cycles: 2,
@@ -1278,7 +1367,7 @@ describe('README comprehensive', () => {
         ],
       },
       5,
-      [1, 1, 2, 3, 2, 1, 1, 1, 1],
+      [...[1, 1, 2], ...[3, 2], ...[1, 1], ...[1], ...[1, 1], ...[1]],
     )
   })
 
