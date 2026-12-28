@@ -1,6 +1,5 @@
 import type { TestCase } from '../generators/generateTestCase'
 import type { TestStep } from '../types'
-import { TestError } from './TestError'
 
 /** Makes the errors of a run: decides which tests fail, and which call of onModeChange */
 export class ErrorController {
@@ -38,7 +37,7 @@ export class ErrorController {
     ) {
       return null
     }
-    return new TestError(
+    return new Error(
       step === 'test'
         ? `the test ${tests} fails`
         : `${step} of the test ${tests} fails`,
@@ -50,7 +49,7 @@ export class ErrorController {
     const index = this._modeChanges
     this._modeChanges++
     return index === this._testCase.modeChangeErrorIndex
-      ? new TestError(`the call ${index} of onModeChange fails`)
+      ? new Error(`the call ${index} of onModeChange fails`)
       : null
   }
 }

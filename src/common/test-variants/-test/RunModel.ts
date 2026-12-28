@@ -10,17 +10,18 @@ import type {
   ModeConfig,
   TestVariantsRunOptions,
 } from '../types'
-import { MODES_DEFAULT } from './constants'
 import { getParallelLimit } from './helpers/getParallelLimit'
 import type { Variant } from './helpers/getVariants'
 import { isShallowEqual } from './helpers/isShallowEqual'
-import { log } from './helpers/log'
-import { isLogEnabled } from './log'
+import { isLogEnabled, log } from './helpers/log'
 import type { TestArgs } from './types'
 
 // More steps than any right run takes. The longest one that the generators can make has 19558: a sequential mode makes
 // one test in each turn, and between its 326 turns, two random modes make 28 tests each
 const STEPS_MAX = 20000
+
+/** The modes of a run whose options name none, by the README */
+const MODES_DEFAULT: readonly ModeConfig[] = [{ mode: 'forward' }]
 
 export type RunModelOptions = {
   /** All variants of the template, in the order of the mode forward */

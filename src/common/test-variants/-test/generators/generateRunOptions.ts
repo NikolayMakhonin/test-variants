@@ -4,20 +4,13 @@ import type {
   ModeConfig,
   ModeType,
   ParallelOptions,
-  TestVariantsLogType,
   TestVariantsRunOptions,
 } from '../../types'
-import {
-  ITERATIONS_SYNC,
-  LIMIT_RANDOM_MODE_DEFAULT,
-  LOG_OPTIONS_DEFAULT,
-  PARALLEL_MAX,
-  TIME_MAX,
-} from '../constants'
+import { ITERATIONS_SYNC } from '../constants'
 import { deepFreezeJsonLike } from '../helpers/deepFreezeJsonLike'
 import { getParallelLimit } from '../helpers/getParallelLimit'
-import type { LogOptions, StressTestArgs, Template, TestArgs } from '../types'
-import { generateFindBestErrorOptions } from './findBestError'
+import type { StressTestArgs, Template, TestArgs } from '../types'
+import { generateFindBestErrorOptions } from './generateFindBestErrorOptions'
 import {
   generateBoolean,
   generateBoundaryInt,
@@ -28,7 +21,14 @@ import {
 
 const MODE_TYPES: readonly ModeType[] = ['forward', 'backward', 'random']
 
-/** Generates the options of a run, without those that variants.ts sets for its checks */
+// With 3 or 30 in place of any of these three, the randomized test finds a defect put into the library about as often, by a
+// measurement
+const PARALLEL_MAX = 10
+const LIMIT_TIME_MAX = 10
+/** The option limitTests of a run that would never end without it */
+const LIMIT_RANDOM_MODE_DEFAULT = 10
+
+/** Generates the options of a run, except its log, its callbacks, its abortSignal, and its clocks */
 export function generateRunOptions(
   rnd: Random,
   options: StressTestArgs,
@@ -98,7 +98,7 @@ function generateMode(
   const limitTime = generateLimitTime(rnd, withTimeLimits)
   if (mode === 'random') {
     // Without a limit of its own, a random mode goes on until the run reaches its limit
-    const isLimited = !isRunLimited || randomBoolean(rnd, 0.8)
+    const isLimited = !isRunLimited || randomBoolean(rnd)
     const limitTests = isLimited ? generateLimit(rnd, variantsCount) : null
     return {
       mode,
@@ -124,7 +124,9 @@ function generateLimitTime(
   rnd: Random,
   withTimeLimits: boolean,
 ): null | undefined | number {
-  const limitTime = withTimeLimits ? generateBoundaryInt(rnd, TIME_MAX) : 0
+  const limitTime = withTimeLimits
+    ? generateBoundaryInt(rnd, LIMIT_TIME_MAX)
+    : 0
   return generateOptional(rnd, limitTime === 0 ? null : limitTime, null)
 }
 
@@ -134,7 +136,7 @@ function generateParallel(
 ): null | undefined | number | boolean | ParallelOptions {
   const parallel =
     options.parallel ??
-    (randomBoolean(rnd, 0.25)
+    (randomBoolean(rnd)
       ? randomBoolean(rnd)
       : generateBoundaryInt(rnd, PARALLEL_MAX))
   const count = generateOptional(rnd, parallel, false)
@@ -185,7 +187,10 @@ function getValuesOfGC(
   return isInStep ? [0, null, undefined] : [0]
 }
 
-/** Generates a function that gives the count of the tests before as the seed. It throws when it is not called once for each test */
+/**
+ * Generates a function that gives the count of the tests before as the seed. It throws when it is not called once for
+ * each test
+ */
 function generateGetSeed(
   rnd: Random,
   options: StressTestArgs,
@@ -202,34 +207,5 @@ function generateGetSeed(
     }
     calls++
     return tests
-  }
-}
-
-/** Generates what the log of a run shows */
-export function generateLogOptions(
-  rnd: Random,
-  options: StressTestArgs,
-): LogOptions {
-  const { withLog } = options
-  function generateSwitch(
-    type: Exclude<TestVariantsLogType, 'progress'>,
-  ): null | undefined | boolean {
-    const isEnabled = generateBoolean(rnd, withLog)
-    return generateOptional(rnd, isEnabled, LOG_OPTIONS_DEFAULT[type])
-  }
-  const progressDefault = LOG_OPTIONS_DEFAULT.progress
-  // The default comes as often as each of 0, 1, and 2
-  const interval = randomBoolean(rnd, 0.2)
-    ? progressDefault
-    : generateBoundaryInt(rnd, TIME_MAX)
-  const progress = generateBoolean(rnd, withLog) && interval
-  return {
-    replay: generateSwitch('replay'),
-    start: generateSwitch('start'),
-    progress: generateOptional(rnd, progress, progressDefault),
-    completed: generateSwitch('completed'),
-    error: generateSwitch('error'),
-    modeChange: generateSwitch('modeChange'),
-    debug: generateSwitch('debug'),
   }
 }

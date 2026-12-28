@@ -1,7 +1,7 @@
 import { Random } from '@flemist/simple-utils'
 import type { TestVariantsRunOptions } from '../../types'
 import { getVariants, type Variant } from '../helpers/getVariants'
-import { isLogEnabled } from '../log'
+import { isLogEnabled } from '../helpers/log'
 import type {
   LogOptions,
   StressTestArgs,
@@ -9,21 +9,19 @@ import type {
   TestArgs,
   TestStep,
 } from '../types'
+import { type AbortMoment, generateAbortMoment } from './generateAbortMoment'
 import {
   type CallbackTypes,
   generateCallbackTypes,
 } from './generateCallbackTypes'
 import { generateErrorSteps } from './generateErrorSteps'
+import { generateErrorVariantIndexes } from './generateErrorVariantIndexes'
+import { generateLogOptions } from './generateLogOptions'
 import { generateModeChangeErrorIndex } from './generateModeChangeErrorIndex'
+import { generateRunOptions } from './generateRunOptions'
+import { generateTemplate } from './generateTemplate'
+import { generateTestDurations } from './generateTestDurations'
 import { generateBoolean, generateBoundaryInt } from './primitives'
-import { generateLogOptions, generateRunOptions } from './run'
-import { generateTemplate } from './template'
-import {
-  type AbortMoment,
-  generateAbortMoment,
-  generateErrorVariantIndexes,
-  generateTestDurations,
-} from './testFunc'
 
 /** Everything that the generators choose for one run of the library */
 export type TestCase = {

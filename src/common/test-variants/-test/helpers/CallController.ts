@@ -12,8 +12,7 @@ import {
 import type { TestFuncResult } from '../../run/types'
 import { ITERATIONS_ASYNC, ITERATIONS_SYNC } from '../constants'
 import type { TestCase } from '../generators/generateTestCase'
-import { isLogEnabled } from '../log'
-import { log } from './log'
+import { isLogEnabled, log } from './log'
 
 type CallControllerCallOptions = {
   /** The signal that the library gives the test */

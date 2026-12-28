@@ -14,7 +14,6 @@ const FILES = [
   'src/common/test-variants/-test/RunChecker.*',
   'src/common/test-variants/-test/RunModel.*',
   'src/common/test-variants/-test/constants.*',
-  'src/common/test-variants/-test/log.*',
   'src/common/test-variants/-test/types.*',
   'src/common/test-variants/-test/generators/*',
   'src/common/test-variants/-test/helpers/*',

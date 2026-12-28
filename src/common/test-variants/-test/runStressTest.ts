@@ -1,6 +1,6 @@
 import { getRandomSeed } from '@flemist/simple-utils'
 import { log } from './helpers/log'
-import { testVariants } from './variants'
+import { testVariants } from './testVariants'
 
 export type RunStressTestOptions = {
   /** How long the run looks for errors, in milliseconds. By default it never ends by itself */
