@@ -5,7 +5,7 @@ import {
   AbortControllerFast,
   type IAbortSignalFast,
 } from '@flemist/abort-controller-fast'
-import { ClockMock, clockReal, delay, type Obj } from '@flemist/simple-utils'
+import { ClockMock, delay, type Obj } from '@flemist/simple-utils'
 import { ClockStalled } from '../../common/test-variants/-test/helpers/ClockStalled'
 import {
   createTestVariants,
@@ -33,7 +33,7 @@ async function writeSavedVariants(...variants: Obj[]): Promise<void> {
 
 /** Gives the args that all runs have saved */
 async function loadSavedArgs(): Promise<Obj[]> {
-  const store = createSaveErrorVariantsStore({ dir: TEST_DIR }, clockReal)
+  const store = createSaveErrorVariantsStore({ dir: TEST_DIR }, new Date())
   const savedVariants = await store.load()
   return savedVariants.map(o => o.args)
 }

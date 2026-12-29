@@ -1,5 +1,6 @@
 import {
   ClockMock,
+  clockReal,
   deepEqualJsonLike,
   Random,
   randomFloat,
@@ -13,14 +14,18 @@ import {
 } from './VariantsIterator'
 
 type Args = { a: number }
-type Options = Omit<VariantsIteratorOptions<Args>, 'templates'>
+type Options = Partial<Omit<VariantsIteratorOptions<Args>, 'templates'>>
 
 function createIterator(
   variantsCount: number,
   options: Options,
 ): VariantsIterator<Args> {
   const a = Array.from({ length: variantsCount }, (_, i) => i + 1)
-  return new VariantsIterator<Args>({ templates: { a }, ...options })
+  return new VariantsIterator<Args>({
+    templates: { a },
+    clockInternal: clockReal,
+    ...options,
+  })
 }
 
 /**
@@ -92,7 +97,6 @@ describe('VariantsIterator', () => {
         limitTests: null,
         limitTime: null,
         getSeed: null,
-        clockInternal: null,
       },
       'f12',
     )
@@ -358,6 +362,7 @@ describe('VariantsIterator', () => {
       const iterator = new VariantsIterator<typeof best>({
         templates,
         iterationModes: [{ mode: 'random', nearBestError }],
+        clockInternal: clockReal,
       })
       let tests = 0
       // A variant fails if none of its values is below that of `best`, so the last variant always fails
@@ -429,6 +434,7 @@ describe('VariantsIterator', () => {
         },
       },
       iterationModes,
+      clockInternal: clockReal,
     })
     expect(iterator.next()).toEqual({ a: 1, b: 0 })
     expect(iterator.next()).toBeNull()
@@ -459,6 +465,7 @@ describe('VariantsIterator', () => {
     const iterator = new VariantsIterator<{ a: object; b?: number }>({
       templates: { a: values, b: [3, undefined] },
       equals: deepEqualJsonLike,
+      clockInternal: clockReal,
     })
     const variant = iterator.findByArgs({ a: { id: 2 }, seed: null })
     expect(iterator.findByArgs({ a: { id: 1 }, b: 3 })).toStrictEqual({
@@ -478,7 +485,10 @@ describe('VariantsIterator', () => {
   it('extendTemplates and findByArgs: the templates of the user and the places of the modes stay as they are', () => {
     const a = Object.freeze([1, 2])
     const templates = { a }
-    const iterator = new VariantsIterator<Args>({ templates })
+    const iterator = new VariantsIterator<Args>({
+      templates,
+      clockInternal: clockReal,
+    })
     expect(iterator.findByArgs({ a: 5 })).toBeNull()
     iterator.extendTemplates([{ a: 5 }, { a: 4 }])
     expect(templates.a).toBe(a)

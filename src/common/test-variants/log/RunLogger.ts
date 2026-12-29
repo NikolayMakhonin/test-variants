@@ -5,10 +5,10 @@ import {
 } from '@flemist/simple-utils'
 import type { VariantsIterator } from '../iterator/VariantsIterator'
 import type { RunState } from '../run/createRunState'
-import type { TestVariantsLogType } from '../types'
+import type { TestVariantsLogType, TestVariantsRunOptions } from '../types'
 import { formatMemory, formatModeConfig, formatTestStats } from './format'
 import { getMemoryUsage } from './getMemoryUsage'
-import type { LogOptionsResolved } from './logOptions'
+import { type LogOptionsResolved, resolveLogOptions } from './logOptions'
 
 /** What the messages show about the tests that have run. The run changes these values while it goes on */
 type TestStats = Pick<RunState, 'tests' | 'maxTestDuration' | 'iterationsAsync'>
@@ -20,8 +20,8 @@ type ModeSource = Pick<VariantsIterator<Obj>, 'mode' | 'modeIndex'>
 type ProgressTimer = { unref?: () => void }
 
 /**
- * Writes the messages about the course of a run, each of them only if its option is on. If there are saved variants, a run
- * begins with their replay, which tests them before all others
+ * Writes the whole log of a run: its course, its errors, and what serves to debug this library. Each message comes only if
+ * its option is on. If there are saved variants, a run begins with their replay, which tests them before all others
  */
 export class RunLogger {
   readonly #options: LogOptionsResolved
@@ -39,12 +39,12 @@ export class RunLogger {
   #modeIndexShown: number | null = null
 
   constructor(
-    options: LogOptionsResolved,
+    log: TestVariantsRunOptions['log'],
     clockTime: IClockTime,
     stats: TestStats,
     modeSource: ModeSource,
   ) {
-    this.#options = options
+    this.#options = resolveLogOptions(log)
     this.#clockTime = clockTime
     this.#stats = stats
     this.#modeSource = modeSource
@@ -103,6 +103,32 @@ export class RunLogger {
   logEnd(): void {
     if (this.#options.completed) {
       this.#write('completed', `end, ${this.#formatTotal()}`)
+    }
+  }
+
+  /** Writes the error of a failed test. `tests` is the index of the test */
+  logTestError(args: unknown, tests: number, error: unknown): void {
+    if (this.#options.error) {
+      const { format } = this.#options
+      this.#write(
+        'error',
+        `error variant: ${format(args)}\ntests: ${tests}\n${format(error)}`,
+      )
+    }
+  }
+
+  /** Writes any other error, after a text that says where it comes from, and a value that helps to find its cause */
+  logError(text: string, value: unknown, error: unknown): void {
+    if (this.#options.error) {
+      const { format } = this.#options
+      this.#write('error', `${text}: ${format(value)}\n${format(error)}`)
+    }
+  }
+
+  /** Writes a text that serves only to debug this library */
+  logDebug(text: string): void {
+    if (this.#options.debug) {
+      this.#write('debug', text)
     }
   }
 

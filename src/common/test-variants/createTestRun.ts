@@ -7,7 +7,7 @@ import {
   promiseLikeToPromise,
   type PromiseOrValue,
 } from '@flemist/simple-utils'
-import type { LogOptionsResolved } from './log/logOptions'
+import type { RunLogger } from './log/RunLogger'
 import { callWithErrorLog } from './run/callWithErrorLog'
 import { callWithTimeout, createTimeoutError } from './run/callWithTimeout'
 import type { RunState } from './run/createRunState'
@@ -25,7 +25,9 @@ type TestRunOptions<Args extends Obj> = Pick<
   TestVariantsRunOptions<Args>,
   'onStart' | 'onEnd' | 'onError' | 'timeout' | 'pauseDebuggerOnError'
 > & {
-  logOptions: LogOptionsResolved
+  /** The second argument of the test. With a timeout, each test gets a signal of its own, which also aborts with this one */
+  testOptions: TestVariantsTestOptions
+  runLogger: Pick<RunLogger, 'logTestError' | 'logError' | 'logDebug'>
   clockInternal: IClock
   state: RunState
 }
@@ -66,22 +68,9 @@ export function createTestRun<Args extends Obj>(
   test: TestVariantsTest<Args>,
   options: TestRunOptions<Args>,
 ): TestVariantsTestRun<Args> {
-  const { onStart, onEnd, onError, logOptions, state } = options
+  const { onStart, onEnd, onError, testOptions, runLogger, state } = options
   const pauseDebuggerOnError = options.pauseDebuggerOnError ?? true
   const clockTime = options.clockInternal.time
-
-  function logTestError(
-    error: unknown,
-    args: ArgsWithSeed<Args>,
-    tests: number,
-  ): void {
-    if (logOptions.error) {
-      logOptions.func(
-        'error',
-        `[test-variants] error variant: ${logOptions.format(args)}\ntests: ${tests}\n${logOptions.format(error)}`,
-      )
-    }
-  }
 
   /** Call at the end of a test. Returns how long it has taken */
   function recordTestEnd(timeStart: number): number {
@@ -102,17 +91,14 @@ export function createTestRun<Args extends Obj>(
   function runTest(
     args: ArgsWithSeed<Args>,
     tests: number,
-    testOptions: TestVariantsTestOptions,
     isRepeat?: null | boolean,
   ): PromiseOrValue<TestIterations | null> {
     const promiseOrVoid =
       onStart &&
-      callWithErrorLog('onStart', onStart, { args, tests }, logOptions)
+      callWithErrorLog('onStart', onStart, { args, tests }, runLogger)
     return isPromiseLike(promiseOrVoid)
-      ? promiseOrVoid.then(() =>
-          runTestAfterStart(args, tests, testOptions, isRepeat),
-        )
-      : runTestAfterStart(args, tests, testOptions, isRepeat)
+      ? promiseOrVoid.then(() => runTestAfterStart(args, tests, isRepeat))
+      : runTestAfterStart(args, tests, isRepeat)
   }
 
   /** The part of runTest after onStart */
@@ -120,7 +106,6 @@ export function createTestRun<Args extends Obj>(
   function runTestAfterStart(
     args: ArgsWithSeed<Args>,
     tests: number,
-    testOptions: TestVariantsTestOptions,
     isRepeat: null | undefined | boolean,
   ): PromiseOrValue<TestIterations | null> {
     const timeStart = clockTime.value()
@@ -141,7 +126,7 @@ export function createTestRun<Args extends Obj>(
       const result = normalizeTestResult(value, isAsync)
       const promiseOrVoid =
         onEnd &&
-        callWithErrorLog('onEnd', onEnd, { args, tests, result }, logOptions)
+        callWithErrorLog('onEnd', onEnd, { args, tests, result }, runLogger)
       return isPromiseLike(promiseOrVoid)
         ? promiseOrVoid.then(() => result)
         : result
@@ -154,18 +139,16 @@ export function createTestRun<Args extends Obj>(
       const isReported = !isRepeat && !testOptions.abortSignal.aborted
       // The log comes before the callbacks, because one of them can fail, never end, or end the process
       if (isReported) {
-        logTestError(error, args, tests)
+        runLogger.logTestError(args, tests, error)
       }
 
       function afterOnEnd(): PromiseOrValue<null> {
-        return isReported
-          ? handleFirstError(error, args, tests, testOptions)
-          : null
+        return isReported ? handleFirstError(error, args, tests) : null
       }
 
       const promiseOrVoid =
         onEnd &&
-        callWithErrorLog('onEnd', onEnd, { args, tests, error }, logOptions)
+        callWithErrorLog('onEnd', onEnd, { args, tests, error }, runLogger)
       return isPromiseLike(promiseOrVoid)
         ? promiseOrVoid.then(afterOnEnd)
         : afterOnEnd()
@@ -183,7 +166,7 @@ export function createTestRun<Args extends Obj>(
             testOptions.abortSignal,
             timeout,
             timeStart,
-            clockTime,
+            options,
           )
         : test(args, testOptions)
     } catch (error) {
@@ -203,18 +186,17 @@ export function createTestRun<Args extends Obj>(
     error: unknown,
     args: ArgsWithSeed<Args>,
     tests: number,
-    testOptions: TestVariantsTestOptions,
   ): Promise<never> {
     function afterOnError(): Promise<never> {
       if (pauseDebuggerOnError && pauseInDebugger(clockTime)) {
-        return debugVariant(error, args, testOptions)
+        return debugVariant(error, args)
       }
       throw error
     }
 
     const promiseOrVoid =
       onError &&
-      callWithErrorLog('onError', onError, { error, args, tests }, logOptions)
+      callWithErrorLog('onError', onError, { error, args, tests }, runLogger)
     return isPromiseLike(promiseOrVoid)
       ? promiseOrVoid.then(afterOnError)
       : afterOnError()
@@ -228,18 +210,15 @@ export function createTestRun<Args extends Obj>(
   async function debugVariant(
     firstError: unknown,
     args: ArgsWithSeed<Args>,
-    testOptions: TestVariantsTestOptions,
   ): Promise<never> {
     state.debugVariants++
     try {
       for (let i = 0; i < DEBUG_REPEATS_MAX; i++) {
-        if (logOptions.debug) {
-          logOptions.func('debug', `[test-variants] debug iteration: ${i}`)
-        }
+        runLogger.logDebug(`debug iteration: ${i}`)
         const { tests } = state
         state.tests++
         // eslint-disable-next-line no-await-in-loop -- The user steps through one repeat after another
-        const result = await runTest(args, tests, testOptions, true)
+        const result = await runTest(args, tests, true)
         if (
           result ||
           testOptions.abortSignal.aborted ||

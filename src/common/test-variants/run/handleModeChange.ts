@@ -7,8 +7,8 @@ import type { RunContext } from './createRunContext'
 export function handleModeChange<Args extends Obj>(
   runContext: RunContext<Args>,
 ): PromiseOrValue<void> {
-  const { options, variantsIterator, state } = runContext
-  const { onModeChange, logOptions } = options
+  const { options, variantsIterator, state, runLogger } = runContext
+  const { onModeChange } = options
   if (!onModeChange) {
     return undefined
   }
@@ -18,5 +18,5 @@ export function handleModeChange<Args extends Obj>(
     // The iterator counts neither the replayed variants nor the repeats in the debugger
     tests: state.tests,
   }
-  return callWithErrorLog('onModeChange', onModeChange, event, logOptions)
+  return callWithErrorLog('onModeChange', onModeChange, event, runLogger)
 }

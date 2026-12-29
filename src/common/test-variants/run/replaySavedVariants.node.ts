@@ -7,6 +7,6 @@ describe('replaySavedVariants', () => {
       await calcMinifiedSize([
         new URL('./replaySavedVariants.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(1081)
+    ).toBeLessThanOrEqual(1049)
   })
 })

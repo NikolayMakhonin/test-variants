@@ -5,11 +5,11 @@ import {
   type PromiseOrValue,
 } from '@flemist/simple-utils'
 import type { ArgsWithSeed, TestIterations } from '../types'
+import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
 import type { RunState } from './createRunState'
 import { handleError } from './handleError'
 import { handleModeChange } from './handleModeChange'
-import { throwWithLog } from './throwWithLog'
 
 /**
  * Runs one test after another, or several at the same time, until the run is over, and waits for the last ones. Throws the
@@ -18,12 +18,12 @@ import { throwWithLog } from './throwWithLog'
 export async function runIterationLoop<Args extends Obj>(
   runContext: RunContext<Args>,
 ): Promise<void> {
-  const { options, abortController, pool } = runContext
+  const { options, abortController, pool, runLogger } = runContext
   const errors: unknown[] = []
 
   function onError(error: unknown): void {
     errors.push(error)
-    abortController.abort(error)
+    abortWithErrorLog(abortController, error, runLogger)
   }
 
   await runSteps(runContext, onError).catch(onError)
@@ -95,16 +95,16 @@ function getNeededSlots<Args extends Obj>({
 function getNextVariant<Args extends Obj>(
   runContext: RunContext<Args>,
 ): ArgsWithSeed<Args> | null {
-  const { variantsIterator, options } = runContext
+  const { variantsIterator, runLogger } = runContext
   try {
     return variantsIterator.next()
   } catch (error) {
-    return throwWithLog(
+    runLogger.logError(
       'cannot create the next variant, args',
       variantsIterator.args,
       error,
-      options.logOptions,
     )
+    throw error
   }
 }
 
@@ -132,12 +132,12 @@ function runTest<Args extends Obj>(
   runContext: RunContext<Args>,
   args: ArgsWithSeed<Args>,
 ): PromiseOrValue<void> {
-  const { testRun, testOptions, state } = runContext
+  const { testRun, state } = runContext
   const { tests } = state
   state.tests++
 
   try {
-    const promiseOrResult = testRun(args, tests, testOptions)
+    const promiseOrResult = testRun(args, tests)
     if (isPromiseLike(promiseOrResult)) {
       return promiseOrResult.then(
         result => countIterations(state, result),

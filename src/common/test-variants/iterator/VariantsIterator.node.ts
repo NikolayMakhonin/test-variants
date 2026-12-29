@@ -7,6 +7,6 @@ describe('VariantsIterator', () => {
       await calcMinifiedSize([
         new URL('./VariantsIterator.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(1901)
+    ).toBeLessThanOrEqual(1858)
   })
 })

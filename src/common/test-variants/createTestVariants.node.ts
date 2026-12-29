@@ -10,6 +10,6 @@ describe('createTestVariants', () => {
         new URL('./run/createRunContext.ts', import.meta.url),
         new URL('./run/resolveRunOptions.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(2257)
+    ).toBeLessThanOrEqual(2312)
   })
 })

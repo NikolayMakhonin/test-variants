@@ -1,5 +1,4 @@
 import { clockReal, type IClock, minMax, type Obj } from '@flemist/simple-utils'
-import { type LogOptionsResolved, resolveLogOptions } from '../log/logOptions'
 import type {
   FindBestErrorOptions,
   ParallelOptions,
@@ -17,7 +16,8 @@ type ReplayOptions = Pick<
 
 /**
  * The options of a run in the form that its parts need. An option that the user can give in several forms, such as true or
- * a number, has one form here. The options inside of parallel stand beside the others
+ * a number, has one form here. The options inside of parallel stand beside the others. The option log is missing, because
+ * only RunLogger reads it
  */
 export type RunOptionsResolved<Args extends Obj> = Omit<
   TestVariantsRunOptions<Args>,
@@ -32,7 +32,6 @@ export type RunOptionsResolved<Args extends Obj> = Omit<
   ParallelResolved & {
     /** With null, the first error ends the run */
     findBestError: FindBestErrorOptions | null
-    logOptions: LogOptionsResolved
     replayOptions: ReplayOptions
     /** With false or 0, the run never waits */
     yieldInterval: false | number
@@ -49,7 +48,6 @@ export function resolveRunOptions<Args extends Obj, SavedArgs>(
     ...resolveParallel(options.parallel),
     // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- The value false has to give null too
     findBestError: findBestError === true ? {} : findBestError || null,
-    logOptions: resolveLogOptions(options.log),
     replayOptions: { ...options.saveErrorVariants },
     yieldInterval:
       yieldInterval == null || yieldInterval === true

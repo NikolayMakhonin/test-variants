@@ -3,7 +3,6 @@ import * as path from 'path'
 import {
   compareJsonLike,
   formatDateFileName,
-  type IClock,
   type Obj,
 } from '@flemist/simple-utils'
 import {
@@ -30,10 +29,9 @@ export function createSaveErrorVariantsStore<
   SavedArgs = Args,
 >(
   options: SaveErrorVariantsOptions<Args, SavedArgs>,
-  clockInternal: IClock,
+  sessionDate: Date,
 ): SaveErrorVariantsStore<Args> {
   const { dir, getFilePath, argsToJson, jsonToArgs } = options
-  const sessionDate = new Date(clockInternal.date.value())
   const filePath = path.resolve(
     dir,
     getFilePath?.({ sessionDate }) ?? generateFileName(sessionDate),

@@ -5,6 +5,6 @@ describe('createTestRun', () => {
   it('size', async () => {
     expect(
       await calcMinifiedSize([new URL('./createTestRun.ts', import.meta.url)]),
-    ).toBeLessThanOrEqual(1855)
+    ).toBeLessThanOrEqual(1714)
   })
 })

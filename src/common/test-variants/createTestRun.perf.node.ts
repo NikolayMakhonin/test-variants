@@ -4,7 +4,7 @@ import { calcPerformance, calcPerformanceAsync } from 'rdtsc/node'
 import { AbortControllerFast } from '@flemist/abort-controller-fast'
 import { clockReal } from '@flemist/simple-utils'
 import { createTestRun } from './createTestRun'
-import { resolveLogOptions } from './log/logOptions'
+import { RunLogger } from './log/RunLogger'
 import { createRunState } from './run/createRunState'
 import type { TestVariantsRunOptions, TestVariantsTest } from './types'
 
@@ -21,17 +21,20 @@ describe('createTestRun perf', () => {
     test: TestVariantsTest<Args>,
     options?: TestVariantsRunOptions<Args>,
   ) {
+    const state = createRunState()
     return createTestRun(test, {
       ...options,
-      logOptions: resolveLogOptions(false),
+      testOptions: {
+        abortSignal: new AbortControllerFast().signal,
+        clock: clockReal,
+      },
+      runLogger: new RunLogger(false, clockReal.time, state, {
+        mode: { mode: 'forward' },
+        modeIndex: 0,
+      }),
       clockInternal: clockReal,
-      state: createRunState(),
+      state,
     })
-  }
-
-  const testOptions = {
-    abortSignal: new AbortControllerFast().signal,
-    clock: clockReal,
   }
 
   function createRepeatedSync(
@@ -42,7 +45,7 @@ describe('createTestRun perf', () => {
     return () => {
       let sum = 0
       for (let i = 0; i < TESTS_COUNT; i++) {
-        const result = run({ a: i }, i, testOptions)
+        const result = run({ a: i }, i)
         if (result && 'iterationsSync' in result) {
           sum += result.iterationsSync
         }
@@ -59,7 +62,7 @@ describe('createTestRun perf', () => {
     return async () => {
       let sum = 0
       for (let i = 0; i < TESTS_COUNT; i++) {
-        const result = await run({ a: i }, i, testOptions)
+        const result = await run({ a: i }, i)
         if (result) {
           sum += result.iterationsAsync
         }
@@ -77,9 +80,7 @@ describe('createTestRun perf', () => {
     return async () => {
       let count = 0
       while (count < TESTS_COUNT) {
-        const promises = Array.from({ length: 10 }, (_, i) =>
-          run({ a: i }, i, testOptions),
-        )
+        const promises = Array.from({ length: 10 }, (_, i) => run({ a: i }, i))
         // eslint-disable-next-line @typescript-eslint/await-thenable -- These tests give promises, while the type also allows plain results
         count += (await Promise.all(promises)).length
       }
@@ -96,7 +97,7 @@ describe('createTestRun perf', () => {
       let count = 0
       for (let i = 0; i < TESTS_COUNT; i++) {
         try {
-          void run({ a: i }, i, testOptions)
+          void run({ a: i }, i)
         } catch (error) {
           if (error === ERROR) {
             count++
@@ -129,8 +130,8 @@ describe('createTestRun perf', () => {
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [48140 +/- 174, 58782 +/- 1385, 59715 +/- 253, 403079 +/- 560, 1034222 +/- 44867]
-    // gc.allocatedBytes.absoluteDiff: [44368 +/- 40, 53339 +/- 83, 97600 +/- 0, 64000 +/- 0, 77600 +/- 0]
+    // cycles.absoluteDiff: [47656 +/- 239, 58773 +/- 3436, 58610 +/- 1357, 414358 +/- 13597, 1025097 +/- 22393]
+    // gc.allocatedBytes.absoluteDiff: [42805 +/- 140, 51707 +/- 61, 85600 +/- 0, 61600 +/- 0, 75200 +/- 0]
   })
 
   it('async tests: alone, with callbacks, and with a timeout, also ten at a time', async () => {
@@ -150,7 +151,7 @@ describe('createTestRun perf', () => {
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [79684 +/- 2535, 96210 +/- 1902, 308167 +/- 15121, 245923 +/- 24450]
-    // gc.allocatedBytes.absoluteDiff: [87376 +/- 0, 98043 +/- 8032, 251376 +/- 3442, 227208 +/- 0]
+    // cycles.absoluteDiff: [80419 +/- 3801, 95744 +/- 3834, 306959 +/- 8848, 237550 +/- 19224]
+    // gc.allocatedBytes.absoluteDiff: [81768 +/- 0, 90568 +/- 0, 245496 +/- 4115, 226403 +/- 23]
   })
 })

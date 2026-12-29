@@ -1,9 +1,8 @@
-import type { IClock, Obj, PromiseOrValue } from '@flemist/simple-utils'
+import type { Obj, PromiseOrValue } from '@flemist/simple-utils'
 import type {
   ArgsWithSeed,
   SaveErrorVariantsOptions,
   TestIterations,
-  TestVariantsTestOptions,
 } from '../types'
 
 /**
@@ -14,7 +13,6 @@ export type TestVariantsTestRun<Args extends Obj> = (
   args: ArgsWithSeed<Args>,
   /** How many tests have started before this one */
   tests: number,
-  options: TestVariantsTestOptions,
 ) => PromiseOrValue<TestIterations | null>
 
 /** Keeps the variants of errors from one run to the next ones */
@@ -37,6 +35,6 @@ export type SavedVariant<Args extends Obj> = {
 /** Creates the store for the option saveErrorVariants of a run */
 export type CreateSaveErrorVariantsStore<Args extends Obj> = <SavedArgs>(
   options: SaveErrorVariantsOptions<Args, SavedArgs>,
-  /** Resolved option clockInternal of the run */
-  clockInternal: IClock,
+  /** When the run has begun */
+  sessionDate: Date,
 ) => SaveErrorVariantsStore<Args>

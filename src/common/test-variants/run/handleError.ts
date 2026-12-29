@@ -1,5 +1,6 @@
 import type { Obj, PromiseOrValue } from '@flemist/simple-utils'
 import type { ArgsWithSeed } from '../types'
+import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
 
 /**
@@ -13,20 +14,22 @@ export function handleError<Args extends Obj>(
   error: unknown,
   tests: number,
 ): PromiseOrValue<void> {
-  const { options, variantsIterator, abortController, state, store } =
-    runContext
-  const { logOptions } = options
+  const {
+    options,
+    variantsIterator,
+    abortController,
+    state,
+    runLogger,
+    store,
+  } = runContext
   const isFirstError = !state.hasError
   state.hasError = true
 
   if (options.findBestError) {
     const isBestError = variantsIterator.addError({ error, args, tests })
-    if (logOptions.debug) {
-      logOptions.func(
-        'debug',
-        `[test-variants] error of the test ${tests}, the best one now: ${isBestError}`,
-      )
-    }
+    runLogger.logDebug(
+      `error of the test ${tests}, the best one now: ${isBestError}`,
+    )
     return isBestError ? store?.save(args) : undefined
   }
 
@@ -35,7 +38,7 @@ export function handleError<Args extends Obj>(
     return undefined
   }
   // Before the save, so that no other variant starts while it lasts
-  abortController.abort(error)
+  abortWithErrorLog(abortController, error, runLogger)
   if (!store) {
     throw error
   }

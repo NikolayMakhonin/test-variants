@@ -1,8 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AbortControllerFast } from '@flemist/abort-controller-fast'
 import { ClockStalled } from './-test/helpers/ClockStalled'
 import { createTestRun } from './createTestRun'
-import { resolveLogOptions } from './log/logOptions'
 import { createRunState } from './run/createRunState'
 import type {
   TestVariantsRunOptions,
@@ -20,16 +19,15 @@ describe('createTestRun', () => {
   ) {
     const clock = new ClockStalled()
     const state = createRunState()
-    const messages: string[] = []
+    const runLogger = {
+      logTestError: vi.fn(),
+      logError: vi.fn(),
+      logDebug: vi.fn(),
+    }
     const testRun = createTestRun(test, {
       ...options,
-      logOptions: resolveLogOptions({
-        debug: true,
-        func: (_type, message) => {
-          messages.push(message)
-        },
-        format: obj => JSON.stringify(obj),
-      }),
+      testOptions: { abortSignal: new AbortControllerFast().signal, clock },
+      runLogger,
       clockInternal: clock,
       state,
     })
@@ -37,13 +35,10 @@ describe('createTestRun', () => {
     function run() {
       const { tests } = state
       state.tests++
-      return testRun({ a: 1 }, tests, {
-        abortSignal: new AbortControllerFast().signal,
-        clock,
-      })
+      return testRun({ a: 1 }, tests)
     }
 
-    return { clock, state, messages, run }
+    return { clock, state, runLogger, run }
   }
 
   it('a test that returns null, a text, or a boolean counts as one iteration', async () => {
@@ -102,24 +97,28 @@ describe('createTestRun', () => {
   })
 
   it('an error of onEnd after a test that passes is logged with the name of the callback', () => {
-    const { messages, run } = create(() => {}, {
+    const error = new Error('error of onEnd')
+    const { runLogger, run } = create(() => {}, {
       onEnd() {
-        throw new Error('error of onEnd')
+        throw error
       },
     })
-    expect(run).toThrow('error of onEnd')
-    expect(messages).toEqual([
-      expect.stringContaining('[test-variants] error in onEnd: {"args":'),
+    expect(run).toThrow(error)
+    const result = { iterationsAsync: 0, iterationsSync: 1 }
+    expect(runLogger.logError.mock.calls).toEqual([
+      ['error in onEnd', { args: { a: 1 }, tests: 0, result }, error],
     ])
+    expect(runLogger.logTestError).not.toHaveBeenCalled()
   })
 
   it('each repeat in the debugger is a test of its own, and they end when the user does not stay there', async () => {
+    const error = new Error('error of the test')
     const starts: number[] = []
-    const { clock, state, messages, run } = create(
+    const { clock, state, runLogger, run } = create(
       () => {
         // The user stays in the debugger after the first two failures
         clock.time.isStalled = starts.length <= 2
-        throw new Error('error of the test')
+        throw error
       },
       {
         onStart({ tests }) {
@@ -128,13 +127,13 @@ describe('createTestRun', () => {
       },
     )
 
-    await expect(run()).rejects.toThrow('error of the test')
+    await expect(run()).rejects.toBe(error)
     expect(starts).toEqual([0, 1, 2])
     expect(state.tests).toBe(3)
-    expect(messages).toEqual([
-      expect.stringContaining('[test-variants] error variant: {"a":1}'),
-      '[test-variants] debug iteration: 0',
-      '[test-variants] debug iteration: 1',
+    expect(runLogger.logTestError.mock.calls).toEqual([[{ a: 1 }, 0, error]])
+    expect(runLogger.logDebug.mock.calls).toEqual([
+      ['debug iteration: 0'],
+      ['debug iteration: 1'],
     ])
   })
 })

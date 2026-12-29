@@ -7,11 +7,7 @@ import { createTestRun } from '../createTestRun'
 import type { TestVariantsTemplates } from '../iterator/types'
 import { VariantsIterator } from '../iterator/VariantsIterator'
 import { RunLogger } from '../log/RunLogger'
-import type {
-  TestVariantsRunOptions,
-  TestVariantsTest,
-  TestVariantsTestOptions,
-} from '../types'
+import type { TestVariantsRunOptions, TestVariantsTest } from '../types'
 import { createRunState, type RunState } from './createRunState'
 import {
   createYieldToEventLoop,
@@ -29,7 +25,6 @@ export type RunContext<Args extends Obj> = {
   options: RunOptionsResolved<Args>
   testRun: TestVariantsTestRun<Args>
   variantsIterator: VariantsIterator<Args>
-  testOptions: TestVariantsTestOptions
   /** Ends the run. Aborted also when the abortSignal of the run options aborts */
   abortController: IAbortControllerFast
   /** Has as many slots as tests can run at the same time. Each running test of a parallel run holds one of them */
@@ -52,8 +47,8 @@ export function createRunContext<Args extends Obj, SavedArgs>(
   createSaveErrorVariantsStore: CreateSaveErrorVariantsStore<Args> | null,
 ): RunContext<Args> {
   const options = resolveRunOptions(runOptions)
-  const { logOptions, clock, clockInternal, parallel } = options
-  const { saveErrorVariants } = runOptions
+  const { clock, clockInternal, parallel } = options
+  const { log, saveErrorVariants } = runOptions
   const state = createRunState()
   const abortController = new AbortControllerFast()
   const variantsIterator = new VariantsIterator<Args>({
@@ -61,24 +56,32 @@ export function createRunContext<Args extends Obj, SavedArgs>(
     ...options.findBestError,
     templates,
   })
+  const runLogger = new RunLogger(
+    log,
+    clockInternal.time,
+    state,
+    variantsIterator,
+  )
   return {
     options,
-    testRun: createTestRun(test, { ...options, state }),
+    testRun: createTestRun(test, {
+      ...options,
+      testOptions: { abortSignal: abortController.signal, clock },
+      runLogger,
+      state,
+    }),
     variantsIterator,
-    testOptions: { abortSignal: abortController.signal, clock },
     abortController,
     pool: new Pool(parallel),
     state,
     yieldToEventLoop: createYieldToEventLoop(options, state),
-    runLogger: new RunLogger(
-      logOptions,
-      clockInternal.time,
-      state,
-      variantsIterator,
-    ),
+    runLogger,
     store:
       saveErrorVariants && createSaveErrorVariantsStore
-        ? createSaveErrorVariantsStore(saveErrorVariants, clockInternal)
+        ? createSaveErrorVariantsStore(
+            saveErrorVariants,
+            new Date(clockInternal.date.value()),
+          )
         : null,
   }
 }

@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { ClockMock, type Obj } from '@flemist/simple-utils'
+import type { Obj } from '@flemist/simple-utils'
 import { calcMinifiedSize } from '@flemist/simple-utils/node'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
@@ -18,9 +18,7 @@ const FILE_NAME_DEFAULT = /^2024-06-15_14-30-45_[a-z0-9]+\.json$/u
 function createStore<SavedArgs = Obj>(
   options?: null | Partial<SaveErrorVariantsOptions<Obj, SavedArgs>>,
 ): SaveErrorVariantsStore<Obj> {
-  const clock = new ClockMock()
-  clock.date.setValue(DATE)
-  return createSaveErrorVariantsStore({ dir: DIR, ...options }, clock)
+  return createSaveErrorVariantsStore({ dir: DIR, ...options }, new Date(DATE))
 }
 
 function readText(fileName: string): Promise<string> {
@@ -186,6 +184,6 @@ describe('createSaveErrorVariantsStore', () => {
       await calcMinifiedSize([
         new URL('./createSaveErrorVariantsStore.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(1120)
+    ).toBeLessThanOrEqual(1093)
   })
 })

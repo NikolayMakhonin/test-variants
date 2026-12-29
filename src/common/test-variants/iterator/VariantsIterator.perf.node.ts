@@ -1,6 +1,7 @@
 import { inspect } from 'util'
 import { describe, it } from 'vitest'
 import { calcPerformance } from 'rdtsc/node'
+import { clockReal } from '@flemist/simple-utils'
 import type { LimitArgOnError, ModeType } from '../types'
 import { VariantsIterator } from './VariantsIterator'
 import type { TestVariantsTemplates } from './types'
@@ -39,6 +40,7 @@ describe('VariantsIterator perf', () => {
       iterationModes: [{ mode }],
       cycles: Infinity,
       limitArgOnError,
+      clockInternal: clockReal,
     })
     if (limitArgs) {
       iterator.addError({ args: limitArgs, error: null, tests: 0 })

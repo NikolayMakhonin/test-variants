@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ClockMock, type IClockTime } from '@flemist/simple-utils'
 import type { ModeConfig, TestVariantsLogOptions } from '../types'
-import { resolveLogOptions } from './logOptions'
 import { RunLogger } from './RunLogger'
 
 describe('RunLogger', () => {
@@ -10,6 +9,29 @@ describe('RunLogger', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
+
+  /** Creates the logger of a run that has made no test yet */
+  function createLogger(
+    options?: null | TestVariantsLogOptions,
+    modeSource = { mode: MODES[0], modeIndex: 0 },
+  ) {
+    const clock = new ClockMock()
+    const messages: string[] = []
+    const logger = new RunLogger(
+      {
+        ...options,
+        func: (type, message) => {
+          messages.push(`${type}: ${message}`)
+        },
+        format: obj =>
+          obj instanceof Error ? obj.message : JSON.stringify(obj),
+      },
+      clock.time,
+      { tests: 0, maxTestDuration: 0, iterationsAsync: 0 },
+      modeSource,
+    )
+    return { clock, messages, logger }
+  }
 
   /**
    * Gives the log of a run that reads the saved files for a second, replays three variants, and tests three more, the
@@ -35,13 +57,13 @@ describe('RunLogger', () => {
     vi.stubGlobal('process', { memoryUsage })
 
     const logger = new RunLogger(
-      resolveLogOptions({
+      {
         progress: 6000,
         ...options,
         func: (type, message) => {
           messages.push(`${type}: ${message}`)
         },
-      }),
+      },
       clockTime,
       stats,
       modeSource,
@@ -107,19 +129,28 @@ describe('RunLogger', () => {
     test({ completed: false }, 'completed:')
   })
 
+  it('the messages about errors, and those for debugging, which are off by default', () => {
+    function getErrorLog(options?: TestVariantsLogOptions): string[] {
+      const { messages, logger } = createLogger(options)
+      logger.logTestError({ a: 1 }, 2, new Error('error of the test'))
+      logger.logError('error in onEnd', { tests: 3 }, new Error('error of it'))
+      logger.logDebug('debug iteration: 0')
+      return messages
+    }
+
+    const errors = [
+      'error: [test-variants] error variant: {"a":1}\ntests: 2\nerror of the test',
+      'error: [test-variants] error in onEnd: {"tests":3}\nerror of it',
+    ]
+    const debug = 'debug: [test-variants] debug iteration: 0'
+    expect(getErrorLog()).toEqual(errors)
+    expect(getErrorLog({ debug: true })).toEqual([...errors, debug])
+    expect(getErrorLog({ debug: true, error: false })).toEqual([debug])
+  })
+
   it('logMode shows a mode again only after another one', () => {
     const modeSource = { mode: MODES[0], modeIndex: 0 }
-    const messages: string[] = []
-    const logger = new RunLogger(
-      resolveLogOptions({
-        func: (_type, message) => {
-          messages.push(message)
-        },
-      }),
-      new ClockMock().time,
-      { tests: 0, maxTestDuration: 0, iterationsAsync: 0 },
-      modeSource,
-    )
+    const { messages, logger } = createLogger(null, modeSource)
 
     for (const modeIndex of [0, 0, 1, 1, 0]) {
       modeSource.mode = MODES[modeIndex]
@@ -128,22 +159,17 @@ describe('RunLogger', () => {
     }
 
     expect(messages).toEqual([
-      '[test-variants] mode[0]: forward',
-      '[test-variants] mode[1]: backward',
-      '[test-variants] mode[0]: forward',
+      'modeChange: [test-variants] mode[0]: forward',
+      'modeChange: [test-variants] mode[1]: backward',
+      'modeChange: [test-variants] mode[0]: forward',
     ])
   })
 
   it('the timer of the progress messages does not keep the process of Node.js running', () => {
+    const { clock, logger } = createLogger()
     const unref = vi.fn()
-    const clockTime: IClockTime = new ClockMock().time
+    const clockTime: IClockTime = clock.time
     vi.spyOn(clockTime, 'setTimeout').mockReturnValue({ unref })
-    const logger = new RunLogger(
-      resolveLogOptions({ func() {} }),
-      clockTime,
-      { tests: 0, maxTestDuration: 0, iterationsAsync: 0 },
-      { mode: MODES[0], modeIndex: 0 },
-    )
 
     logger.logStart()
 

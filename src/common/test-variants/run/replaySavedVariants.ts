@@ -2,7 +2,6 @@ import { compareJsonLike, type Obj } from '@flemist/simple-utils'
 import type { TemplateVariant } from '../iterator/VariantsIterator'
 import type { ArgsWithSeed } from '../types'
 import type { RunContext } from './createRunContext'
-import { throwWithLog } from './throwWithLog'
 import type { SavedVariant, SaveErrorVariantsStore } from './types'
 
 /**
@@ -53,12 +52,12 @@ function findVariants<Args extends Obj>(
       variant = variantsIterator.findByArgs(args)
     } catch (error) {
       // A template function has thrown, for example because of a value that extendTemplates has added
-      throwWithLog(
+      runLogger.logError(
         `cannot find the variant of the file ${location} in the templates, args`,
         args,
         error,
-        options.logOptions,
       )
+      throw error
     }
     if (variant) {
       variants.push(variant)
@@ -81,7 +80,7 @@ async function testSavedVariant<Args extends Obj>(
     options,
     testRun,
     variantsIterator,
-    testOptions,
+    abortController,
     state,
     yieldToEventLoop,
   } = runContext
@@ -90,12 +89,12 @@ async function testSavedVariant<Args extends Obj>(
   /* eslint-disable no-await-in-loop -- Each attempt begins only after the end of the one before it */
   for (let i = 0, len = attemptsPerVariant ?? 1; i < len; i++) {
     await yieldToEventLoop()
-    testOptions.abortSignal.throwIfAborted()
+    abortController.signal.throwIfAborted()
 
     const { tests } = state
     state.tests++
     try {
-      const result = await testRun(args, tests, testOptions)
+      const result = await testRun(args, tests)
       // There is no result when the abort of the run interrupted the test
       if (result) {
         state.iterationsAsync += result.iterationsAsync

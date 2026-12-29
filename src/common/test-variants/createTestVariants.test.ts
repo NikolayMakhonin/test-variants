@@ -15,7 +15,10 @@ import {
 import { TimeoutError } from '../index'
 import { ClockStalled } from './-test/helpers/ClockStalled'
 import { runWithClock } from './-test/helpers/runWithClock'
-import { createTestVariants } from './createTestVariants'
+import {
+  createTestVariants,
+  createTestVariantsWithStore,
+} from './createTestVariants'
 import type {
   LimitArgOnError,
   TestVariantsLogOptions,
@@ -409,6 +412,18 @@ describe('createTestVariants', () => {
     ])
   })
 
+  it('log.progress: no timer of the messages is left after an error has ended the run', async () => {
+    const clockInternal = new ClockMock()
+    const testVariants = createTestVariants(() => {
+      throw new Error('error')
+    })
+
+    await expect(
+      testVariants({ a: [1] })({ clockInternal, log: { func() {} } }),
+    ).rejects.toThrow('error')
+    expect(clockInternal.time.queueSize).toBe(0)
+  })
+
   it('log.error: an error of the test and an error of a callback are both logged', async () => {
     async function getErrorLogs(
       callbackName: 'onStart' | 'onEnd' | 'onError' | 'onModeChange',
@@ -720,6 +735,186 @@ describe('createTestVariants', () => {
     expect(abortSignal.reason).toBeInstanceOf(AbortError)
     expect((abortSignal.reason as AbortError).message).toBe(
       '[test-variants] the run has ended',
+    )
+  })
+
+  it('abortSignal: what a test has left running can end after the last abort, before the run gives its result', async () => {
+    let hasEnded = false
+
+    async function endAfterAbort(): Promise<void> {
+      for (let i = 0; i < 10; i++) {
+        await Promise.resolve()
+      }
+      hasEnded = true
+    }
+
+    const testVariants = createTestVariants(
+      (_: { a: number }, { abortSignal }) => {
+        abortSignal.subscribe(() => {
+          void endAfterAbort()
+        })
+      },
+    )
+
+    await testVariants({ a: [1] })({ log: false })
+    expect(hasEnded).toBe(true)
+  })
+
+  it('abortSignal: the run saves the failed variant also when a subscriber throws at the abort', async () => {
+    for (const parallel of [1, 2]) {
+      const saved: unknown[] = []
+      const messages: string[] = []
+
+      const testVariants = createTestVariantsWithStore<{ a: number }>(
+        ({ a }, { abortSignal }) => {
+          if (a === 2) {
+            throw new Error('error of the test')
+          }
+          subscribeWithError(abortSignal)
+        },
+        () => ({
+          load: () => Promise.resolve([]),
+          save: async args => {
+            await Promise.resolve()
+            saved.push(args)
+          },
+        }),
+      )
+
+      await expect(
+        testVariants({ a: [1, 2, 3] })({
+          parallel,
+          saveErrorVariants: { dir: '' },
+          log: createErrorLog(messages),
+        }),
+      ).rejects.toThrow('error of the test')
+      expect(saved).toEqual([{ a: 2 }])
+      expect(messages).toEqual([
+        '[test-variants] error variant: {"a":2}\ntests: 1\n"error of the test"',
+        '[test-variants] error in a subscriber of abortSignal, reason of the abort: "error of the test"\n"error of the subscriber"',
+      ])
+    }
+  })
+
+  it('abortSignal: an error of a subscriber does not take the place of the best error, or of that of a saved variant', async () => {
+    const testVariants = createTestVariantsWithStore<{ a: number }>(
+      ({ a }, { abortSignal }) => {
+        if (a === 2) {
+          throw new Error('error of the test')
+        }
+        subscribeWithError(abortSignal)
+      },
+      () => ({
+        load: () =>
+          Promise.resolve([1, 2].map(a => ({ args: { a }, location: `${a}` }))),
+        save: () => Promise.resolve(),
+      }),
+    )({ a: [1, 2, 3] })
+
+    function getMessagesExpected(abortReason: string): string[] {
+      return [
+        '[test-variants] error variant: {"a":2}\ntests: 1\n"error of the test"',
+        `[test-variants] error in a subscriber of abortSignal, reason of the abort: "${abortReason}"\n"error of the subscriber"`,
+      ]
+    }
+
+    for (const { options, abortReason } of [
+      {
+        options: { findBestError: true },
+        abortReason: '[test-variants] the run has ended',
+      },
+      {
+        options: { saveErrorVariants: { dir: '' } },
+        abortReason: 'error of the test',
+      },
+    ]) {
+      const messages: string[] = []
+      await expect(
+        testVariants({ ...options, log: createErrorLog(messages) }),
+      ).rejects.toThrow('error of the test')
+      expect(messages).toEqual(getMessagesExpected(abortReason))
+    }
+
+    const messages: string[] = []
+    const { bestError } = await testVariants({
+      findBestError: { dontThrowIfError: true },
+      log: createErrorLog(messages),
+    })
+    expect(bestError?.args).toEqual({ a: 2 })
+    expect(messages).toEqual(
+      getMessagesExpected('[test-variants] the run has ended'),
+    )
+  })
+
+  it('abortSignal: a parallel run waits for its tests also when a subscriber throws at the abort', async () => {
+    let running = 0
+
+    const testVariants = createTestVariantsWithStore<{ a: number }>(
+      async ({ a }, { abortSignal }) => {
+        running++
+        subscribeWithError(abortSignal)
+        await delay(a === 2 ? 1 : 10)
+        running--
+        if (a === 2) {
+          throw new Error('error of the test')
+        }
+      },
+      () => ({
+        load: () => Promise.resolve([]),
+        save: () => Promise.reject(new Error('error of the save')),
+      }),
+    )
+
+    await expect(
+      testVariants({
+        a: [1, 2, 3],
+        b: ({ a }) => {
+          if (a === 3) {
+            throw new Error('error of the template')
+          }
+          return [1]
+        },
+      })({ log: false, parallel: 3 }),
+    ).rejects.toThrow('error of the template')
+    expect(running).toBe(0)
+
+    await expect(
+      testVariants({ a: [1, 2, 3] })({
+        log: false,
+        parallel: 3,
+        findBestError: true,
+        saveErrorVariants: { dir: '' },
+      }),
+    ).rejects.toThrow('error of the save')
+    expect(running).toBe(0)
+  })
+
+  it('abortSignal: an error of a subscriber does not reach the code that aborts the run, but it fails a run that would pass', async () => {
+    const abortController = new AbortControllerFast()
+    const reason = new Error('aborted by user')
+    let hasAborted = false
+
+    const testVariants = createTestVariants(
+      ({ a }: { a: number }, { abortSignal }) => {
+        subscribeWithError(abortSignal)
+        if (a === 2) {
+          abortController.abort(reason)
+          hasAborted = true
+        }
+      },
+    )
+
+    await expect(
+      testVariants({ a: [1, 2, 3] })({
+        log: false,
+        abortSignal: abortController.signal,
+      }),
+    ).rejects.toBe(reason)
+    expect(hasAborted).toBe(true)
+
+    // Here, the signal aborts only at the end of the run
+    await expect(testVariants({ a: [1] })({ log: false })).rejects.toThrow(
+      'error of the subscriber',
     )
   })
 
@@ -2056,7 +2251,12 @@ describe('createTestVariants', () => {
   })
 
   it('limitTime: a jump of the system date does not end the run', async () => {
-    expect(await runWithDateJumps({ limitTime: 60 * 1000 })).toEqual([1, 2, 3])
+    // Both mean clockReal, whose time such a jump does not change
+    for (const clockInternal of [undefined, null]) {
+      expect(
+        await runWithDateJumps({ limitTime: 60 * 1000, clockInternal }),
+      ).toEqual([1, 2, 3])
+    }
   })
 
   it('limitTime: no test starts when the limit is reached while the run waits for other events', async () => {
@@ -2503,6 +2703,13 @@ function createErrorLog(messages: string[]): TestVariantsLogOptions {
         value instanceof Error ? value.message : value,
       ),
   }
+}
+
+/** Leaves a subscriber that throws, such as one that closes a connection which is closed already */
+function subscribeWithError(abortSignal: IAbortSignalFast): void {
+  abortSignal.subscribe(() => {
+    throw new Error('error of the subscriber')
+  })
 }
 
 /** Holds the thread for the given milliseconds, as a long synchronous calculation does */

@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   AbortControllerFast,
   type IAbortSignalFast,
 } from '@flemist/abort-controller-fast'
 import {
-  ClockTimeMock,
+  ClockMock,
+  type ClockTimeMock,
   type PromiseLikeOrValue,
   TimeoutError,
 } from '@flemist/simple-utils'
@@ -19,10 +20,12 @@ describe('callWithTimeout', () => {
     timeout = 10,
     timeBefore = 0,
   ) {
-    const clockTime = new ClockTimeMock()
+    const clockInternal = new ClockMock()
+    const clockTime = clockInternal.time
     const timeStart = clockTime.value()
     clockTime.addValue(timeBefore)
     const abortController = new AbortControllerFast()
+    const logError = vi.fn()
     let signal!: IAbortSignalFast
     const result = callWithTimeout(
       abortSignal => {
@@ -32,9 +35,9 @@ describe('callWithTimeout', () => {
       abortController.signal,
       timeout,
       timeStart,
-      clockTime,
+      { clockInternal, runLogger: { logError } },
     )
-    return { clockTime, abortController, signal, result }
+    return { clockTime, abortController, logError, signal, result }
   }
 
   function waitForever() {
@@ -102,15 +105,16 @@ describe('callWithTimeout', () => {
     expect(signal.aborted).toBe(false)
   })
 
-  it('a callback of the signal that throws does not keep the wait from its end', async () => {
-    const { clockTime, signal, result } = createCall(waitForever)
+  it('an error that a subscriber of the signal throws at the timeout goes into the log, and not out of the timer', async () => {
+    const { clockTime, logError, signal, result } = createCall(waitForever)
     signal.subscribe(() => {
       throw ERROR
     })
-    expect(() => {
-      clockTime.addValue(11)
-    }).toThrow(ERROR)
+    clockTime.addValue(11)
     await expect(result).rejects.toThrow(TimeoutError)
+    expect(logError.mock.calls).toEqual([
+      [expect.any(String), signal.reason, ERROR],
+    ])
   })
 
   it('an abort of abortSignal aborts the signal of func, but the wait goes on', async () => {

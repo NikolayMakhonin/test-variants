@@ -403,8 +403,9 @@ export type TestVariantsLogOptions = {
   /** The end of the run, unless an error or an abort has ended it. Default: true */
   completed?: null | boolean
   /**
-   * Each error of a test, a template, getSeed, or timeout, with the args, and each error of a callback, with its event.
-   * Default: true
+   * An error of a template, getSeed, timeout, or a test, with the args, but not if the test has failed after an abort of
+   * the run. An error of a callback, with its event. An error of a subscriber of the signal of a test, with the reason of
+   * the abort, unless the run rejects with this error. Default: true
    */
   error?: null | boolean
   /**

@@ -4,8 +4,7 @@ import {
   promiseLikeToPromise,
   type PromiseOrValue,
 } from '@flemist/simple-utils'
-import type { LogOptionsResolved } from '../log/logOptions'
-import { throwWithLog } from './throwWithLog'
+import type { RunLogger } from '../log/RunLogger'
 
 /**
  * Calls the callback with the event. An error of the callback goes on to the caller, as in a plain call,
@@ -15,18 +14,20 @@ export function callWithErrorLog<CallbackEvent>(
   callbackName: string,
   callback: (event: CallbackEvent) => PromiseLikeOrValue<void>,
   event: CallbackEvent,
-  logOptions: LogOptionsResolved,
+  runLogger: Pick<RunLogger, 'logError'>,
 ): PromiseOrValue<void> {
   let promiseOrVoid: PromiseLikeOrValue<void>
   try {
     promiseOrVoid = callback(event)
   } catch (error) {
-    return throwWithLog(`error in ${callbackName}`, event, error, logOptions)
+    runLogger.logError(`error in ${callbackName}`, event, error)
+    throw error
   }
 
   return isPromiseLike(promiseOrVoid)
-    ? promiseLikeToPromise(promiseOrVoid).then(null, (error: unknown) =>
-        throwWithLog(`error in ${callbackName}`, event, error, logOptions),
-      )
+    ? promiseLikeToPromise(promiseOrVoid).then(null, (error: unknown) => {
+        runLogger.logError(`error in ${callbackName}`, event, error)
+        throw error
+      })
     : undefined
 }

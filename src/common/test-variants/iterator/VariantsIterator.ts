@@ -1,4 +1,4 @@
-import { clockReal, type IClock, type Obj } from '@flemist/simple-utils'
+import type { IClock, IClockTime, Obj } from '@flemist/simple-utils'
 import type {
   ArgsWithSeed,
   BaseModeConfig,
@@ -15,13 +15,10 @@ export type VariantsIteratorOptions<Args extends Obj> =
   VariantCursorOptions<Args> &
     Pick<
       TestVariantsRunOptions<Args>,
-      | 'iterationModes'
-      | 'cycles'
-      | 'limitTests'
-      | 'limitTime'
-      | 'getSeed'
-      | 'clockInternal'
-    >
+      'iterationModes' | 'cycles' | 'limitTests' | 'limitTime' | 'getSeed'
+    > & {
+      clockInternal: IClock
+    }
 
 /** A variant with the values that the templates give, not with copies of them */
 export type TemplateVariant<Args extends Obj> = {
@@ -38,7 +35,7 @@ const MODES_DEFAULT: readonly ModeConfig[] = [{ mode: 'forward' }]
  */
 export class VariantsIterator<Args extends Obj> {
   readonly #options: VariantsIteratorOptions<Args>
-  readonly #clock: IClock
+  readonly #clockTime: IClockTime
   readonly #timeStart: number
   readonly #templates: TestVariantsTemplates<Args>
   /** Finds the variants of findByArgs, so that the cursors of the modes keep their places */
@@ -63,8 +60,8 @@ export class VariantsIterator<Args extends Obj> {
 
   constructor(options: VariantsIteratorOptions<Args>) {
     this.#options = options
-    this.#clock = options.clockInternal ?? clockReal
-    this.#timeStart = this.#clock.time.value()
+    this.#clockTime = options.clockInternal.time
+    this.#timeStart = this.#clockTime.value()
 
     // A copy, because extendTemplates changes it, and the object of the user should stay as it is
     this.#templates = { ...options.templates }
@@ -204,7 +201,7 @@ export class VariantsIterator<Args extends Obj> {
     this.#turnTests++
     // The time of a turn begins with its first test. So limitTime never ends a turn without a test, and the cycles go on
     // also when onModeChange takes longer than limitTime
-    this.#turnTimeStart ??= this.#clock.time.value()
+    this.#turnTimeStart ??= this.#clockTime.value()
     return args
   }
 
@@ -236,7 +233,7 @@ export class VariantsIterator<Args extends Obj> {
       (limitTests != null && tests >= limitTests) ||
       (limitTime != null &&
         timeStart != null &&
-        this.#clock.time.value() - timeStart >= limitTime)
+        this.#clockTime.value() - timeStart >= limitTime)
     )
   }
 }
