@@ -13,7 +13,7 @@ export type RunState = {
   timeLastTest: number
   /** How many milliseconds the longest test has taken */
   maxTestDuration: number
-  /** Whether a variant has failed since the end of the replay */
+  /** Whether a variant has failed, also in the replay */
   hasError: boolean
   /** How many variants repeat now, because the user steps through them in the debugger */
   debugVariants: number

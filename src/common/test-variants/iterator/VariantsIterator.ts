@@ -23,6 +23,13 @@ export type VariantsIteratorOptions<Args extends Obj> =
       | 'clockInternal'
     >
 
+/** A variant with the values that the templates give, not with copies of them */
+export type TemplateVariant<Args extends Obj> = {
+  args: ArgsWithSeed<Args>
+  /** The index of the value of each arg among the values of its template */
+  indexes: readonly number[]
+}
+
 const MODES_DEFAULT: readonly ModeConfig[] = [{ mode: 'forward' }]
 
 /**
@@ -34,7 +41,7 @@ export class VariantsIterator<Args extends Obj> {
   readonly #clock: IClock
   readonly #timeStart: number
   readonly #templates: TestVariantsTemplates<Args>
-  /** Finds the variants of calcIndexes, so that the cursors of the modes keep their places */
+  /** Finds the variants of findByArgs, so that the cursors of the modes keep their places */
   readonly #searchCursor: VariantCursor<Args>
   readonly #modes: readonly ModeCursor<Args>[]
   /** The modes whose cycles decide when the run ends */
@@ -142,11 +149,11 @@ export class VariantsIterator<Args extends Obj> {
    * error whose args the templates do not give leaves all variants, and is the best one only as long as there is no other
    */
   addError(error: TestVariantsBestError<Args>): boolean {
-    const indexes = this.calcIndexes(error.args)
-    if (indexes) {
-      this.#searchCursor.setLimit(indexes)
+    const variant = this.findByArgs(error.args)
+    if (variant) {
+      this.#searchCursor.setLimit(variant.indexes)
       for (const mode of this.#modes) {
-        mode.setLimit(indexes)
+        mode.setLimit(variant.indexes)
       }
     } else if (this.#bestError) {
       return false
@@ -158,14 +165,16 @@ export class VariantsIterator<Args extends Obj> {
   }
 
   /**
-   * Gives the index of each arg among the values of its template. Returns null if the templates do not give these args, or
-   * if their error could not be the best one
+   * Finds the variant with these args. Returns null if the templates do not give them, or if their error could not be the
+   * best one
    */
-  calcIndexes(args: ArgsWithSeed<Args>): number[] | null {
-    return hasTemplates(this.#templates, args) &&
-      this.#searchCursor.moveTo(args)
-      ? [...this.#searchCursor.indexes]
-      : null
+  findByArgs(args: ArgsWithSeed<Args>): TemplateVariant<Args> | null {
+    const cursor = this.#searchCursor
+    if (!hasTemplates(this.#templates, args) || !cursor.moveTo(args)) {
+      return null
+    }
+    // Only the seed stays from the given args, because each other arg has a template
+    return { args: { ...args, ...cursor.args }, indexes: [...cursor.indexes] }
   }
 
   /**

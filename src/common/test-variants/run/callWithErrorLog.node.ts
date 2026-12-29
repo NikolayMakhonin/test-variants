@@ -6,7 +6,8 @@ describe('callWithErrorLog', () => {
     expect(
       await calcMinifiedSize([
         new URL('./callWithErrorLog.ts', import.meta.url),
+        new URL('./throwWithLog.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(320)
+    ).toBeLessThanOrEqual(398)
   })
 })

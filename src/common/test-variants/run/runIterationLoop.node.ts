@@ -9,6 +9,6 @@ describe('runIterationLoop', () => {
         new URL('./handleError.ts', import.meta.url),
         new URL('./handleModeChange.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(1997)
+    ).toBeLessThanOrEqual(1956)
   })
 })

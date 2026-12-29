@@ -9,6 +9,7 @@ import type { RunState } from './createRunState'
 import { handleError } from './handleError'
 import { handleModeChange } from './handleModeChange'
 import type { RunContext } from './RunContext'
+import { throwWithLog } from './throwWithLog'
 
 /**
  * Runs one test after another, or several at the same time, until the run is over, and waits for the last ones. Throws the
@@ -98,14 +99,12 @@ function getNextVariant<Args extends Obj>(
   try {
     return variantsIterator.next()
   } catch (error) {
-    const { logOptions } = options
-    if (logOptions.error) {
-      logOptions.func(
-        'error',
-        `[test-variants] cannot create the next variant, args: ${logOptions.format(variantsIterator.args)}\n${logOptions.format(error)}`,
-      )
-    }
-    throw error
+    return throwWithLog(
+      'cannot create the next variant, args',
+      variantsIterator.args,
+      error,
+      options.logOptions,
+    )
   }
 }
 

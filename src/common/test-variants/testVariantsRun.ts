@@ -11,6 +11,7 @@ import { createRunResult } from './run/createRunResult'
 import type { RunState } from './run/createRunState'
 import { createYieldToEventLoop } from './run/createYieldToEventLoop'
 import { handleModeChange } from './run/handleModeChange'
+import { replaySavedVariants } from './run/replaySavedVariants'
 import type { RunOptionsResolved } from './run/resolveRunOptions'
 import type { RunContext } from './run/RunContext'
 import { runIterationLoop } from './run/runIterationLoop'
@@ -27,7 +28,6 @@ export async function testVariantsRun<Args extends Obj>(
     store,
     logOptions,
     abortSignalExternal,
-    findBestError,
     dontThrowIfError,
     clock,
     clockInternal,
@@ -67,15 +67,7 @@ export async function testVariantsRun<Args extends Obj>(
 
   try {
     if (store) {
-      await store.replay({
-        testRun,
-        variantsIterator,
-        testOptions,
-        findBestErrorEnabled: !!findBestError,
-        state,
-        runLogger,
-        yieldToEventLoop,
-      })
+      await replaySavedVariants(runContext, store, runLogger)
     }
 
     runLogger.logStart()

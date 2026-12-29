@@ -314,7 +314,7 @@ describe('VariantsIterator', () => {
     // The templates do not give this value. Its error limits nothing, and each other one that they give is better
     test(9, true)
     test(8, false)
-    expect(iterator.calcIndexes({ a: 3 })).toEqual([2])
+    expect(iterator.findByArgs({ a: 3 })?.indexes).toEqual([2])
     test(2, true)
     test(3, false)
     test(2, false)
@@ -454,18 +454,38 @@ describe('VariantsIterator', () => {
     expect(iteratorWithSeed.args).toEqual({ a: 2 })
   })
 
-  it('extendTemplates and calcIndexes: the templates of the user and the places of the modes stay as they are', () => {
+  it('findByArgs: gives the values of the templates in place of equal ones, and the seed if there is one', () => {
+    const values = [{ id: 1 }, { id: 2 }]
+    const iterator = new VariantsIterator<{ a: object; b?: number }>({
+      templates: { a: values, b: [3, undefined] },
+      equals: deepEqualJsonLike,
+    })
+    const variant = iterator.findByArgs({ a: { id: 2 }, seed: null })
+    expect(iterator.findByArgs({ a: { id: 1 }, b: 3 })).toStrictEqual({
+      args: { a: values[0], b: 3 },
+      indexes: [0, 0],
+    })
+    expect(variant).toStrictEqual({
+      args: { a: values[1], b: undefined, seed: null },
+      indexes: [1, 1],
+    })
+    expect(variant?.args.a).toBe(values[1])
+
+    const argsWithUnknown = { a: values[0], b: 3, unknown: 0 }
+    expect(iterator.findByArgs(argsWithUnknown)).toBeNull()
+  })
+
+  it('extendTemplates and findByArgs: the templates of the user and the places of the modes stay as they are', () => {
     const a = Object.freeze([1, 2])
     const templates = { a }
     const iterator = new VariantsIterator<Args>({ templates })
-    expect(iterator.calcIndexes({ a: 5 })).toBeNull()
+    expect(iterator.findByArgs({ a: 5 })).toBeNull()
     iterator.extendTemplates([{ a: 5 }, { a: 4 }])
     expect(templates.a).toBe(a)
 
     expect(iterator.next()).toEqual({ a: 1 })
-    const indexes = iterator.calcIndexes({ a: 5 })
-    expect(iterator.calcIndexes({ a: 4 })).toEqual([3])
-    expect(indexes).toEqual([2])
+    expect(iterator.findByArgs({ a: 5 })?.indexes).toEqual([2])
+    expect(iterator.findByArgs({ a: 4 })?.indexes).toEqual([3])
     expect(getTurns(iterator)).toBe('f254')
   })
 

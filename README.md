@@ -240,7 +240,7 @@ const result = await testVariants({
   // or continuing best error search
   // Works only in Node.js; in a browser, this option does nothing
   // Before iterating all variants, saved variants from files will be checked first
-  // in lexicographic order, so the first error found is the best error among them
+  // in lexicographic order, one at a time also with parallel, so the first error found is the best error among them
   // The same variant saved with different seeds is checked in descending order of save date (newest first)
   saveErrorVariants: false, // default: nothing is saved or checked
   saveErrorVariants: {

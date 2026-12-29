@@ -5,6 +5,7 @@ import type {
   FindBestErrorOptions,
   OnModeChangeCallback,
   ParallelOptions,
+  SaveErrorVariantsOptions,
   TestVariantsRunOptions,
 } from '../types'
 import type {
@@ -41,9 +42,16 @@ function resolveParallelCount(
   return count >= 1 ? Math.min(Math.floor(count), PARALLEL_UNLIMITED) : 1
 }
 
+/** How a run tests the variants of its store */
+type ReplayOptions = Pick<
+  SaveErrorVariantsOptions<Obj>,
+  'attemptsPerVariant' | 'useToFindBestError' | 'extendTemplates'
+>
+
 /** Resolved configuration for test variants run */
 export type RunOptionsResolved<Args extends Obj> = {
   store: SaveErrorVariantsStore<Args> | null
+  replayOptions: ReplayOptions
   yieldInterval: false | number
   logOptions: LogOptionsResolved
   abortSignalExternal: IAbortSignalFast | null | undefined
@@ -82,6 +90,7 @@ export function resolveRunOptions<Args extends Obj, SavedArgs = Args>(
 
   return {
     store,
+    replayOptions: saveErrorVariantsOptions || {},
     yieldInterval:
       options.yieldInterval == null || options.yieldInterval === true
         ? 1000

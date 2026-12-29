@@ -5,7 +5,8 @@ import type { TestVariantsTemplates } from './iterator/types'
 
 /**
  * Tests one variant, which is one combination of the values of the args. Each call counts as one test. The test fails if
- * the function throws, or if the promise that it returns rejects
+ * the function throws, or if the promise that it returns rejects. It should not change the object `args`, because after
+ * an error, the run logs and saves this object
  */
 export type TestVariantsTest<Args extends Obj> = (
   args: ArgsWithSeed<Args>,
@@ -291,7 +292,8 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
   /**
    * The folder of the saved variants. A run saves into one file, in which a better error of findBestError replaces the
    * one before. At its start, a run tests the variants of all `*.json` files in this folder, but not in the folders
-   * inside it. It takes them in the order of the mode `forward`, and ends with the first error
+   * inside it. It takes them in the order of the mode `forward`, one at a time also with `parallel`, so the first error is
+   * the best one among them. The run ends with this error
    */
   dir: string
   /** How many times to test each saved variant, for errors that do not come every time. Default: 1 */
