@@ -3,26 +3,26 @@ import { describe, it } from 'vitest'
 import { calcPerformance, calcPerformanceAsync } from 'rdtsc/node'
 import { AbortControllerFast } from '@flemist/abort-controller-fast'
 import { clockReal } from '@flemist/simple-utils'
-import { createTestRun } from './createTestRun'
-import { RunLogger } from './log/RunLogger'
-import { createRunState } from './run/createRunState'
-import type { TestVariantsRunOptions, TestVariantsTest } from './types'
+import { RunLogger } from '../log/RunLogger'
+import type { TestVariantsRunOptions, TestVariantsTest } from '../types'
+import { createCallTest } from './createCallTest'
+import { createRunState } from './createRunState'
 
 type Args = { a: number }
 
-describe('createTestRun perf', () => {
+describe('createCallTest perf', () => {
   // The time is measured in steps of a counter, and calcPerformanceAsync adds the time of an await to each measured
   // function. Each measured function runs many tests, beside which a step and an await are short
   const TESTS_COUNT = 100
   const ERROR = new Error('error')
   const CALLBACKS = { onStart() {}, onEnd() {}, onError() {} }
 
-  function createRun(
+  function create(
     test: TestVariantsTest<Args>,
     options?: TestVariantsRunOptions<Args>,
   ) {
     const state = createRunState()
-    return createTestRun(test, {
+    return createCallTest(test, {
       ...options,
       testOptions: {
         abortSignal: new AbortControllerFast().signal,
@@ -41,11 +41,11 @@ describe('createTestRun perf', () => {
     test: TestVariantsTest<Args>,
     options?: TestVariantsRunOptions<Args>,
   ) {
-    const run = createRun(test, options)
+    const callTest = create(test, options)
     return () => {
       let sum = 0
       for (let i = 0; i < TESTS_COUNT; i++) {
-        const result = run({ a: i }, i)
+        const result = callTest({ a: i }, i)
         if (result && 'iterationsSync' in result) {
           sum += result.iterationsSync
         }
@@ -58,11 +58,11 @@ describe('createTestRun perf', () => {
     test: TestVariantsTest<Args>,
     options?: TestVariantsRunOptions<Args>,
   ) {
-    const run = createRun(test, options)
+    const callTest = create(test, options)
     return async () => {
       let sum = 0
       for (let i = 0; i < TESTS_COUNT; i++) {
-        const result = await run({ a: i }, i)
+        const result = await callTest({ a: i }, i)
         if (result) {
           sum += result.iterationsAsync
         }
@@ -76,11 +76,13 @@ describe('createTestRun perf', () => {
     test: TestVariantsTest<Args>,
     options?: TestVariantsRunOptions<Args>,
   ) {
-    const run = createRun(test, options)
+    const callTest = create(test, options)
     return async () => {
       let count = 0
       while (count < TESTS_COUNT) {
-        const promises = Array.from({ length: 10 }, (_, i) => run({ a: i }, i))
+        const promises = Array.from({ length: 10 }, (_, i) =>
+          callTest({ a: i }, i),
+        )
         // eslint-disable-next-line @typescript-eslint/await-thenable -- These tests give promises, while the type also allows plain results
         count += (await Promise.all(promises)).length
       }
@@ -90,14 +92,14 @@ describe('createTestRun perf', () => {
 
   // The handling of an error, without the time that the creation of the error takes
   function createRepeatedFail(options?: TestVariantsRunOptions<Args>) {
-    const run = createRun(() => {
+    const callTest = create(() => {
       throw ERROR
     }, options)
     return () => {
       let count = 0
       for (let i = 0; i < TESTS_COUNT; i++) {
         try {
-          void run({ a: i }, i)
+          void callTest({ a: i }, i)
         } catch (error) {
           if (error === ERROR) {
             count++
@@ -126,7 +128,7 @@ describe('createTestRun perf', () => {
       ],
     })
     console.log(
-      '[test][createTestRun] measured sync tests' +
+      '[test][createCallTest] measured sync tests' +
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
@@ -147,7 +149,7 @@ describe('createTestRun perf', () => {
       ],
     })
     console.log(
-      '[test][createTestRun] measured async tests' +
+      '[test][createCallTest] measured async tests' +
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:

@@ -7,11 +7,7 @@ import {
   promiseLikeToPromise,
   type PromiseOrValue,
 } from '@flemist/simple-utils'
-import type { RunLogger } from './log/RunLogger'
-import { callWithErrorLog } from './run/callWithErrorLog'
-import { callWithTimeout, createTimeoutError } from './run/callWithTimeout'
-import type { RunState } from './run/createRunState'
-import type { TestVariantsTestRun } from './run/types'
+import type { RunLogger } from '../log/RunLogger'
 import type {
   ArgsWithSeed,
   TestIterations,
@@ -19,9 +15,22 @@ import type {
   TestVariantsTest,
   TestVariantsTestOptions,
   TestVariantsTestResult,
-} from './types'
+} from '../types'
+import { callWithErrorLog } from './callWithErrorLog'
+import { callWithTimeout, createTimeoutError } from './callWithTimeout'
+import type { RunState } from './createRunState'
 
-type TestRunOptions<Args extends Obj> = Pick<
+/**
+ * Runs one test with its callbacks, and gives its iterations. Throws the error of a failed test after its report. If the
+ * test has failed after an abort of the run, which has interrupted it, the result is null
+ */
+export type CallTest<Args extends Obj> = (
+  args: ArgsWithSeed<Args>,
+  /** How many tests have started before this one */
+  tests: number,
+) => PromiseOrValue<TestIterations | null>
+
+type CallTestOptions<Args extends Obj> = Pick<
   TestVariantsRunOptions<Args>,
   'onStart' | 'onEnd' | 'onError' | 'timeout' | 'pauseDebuggerOnError'
 > & {
@@ -64,10 +73,10 @@ function normalizeTestResult(
 
 /** Creates the function that runs each test of a run */
 // eslint-disable-next-line max-lines-per-function -- The functions inside share the test and the options of the run. As the methods of a class, they took up to 21% more time
-export function createTestRun<Args extends Obj>(
+export function createCallTest<Args extends Obj>(
   test: TestVariantsTest<Args>,
-  options: TestRunOptions<Args>,
-): TestVariantsTestRun<Args> {
+  options: CallTestOptions<Args>,
+): CallTest<Args> {
   const { onStart, onEnd, onError, testOptions, runLogger, state } = options
   const pauseDebuggerOnError = options.pauseDebuggerOnError ?? true
   const clockTime = options.clockInternal.time
@@ -88,7 +97,7 @@ export function createTestRun<Args extends Obj>(
    * Runs the test with its callbacks. If it fails, its error is reported and thrown. But if it fails after an abort of the
    * run, or as a repeat in the debugger, the result is null
    */
-  function runTest(
+  function callTest(
     args: ArgsWithSeed<Args>,
     tests: number,
     isRepeat?: null | boolean,
@@ -97,13 +106,13 @@ export function createTestRun<Args extends Obj>(
       onStart &&
       callWithErrorLog('onStart', onStart, { args, tests }, runLogger)
     return isPromiseLike(promiseOrVoid)
-      ? promiseOrVoid.then(() => runTestAfterStart(args, tests, isRepeat))
-      : runTestAfterStart(args, tests, isRepeat)
+      ? promiseOrVoid.then(() => callTestAfterStart(args, tests, isRepeat))
+      : callTestAfterStart(args, tests, isRepeat)
   }
 
-  /** The part of runTest after onStart */
+  /** The part of callTest after onStart */
   // eslint-disable-next-line max-lines-per-function -- Its two ends, onTestSuccess and onTestFail, share the start and the timeout of the test
-  function runTestAfterStart(
+  function callTestAfterStart(
     args: ArgsWithSeed<Args>,
     tests: number,
     isRepeat: null | undefined | boolean,
@@ -143,7 +152,7 @@ export function createTestRun<Args extends Obj>(
       }
 
       function afterOnEnd(): PromiseOrValue<null> {
-        return isReported ? handleFirstError(error, args, tests) : null
+        return isReported ? reportError(error, args, tests) : null
       }
 
       const promiseOrVoid =
@@ -182,7 +191,7 @@ export function createTestRun<Args extends Obj>(
   }
 
   /** Calls onError, lets the user debug the variant, and throws the error */
-  function handleFirstError(
+  function reportError(
     error: unknown,
     args: ArgsWithSeed<Args>,
     tests: number,
@@ -211,14 +220,14 @@ export function createTestRun<Args extends Obj>(
     firstError: unknown,
     args: ArgsWithSeed<Args>,
   ): Promise<never> {
-    state.debugVariants++
+    state.variantsInDebugger++
     try {
       for (let i = 0; i < DEBUG_REPEATS_MAX; i++) {
         runLogger.logDebug(`debug iteration: ${i}`)
         const { tests } = state
         state.tests++
         // eslint-disable-next-line no-await-in-loop -- The user steps through one repeat after another
-        const result = await runTest(args, tests, true)
+        const result = await callTest(args, tests, true)
         if (
           result ||
           testOptions.abortSignal.aborted ||
@@ -228,10 +237,10 @@ export function createTestRun<Args extends Obj>(
         }
       }
     } finally {
-      state.debugVariants--
+      state.variantsInDebugger--
     }
     throw firstError
   }
 
-  return runTest
+  return callTest
 }

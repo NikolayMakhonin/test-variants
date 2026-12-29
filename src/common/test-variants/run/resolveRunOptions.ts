@@ -29,7 +29,7 @@ export type RunOptionsResolved<Args extends Obj> = Omit<
   | 'clock'
   | 'clockInternal'
 > &
-  ParallelResolved & {
+  ParallelOptionsResolved & {
     /** With null, the first error ends the run */
     findBestError: FindBestErrorOptions | null
     replayOptions: ReplayOptions
@@ -58,7 +58,7 @@ export function resolveRunOptions<Args extends Obj, SavedArgs>(
   }
 }
 
-type ParallelResolved = {
+type ParallelOptionsResolved = {
   /** How many tests can run at the same time */
   parallel: number
   /** Whether only one test runs at a time after the first error */
@@ -67,7 +67,7 @@ type ParallelResolved = {
 
 function resolveParallel(
   option: null | undefined | number | boolean | ParallelOptions,
-): ParallelResolved {
+): ParallelOptionsResolved {
   const { count, sequentialOnError }: ParallelOptions =
     typeof option === 'object' ? (option ?? {}) : { count: option }
   return {

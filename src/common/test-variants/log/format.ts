@@ -1,21 +1,21 @@
 import type { ModeConfig } from '../types'
 
 /**
- * The end of a message, such as `, memory: 148MB (+8.8MB)`, with the change since prevMemory in parentheses. Without
- * prevMemory, the parentheses are missing, and without memory, the text is empty
+ * The end of a message, such as `, memory: 148MB (+8.8MB)`, with the change since memoryPrev in parentheses. Without
+ * memoryPrev, the parentheses are missing, and without memory, the text is empty
  */
 export function formatMemory(
   memory: number | null,
-  prevMemory?: null | number,
+  memoryPrev?: null | number,
 ): string {
   if (memory == null) {
     return ''
   }
   const text = `, memory: ${formatBytes(memory)}`
-  if (prevMemory == null) {
+  if (memoryPrev == null) {
     return text
   }
-  const diff = memory - prevMemory
+  const diff = memory - memoryPrev
   return `${text} (${diff < 0 ? '-' : '+'}${formatBytes(Math.abs(diff))})`
 }
 

@@ -11,7 +11,7 @@ function formatObject(obj: unknown): string {
 /** Logs the values as one message, and keeps the last messages for __getStressTestLogLast */
 export function log(...args: unknown[]): void {
   const message = args
-    .map(a => (typeof a === 'string' ? a : formatObject(a)))
+    .map(o => (typeof o === 'string' ? o : formatObject(o)))
     .join(' ')
   logLast.push(message)
   if (logLast.length > LOG_LAST_MAX) {

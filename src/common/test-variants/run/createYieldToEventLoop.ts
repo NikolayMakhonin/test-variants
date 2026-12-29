@@ -25,7 +25,7 @@ export function createYieldToEventLoop(
 ): YieldToEventLoop {
   const { yieldInterval } = options
   const clockTime = options.clockInternal.time
-  let timePrev = clockTime.value()
+  let timeLastWait = clockTime.value()
 
   async function wait(): Promise<void> {
     // Node.js before 20.15.0 keeps each promise that rejects before it gets a handler, until no microtasks are left. So
@@ -36,12 +36,12 @@ export function createYieldToEventLoop(
       await waitMicrotasks()
     }
     // After the wait, because it lasts long if another run works meanwhile. Else this run would wait again after one test
-    timePrev = clockTime.value()
+    timeLastWait = clockTime.value()
   }
 
   // Takes the time from the state. A reading of the clock here took about a fifth of the time of a run of empty tests
   return () =>
-    yieldInterval && state.timeLastTest - timePrev >= yieldInterval
+    yieldInterval && state.timeLastTest - timeLastWait >= yieldInterval
       ? wait()
       : null
 }

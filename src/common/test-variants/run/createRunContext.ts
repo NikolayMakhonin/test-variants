@@ -3,11 +3,11 @@ import {
   type IAbortControllerFast,
 } from '@flemist/abort-controller-fast'
 import { type IPool, type Obj, Pool } from '@flemist/simple-utils'
-import { createTestRun } from '../createTestRun'
 import type { TestVariantsTemplates } from '../iterator/types'
 import { VariantsIterator } from '../iterator/VariantsIterator'
 import { RunLogger } from '../log/RunLogger'
 import type { TestVariantsRunOptions, TestVariantsTest } from '../types'
+import { type CallTest, createCallTest } from './createCallTest'
 import { createRunState, type RunState } from './createRunState'
 import {
   createYieldToEventLoop,
@@ -17,13 +17,12 @@ import { resolveRunOptions, type RunOptionsResolved } from './resolveRunOptions'
 import type {
   CreateSaveErrorVariantsStore,
   SaveErrorVariantsStore,
-  TestVariantsTestRun,
 } from './types'
 
 /** What the functions that run the tests share during a run */
 export type RunContext<Args extends Obj> = {
   options: RunOptionsResolved<Args>
-  testRun: TestVariantsTestRun<Args>
+  callTest: CallTest<Args>
   variantsIterator: VariantsIterator<Args>
   /** Ends the run. Aborted also when the abortSignal of the run options aborts */
   abortController: IAbortControllerFast
@@ -64,7 +63,7 @@ export function createRunContext<Args extends Obj, SavedArgs>(
   )
   return {
     options,
-    testRun: createTestRun(test, {
+    callTest: createCallTest(test, {
       ...options,
       testOptions: { abortSignal: abortController.signal, clock },
       runLogger,

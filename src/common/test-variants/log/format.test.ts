@@ -46,10 +46,10 @@ describe('formatMemory', () => {
   it('sizes, and the change of the memory', () => {
     function test(
       megabytes: number,
-      prevMegabytes: number,
+      megabytesPrev: number,
       expected: string,
     ): void {
-      expect(formatMemory(megabytes * MEGABYTE, prevMegabytes * MEGABYTE)).toBe(
+      expect(formatMemory(megabytes * MEGABYTE, megabytesPrev * MEGABYTE)).toBe(
         `, memory: ${expected}`,
       )
     }

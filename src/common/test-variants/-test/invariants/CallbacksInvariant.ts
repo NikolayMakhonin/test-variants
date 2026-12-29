@@ -19,27 +19,27 @@ type TestRecord = {
  * and that the run waits for the promises of the callbacks
  */
 export class CallbacksInvariant {
-  private readonly _testCase: TestCase
+  readonly #testCase: TestCase
   /** How many tests can run at the same time. Before the first mode, a run tests its saved variants one at a time */
-  private _parallelLimit = 1
+  #parallelLimit = 1
   /** All tests that have begun, by their indexes */
-  private readonly _records = new Map<number, TestRecord>()
+  readonly #records = new Map<number, TestRecord>()
   /** The count of the tests that have steps left */
-  private _activeCount = 0
-  private _isModeChanging = false
-  private _hasError = false
+  #activeCount = 0
+  #isModeChanging = false
+  #hasError = false
 
   constructor(testCase: TestCase) {
-    this._testCase = testCase
+    this.#testCase = testCase
   }
 
   /** Call when a step of a test begins, with the event that the callback gets */
   begin(step: TestStep, event: TestEndEvent<TestArgs>): void {
     const { tests } = event
-    if (tests === this._records.size) {
-      this._addRecord(event)
+    if (tests === this.#records.size) {
+      this.#addRecord(event)
     }
-    const record = this._records.get(tests)
+    const record = this.#records.get(tests)
     // When a test has ended too late, the library makes the TimeoutError itself, so the record holds only one with the same
     // message. It takes over the error of the library here, because isShallowEqual compares the errors by identity
     if (record && isSameTimeout(record.event.error, event.error)) {
@@ -67,7 +67,7 @@ export class CallbacksInvariant {
     event: TestEndEvent<TestArgs>,
     isRunAborted?: boolean,
   ): void {
-    const record = this._records.get(event.tests)
+    const record = this.#records.get(event.tests)
     if (!record?.isStepRunning || record.steps[0] !== step) {
       throw new Error(
         `[test][CallbacksInvariant] ${step} ends with ${formatAny(event)}; expected: ${formatAny(record)}`,
@@ -82,49 +82,49 @@ export class CallbacksInvariant {
       }
     }
     if (step === 'onError') {
-      this._hasError = true
+      this.#hasError = true
     }
     if (record.steps.length === 0) {
-      this._activeCount--
+      this.#activeCount--
     }
   }
 
   /** Call before the end of a callback of a test that throws. The test should get no other callback then */
   onCallbackError(tests: number): void {
     // The first step is the callback itself
-    this._records.get(tests)?.steps.splice(1)
-    this._hasError = true
+    this.#records.get(tests)?.steps.splice(1)
+    this.#hasError = true
   }
 
   /** Call when onModeChange begins */
   beginModeChange(): void {
     // Only a parallel run goes on to the next mode while tests of the last one still run
     if (
-      this._isModeChanging ||
-      (this._parallelLimit === 1 && this._activeCount > 0)
+      this.#isModeChanging ||
+      (this.#parallelLimit === 1 && this.#activeCount > 0)
     ) {
       throw new Error(
-        `[test][CallbacksInvariant] onModeChange begins ${this._describeActive()}`,
+        `[test][CallbacksInvariant] onModeChange begins ${this.#describeActive()}`,
       )
     }
-    this._isModeChanging = true
-    this._parallelLimit = getParallelLimit(this._testCase.runOptions.parallel)
+    this.#isModeChanging = true
+    this.#parallelLimit = getParallelLimit(this.#testCase.runOptions.parallel)
   }
 
   /** Call when onModeChange ends */
   endModeChange(): void {
-    this._isModeChanging = false
+    this.#isModeChanging = false
   }
 
   /** Call after the end of the run. isAborted says whether an abort from outside or an error of onModeChange has ended it */
-  validateFinal(isAborted: boolean): void {
+  onRunEnd(isAborted: boolean): void {
     // Such an end, and without findBestError the first error of a variant, makes a parallel run drop the errors of its other
     // tests, also of those that have failed at the same moment
     const canDropErrors =
-      this._parallelLimit > 1 &&
+      this.#parallelLimit > 1 &&
       (isAborted ||
-        (this._hasError && !this._testCase.runOptions.findBestError))
-    this._records.forEach(record => {
+        (this.#hasError && !this.#testCase.runOptions.findBestError))
+    this.#records.forEach(record => {
       const isDropped =
         canDropErrors && record.steps[0] === 'onError' && !record.isStepRunning
       if (record.steps.length > 0 && !isDropped) {
@@ -133,21 +133,21 @@ export class CallbacksInvariant {
         )
       }
     })
-    if (this._isModeChanging) {
+    if (this.#isModeChanging) {
       throw new Error(
         `[test][CallbacksInvariant] the run ends before onModeChange has ended`,
       )
     }
   }
 
-  private _addRecord({ args, tests }: TestEndEvent<TestArgs>): void {
-    if (this._isModeChanging || this._activeCount >= this._parallelLimit) {
+  #addRecord({ args, tests }: TestEndEvent<TestArgs>): void {
+    if (this.#isModeChanging || this.#activeCount >= this.#parallelLimit) {
       throw new Error(
-        `[test][CallbacksInvariant] the test ${tests} begins ${this._describeActive()}`,
+        `[test][CallbacksInvariant] the test ${tests} begins ${this.#describeActive()}`,
       )
     }
-    this._activeCount++
-    const { onStart, onEnd } = this._testCase.callbackTypes
+    this.#activeCount++
+    const { onStart, onEnd } = this.#testCase.callbackTypes
     const steps: TestStep[] = ['test']
     if (onStart !== 'none') {
       steps.unshift('onStart')
@@ -155,17 +155,17 @@ export class CallbacksInvariant {
     if (onEnd !== 'none') {
       steps.push('onEnd')
     }
-    this._records.set(tests, {
+    this.#records.set(tests, {
       event: { args, tests },
       steps,
       isStepRunning: false,
     })
   }
 
-  private _describeActive(): string {
-    return this._isModeChanging
+  #describeActive(): string {
+    return this.#isModeChanging
       ? 'before onModeChange has ended'
-      : `while ${this._activeCount} tests have steps left; expected at most ${this._parallelLimit} tests at the same time`
+      : `while ${this.#activeCount} tests have steps left; expected at most ${this.#parallelLimit} tests at the same time`
   }
 }
 

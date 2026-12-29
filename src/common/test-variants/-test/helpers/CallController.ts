@@ -38,19 +38,19 @@ type CallControllerCallOptions = {
 
 /** Makes the tests of a run. Counts them, and how many of them run at the same time */
 export class CallController {
-  private _callCount = 0
-  private _currentConcurrent = 0
-  private readonly _testCase: TestCase
-  private readonly _isParallel: boolean
-  private readonly _abortController: IAbortControllerFast
-  private readonly _clock: ClockMock
+  #callCount = 0
+  #currentConcurrent = 0
+  readonly #testCase: TestCase
+  readonly #isParallel: boolean
+  readonly #abortController: IAbortControllerFast
+  readonly #clock: ClockMock
 
   constructor(testCase: TestCase) {
-    this._testCase = testCase
-    this._isParallel = getParallelLimit(testCase.runOptions.parallel) > 1
-    this._abortController = new AbortControllerFast()
-    this._clock = new ClockMock()
-    this._clock.time.addValue(TIME_START)
+    this.#testCase = testCase
+    this.#isParallel = getParallelLimit(testCase.runOptions.parallel) > 1
+    this.#abortController = new AbortControllerFast()
+    this.#clock = new ClockMock()
+    this.#clock.time.addValue(TIME_START)
   }
 
   /**
@@ -59,11 +59,11 @@ export class CallController {
    */
   call(options: CallControllerCallOptions): PromiseOrValue<TestIterations> {
     const { abortSignal, start, end, interrupt } = options
-    const { isAsync, isAbortable, testDurations } = this._testCase
+    const { isAsync, isAbortable, testDurations } = this.#testCase
     // Not the index of the test in the run, because the run never starts a test whose onStart throws
-    const startIndex = this._callCount
-    this._callCount++
-    this._currentConcurrent++
+    const startIndex = this.#callCount
+    this.#callCount++
+    this.#currentConcurrent++
 
     start()
 
@@ -72,7 +72,7 @@ export class CallController {
     if (isLogEnabled()) {
       log('[test][CallController][call] the test starts', {
         startIndex,
-        currentConcurrent: this._currentConcurrent,
+        currentConcurrent: this.#currentConcurrent,
         shouldBeAsync,
         duration,
       })
@@ -81,10 +81,10 @@ export class CallController {
     if (!shouldBeAsync) {
       // The test blocks the thread for its duration. In a parallel run it takes no time, because the clock would run the
       // timers of the other tests now, and a blocked thread runs none
-      if (!this._isParallel) {
-        this._clock.time.addValue(duration)
+      if (!this.#isParallel) {
+        this.#clock.time.addValue(duration)
       }
-      this._currentConcurrent--
+      this.#currentConcurrent--
       return end({ iterationsSync: ITERATIONS_SYNC, iterationsAsync: 0 })
     }
 
@@ -93,38 +93,38 @@ export class CallController {
     const unsubscribe = isAbortable
       ? abortSignal.subscribe(reason => {
           isInterrupted = true
-          this._currentConcurrent--
+          this.#currentConcurrent--
           interrupt(reason)
         })
       : EMPTY_FUNC
-    return delay(duration, isAbortable ? abortSignal : null, this._clock).then(
+    return delay(duration, isAbortable ? abortSignal : null, this.#clock).then(
       () => {
         // The abort can come between the end of the delay and this function
         if (isInterrupted) {
           throw abortSignal.reason
         }
         unsubscribe()
-        this._currentConcurrent--
+        this.#currentConcurrent--
         return end({ iterationsSync: 0, iterationsAsync: ITERATIONS_ASYNC })
       },
     )
   }
 
   get currentConcurrent(): number {
-    return this._currentConcurrent
+    return this.#currentConcurrent
   }
 
   /** The option abortSignal of the run */
   get abortSignal(): IAbortSignalFast {
-    return this._abortController.signal
+    return this.#abortController.signal
   }
 
   get clock(): ClockMock {
-    return this._clock
+    return this.#clock
   }
 
   /** Aborts the run from outside */
   abort(reason: unknown): void {
-    this._abortController.abort(reason)
+    this.#abortController.abort(reason)
   }
 }

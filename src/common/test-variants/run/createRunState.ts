@@ -16,7 +16,7 @@ export type RunState = {
   /** Whether a variant has failed, also in the replay */
   hasError: boolean
   /** How many variants repeat now, because the user steps through them in the debugger */
-  debugVariants: number
+  variantsInDebugger: number
 }
 
 export function createRunState(): RunState {
@@ -27,6 +27,6 @@ export function createRunState(): RunState {
     timeLastTest: 0,
     maxTestDuration: 0,
     hasError: false,
-    debugVariants: 0,
+    variantsInDebugger: 0,
   }
 }

@@ -9,21 +9,21 @@ import type { RunOptions, TestArgs } from '../types'
  * best error. The run never saves the args of a saved variant again
  */
 export class SavesInvariant {
-  private readonly _runModel: RunModel
-  private readonly _hasStore: boolean
-  private readonly _isParallel: boolean
+  readonly #runModel: RunModel
+  readonly #hasStore: boolean
+  readonly #isParallel: boolean
   /** The args of the errors that the run can save, by the error */
-  private readonly _errorArgs = new Map<unknown, TestArgs>()
+  readonly #errorArgs = new Map<unknown, TestArgs>()
   /** Those of these args that the run has not saved yet */
-  private readonly _unsaved = new Set<TestArgs>()
-  private _savedLast: TestArgs | null = null
+  readonly #unsaved = new Set<TestArgs>()
+  #savedLast: TestArgs | null = null
   /** Whether a variant has failed, also a saved one */
-  private _hasError = false
+  #hasError = false
 
   constructor(runOptions: RunOptions, runModel: RunModel) {
-    this._runModel = runModel
-    this._hasStore = !!runOptions.saveErrorVariants
-    this._isParallel = getParallelLimit(runOptions.parallel) > 1
+    this.#runModel = runModel
+    this.#hasStore = !!runOptions.saveErrorVariants
+    this.#isParallel = getParallelLimit(runOptions.parallel) > 1
   }
 
   /** Call after the last callback of a failed test, with the error that the run should take for its variant */
@@ -34,40 +34,40 @@ export class SavesInvariant {
     // An error that does not limit the run is the best one only if it is the first. A parallel run handles the errors of one
     // moment in an unknown order, so there, each of them can be a new best one
     const canBeBest =
-      this._isParallel ||
-      !this._hasError ||
-      this._runModel.isBestError(variantIndex)
-    this._hasError = true
-    if (this._hasStore && canBeBest && !this._runModel.isReplay) {
-      this._errorArgs.set(error, args)
-      this._unsaved.add(args)
+      this.#isParallel ||
+      !this.#hasError ||
+      this.#runModel.isBestError(variantIndex)
+    this.#hasError = true
+    if (this.#hasStore && canBeBest && !this.#runModel.isReplay) {
+      this.#errorArgs.set(error, args)
+      this.#unsaved.add(args)
     }
   }
 
   /** Call when the run begins to save the args */
-  onSave(args: TestArgs): void {
-    if (!this._unsaved.delete(args)) {
+  onSaveStart(args: TestArgs): void {
+    if (!this.#unsaved.delete(args)) {
       throw new Error(
-        `[test][SavesInvariant] the run saves ${formatAny(args)}; expected: one of ${formatAny([...this._unsaved])}`,
+        `[test][SavesInvariant] the run saves ${formatAny(args)}; expected: one of ${formatAny([...this.#unsaved])}`,
       )
     }
-    this._savedLast = args
+    this.#savedLast = args
   }
 
   /** Call after the end of the run, with what it has returned or thrown */
-  validateFinal(
+  onRunEnd(
     result: null | TestVariantsResult<TestArgs>,
     caughtError: unknown,
   ): void {
     const error: unknown = result ? result.bestError?.error : caughtError
     // There are none when the run ends without an error, with that of a saved variant, or by an abort
-    const args = this._errorArgs.get(error)
-    const isLastWrong = args != null && args !== this._savedLast
+    const args = this.#errorArgs.get(error)
+    const isLastWrong = args != null && args !== this.#savedLast
     // A parallel run does not save an error that comes after a better one
-    const isMissing = !this._isParallel && this._unsaved.size > 0
+    const isMissing = !this.#isParallel && this.#unsaved.size > 0
     if (isLastWrong || isMissing) {
       throw new Error(
-        `[test][SavesInvariant] the run ends with ${formatAny(error)}; the args that it has saved last: ${formatAny(this._savedLast)}; the args that it could save and has not: ${formatAny([...this._unsaved])}`,
+        `[test][SavesInvariant] the run ends with ${formatAny(error)}; the args that it has saved last: ${formatAny(this.#savedLast)}; the args that it could save and has not: ${formatAny([...this.#unsaved])}`,
       )
     }
   }

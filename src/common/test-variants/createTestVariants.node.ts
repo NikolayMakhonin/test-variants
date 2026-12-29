@@ -6,10 +6,10 @@ describe('createTestVariants', () => {
     expect(
       await calcMinifiedSize([
         new URL('./createTestVariants.ts', import.meta.url),
-        new URL('./testVariantsRun.ts', import.meta.url),
+        new URL('./run/runTestVariants.ts', import.meta.url),
         new URL('./run/createRunContext.ts', import.meta.url),
         new URL('./run/resolveRunOptions.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(2312)
+    ).toBeLessThanOrEqual(2306)
   })
 })

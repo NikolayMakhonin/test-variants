@@ -1,19 +1,5 @@
-import type { Obj, PromiseOrValue } from '@flemist/simple-utils'
-import type {
-  ArgsWithSeed,
-  SaveErrorVariantsOptions,
-  TestIterations,
-} from '../types'
-
-/**
- * Runs one test with its callbacks, and gives its iterations. Throws the error of a failed test after its report. If the
- * test has failed after an abort of the run, which has interrupted it, the result is null
- */
-export type TestVariantsTestRun<Args extends Obj> = (
-  args: ArgsWithSeed<Args>,
-  /** How many tests have started before this one */
-  tests: number,
-) => PromiseOrValue<TestIterations | null>
+import type { Obj } from '@flemist/simple-utils'
+import type { ArgsWithSeed, SaveErrorVariantsOptions } from '../types'
 
 /** Keeps the variants of errors from one run to the next ones */
 export type SaveErrorVariantsStore<Args extends Obj> = {

@@ -54,7 +54,7 @@ export class VariantsIterator<Args extends Obj> {
   /** How many tests have begun in this turn of the mode */
   #turnTests = 0
   /** When the first of them has begun */
-  #turnTimeStart: number | null = null
+  #timeTurnStart: number | null = null
   /** Whether the modes have made their cycles, or no variant is left */
   #hasEnded: boolean
 
@@ -120,7 +120,7 @@ export class VariantsIterator<Args extends Obj> {
       !this.#hasEnded &&
       mode.canTest &&
       mode.completedCount === completedCount &&
-      !this.#isLimitReached(mode.config, this.#turnTests, this.#turnTimeStart)
+      !this.#isLimitReached(mode.config, this.#turnTests, this.#timeTurnStart)
     ) {
       return this.#beginTest(mode)
     }
@@ -137,7 +137,7 @@ export class VariantsIterator<Args extends Obj> {
     }
     this.#modeIndex = (this.#modeIndex + 1) % this.#modes.length
     this.#turnTests = 0
-    this.#turnTimeStart = null
+    this.#timeTurnStart = null
     return true
   }
 
@@ -201,7 +201,7 @@ export class VariantsIterator<Args extends Obj> {
     this.#turnTests++
     // The time of a turn begins with its first test. So limitTime never ends a turn without a test, and the cycles go on
     // also when onModeChange takes longer than limitTime
-    this.#turnTimeStart ??= this.#clockTime.value()
+    this.#timeTurnStart ??= this.#clockTime.value()
     return args
   }
 

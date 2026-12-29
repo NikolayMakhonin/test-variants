@@ -8,7 +8,7 @@ import type { RunContext } from './createRunContext'
  * run goes on instead, but only with variants that can give a better error. If the run has a store, it saves the args of
  * the error that ends the run, or of a new best error
  */
-export function handleError<Args extends Obj>(
+export function handleTestError<Args extends Obj>(
   runContext: RunContext<Args>,
   args: ArgsWithSeed<Args>,
   error: unknown,

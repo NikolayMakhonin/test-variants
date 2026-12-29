@@ -25,15 +25,15 @@ type TestEnd = {
  * Checks what each test gets from the run: the clock of the run, and a signal, which should abort when the test runs longer
  * than its timeout, and at the latest at the end of the run
  */
-export class CallOptionsInvariant {
-  private readonly _runOptions: RunOptions
-  private readonly _clock: ClockMock
+export class TestOptionsInvariant {
+  readonly #runOptions: RunOptions
+  readonly #clock: ClockMock
   /** What each test has got, by the index of the test */
-  private readonly _calls = new Map<number, TestCall>()
+  readonly #calls = new Map<number, TestCall>()
 
   constructor(runOptions: RunOptions, clock: ClockMock) {
-    this._runOptions = runOptions
-    this._clock = clock
+    this.#runOptions = runOptions
+    this.#clock = clock
   }
 
   /**
@@ -42,26 +42,26 @@ export class CallOptionsInvariant {
    */
   onTestStart(
     { args, tests }: TestStartEvent<TestArgs>,
-    callOptions: TestVariantsTestOptions,
+    testOptions: TestVariantsTestOptions,
     isRunInterrupted: boolean,
   ): void {
-    const { abortSignal, clock } = callOptions
-    if (clock !== this._clock) {
+    const { abortSignal, clock } = testOptions
+    if (clock !== this.#clock) {
       throw new Error(
-        `[test][CallOptionsInvariant] the test gets another clock than the option clock of the run`,
+        `[test][TestOptionsInvariant] the test gets another clock than the option clock of the run`,
       )
     }
     // A parallel run can end while the test waits for the promise of its onStart, and then the test still starts
     if (abortSignal.aborted && !isRunInterrupted) {
       throw new Error(
-        `[test][CallOptionsInvariant] the signal of the test ${tests} has aborted before its start, with the reason ${formatAny(abortSignal.reason)}`,
+        `[test][TestOptionsInvariant] the signal of the test ${tests} has aborted before its start, with the reason ${formatAny(abortSignal.reason)}`,
       )
     }
 
-    const { timeout } = this._runOptions
-    this._calls.set(tests, {
+    const { timeout } = this.#runOptions
+    this.#calls.set(tests, {
       abortSignal,
-      timeStart: this._clock.time.value(),
+      timeStart: this.#clock.time.value(),
       timeout: typeof timeout === 'function' ? timeout(args) : timeout,
     })
   }
@@ -75,13 +75,13 @@ export class CallOptionsInvariant {
     isAsync: boolean,
     timeInterrupted: number | null,
   ): TestEnd {
-    const { abortSignal, timeStart, timeout } = this._calls.get(tests)!
+    const { abortSignal, timeStart, timeout } = this.#calls.get(tests)!
     const { aborted } = abortSignal
-    const time = this._clock.time.value()
+    const time = this.#clock.time.value()
     // The run handles an abort or an error before the clock moves
     if (!aborted && timeInterrupted != null && time > timeInterrupted) {
       throw new Error(
-        `[test][CallOptionsInvariant] the signal of the test ${tests} has not aborted ${time - timeInterrupted} ms after an abort or an error has ended the run`,
+        `[test][TestOptionsInvariant] the signal of the test ${tests} has not aborted ${time - timeInterrupted} ms after an abort or an error has ended the run`,
       )
     }
     const duration = time - timeStart
@@ -91,7 +91,7 @@ export class CallOptionsInvariant {
     // A sync test blocks the thread until its end, so nothing can interrupt it
     if (isAsync && !aborted && duration > timeout + TIMEOUT_DELAY) {
       throw new Error(
-        `[test][CallOptionsInvariant] the signal of the test ${tests} has not aborted in ${duration} ms; expected: an abort by the timeout of ${timeout} ms`,
+        `[test][TestOptionsInvariant] the signal of the test ${tests} has not aborted in ${duration} ms; expected: an abort by the timeout of ${timeout} ms`,
       )
     }
     return {
@@ -105,19 +105,19 @@ export class CallOptionsInvariant {
   }
 
   /** Call after the end of the run. Nothing that the run or a test has started should go on then */
-  validateFinal(): void {
-    this._calls.forEach(({ abortSignal }, tests) => {
+  onRunEnd(): void {
+    this.#calls.forEach(({ abortSignal }, tests) => {
       if (!abortSignal.aborted) {
         throw new Error(
-          `[test][CallOptionsInvariant] the signal of the test ${tests} has not aborted by the end of the run`,
+          `[test][TestOptionsInvariant] the signal of the test ${tests} has not aborted by the end of the run`,
         )
       }
     })
     // With clockReal, a timer that is left would keep a Node.js process alive
-    const { queueSize } = this._clock.time
+    const { queueSize } = this.#clock.time
     if (queueSize > 0) {
       throw new Error(
-        `[test][CallOptionsInvariant] ${queueSize} timers still wait on the clock after the end of the run`,
+        `[test][TestOptionsInvariant] ${queueSize} timers still wait on the clock after the end of the run`,
       )
     }
   }

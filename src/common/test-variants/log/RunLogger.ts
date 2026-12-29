@@ -8,7 +8,7 @@ import type { RunState } from '../run/createRunState'
 import type { TestVariantsLogType, TestVariantsRunOptions } from '../types'
 import { formatMemory, formatModeConfig, formatTestStats } from './format'
 import { getMemoryUsage } from './getMemoryUsage'
-import { type LogOptionsResolved, resolveLogOptions } from './logOptions'
+import { type LogOptionsResolved, resolveLogOptions } from './resolveLogOptions'
 
 /** What the messages show about the tests that have run. The run changes these values while it goes on */
 type TestStats = Pick<RunState, 'tests' | 'maxTestDuration' | 'iterationsAsync'>

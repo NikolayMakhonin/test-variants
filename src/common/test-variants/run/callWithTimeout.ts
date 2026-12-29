@@ -56,10 +56,10 @@ export function callWithTimeout<Result>(
 
     // Timers drop the fraction of their time, and in Node.js they can fire up to 1 ms too early. So the time is rounded up
     // and gets 1 ms more. It has a maximum, because the timeout can be Infinity
-    const timeLeft = Math.ceil(timeStart + timeout - clockTime.value()) + 1
+    const remainingTime = Math.ceil(timeStart + timeout - clockTime.value()) + 1
     const timer: unknown = clockTime.setTimeout(
       interrupt,
-      Math.min(timeLeft, TIMEOUT_MAXIMUM),
+      Math.min(remainingTime, TIMEOUT_MAXIMUM),
     )
 
     promiseOrValue.then(

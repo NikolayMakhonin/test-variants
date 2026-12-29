@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TestVariantsLogOptions } from '../types'
-import { resolveLogOptions } from './logOptions'
+import { resolveLogOptions } from './resolveLogOptions'
 
 describe('resolveLogOptions', () => {
   const DEFAULTS = {

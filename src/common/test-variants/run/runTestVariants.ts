@@ -1,11 +1,11 @@
 import { AbortError } from '@flemist/abort-controller-fast'
 import { isPromiseLike, type Obj, waitMicrotasks } from '@flemist/simple-utils'
-import { abortWithErrorLog } from './run/abortWithErrorLog'
-import type { RunContext } from './run/createRunContext'
-import { handleModeChange } from './run/handleModeChange'
-import { replaySavedVariants } from './run/replaySavedVariants'
-import { runIterationLoop } from './run/runIterationLoop'
-import type { TestVariantsResult } from './types'
+import type { TestVariantsResult } from '../types'
+import { abortWithErrorLog } from './abortWithErrorLog'
+import type { RunContext } from './createRunContext'
+import { handleModeChange } from './handleModeChange'
+import { replaySavedVariants } from './replaySavedVariants'
+import { runModes } from './runModes'
 
 // The reason with which the signal of the tests aborts when a run has come to its end. All runs share it. With a new one for
 // each run, the shortest run took 2 to 2.5 times as long in Node.js 22
@@ -17,7 +17,7 @@ const ABORT_REASON_ENDED = /* @__PURE__ */ new AbortError(
  * Makes the run from its start to its end: first the tests of the saved variants, and then the turns of the modes. Rejects
  * with the error that ends the run, or at the end with the best error, unless the option dontThrowIfError is on
  */
-export async function testVariantsRun<Args extends Obj>(
+export async function runTestVariants<Args extends Obj>(
   runContext: RunContext<Args>,
 ): Promise<TestVariantsResult<Args>> {
   const {
@@ -51,7 +51,7 @@ export async function testVariantsRun<Args extends Obj>(
     }
     runLogger.logMode()
 
-    await runIterationLoop(runContext)
+    await runModes(runContext)
     signal.throwIfAborted()
   } catch (error) {
     abortWithErrorLog(abortController, error, runLogger)

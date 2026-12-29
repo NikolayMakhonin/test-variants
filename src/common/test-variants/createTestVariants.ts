@@ -1,8 +1,8 @@
 import type { Obj } from '@flemist/simple-utils'
 import type { TestVariantsTemplates } from './iterator/types'
 import { createRunContext } from './run/createRunContext'
+import { runTestVariants } from './run/runTestVariants'
 import type { CreateSaveErrorVariantsStore } from './run/types'
-import { testVariantsRun } from './testVariantsRun'
 import type { TestVariantsSetArgs, TestVariantsTest } from './types'
 
 /**
@@ -23,7 +23,7 @@ export function createTestVariantsWithStore<Args extends Obj>(
   test: TestVariantsTest<Args>,
   createSaveErrorVariantsStore: CreateSaveErrorVariantsStore<Args> | null,
 ): TestVariantsSetArgs<Args> {
-  return function testVariantsArgs(args) {
+  return function testVariantsSetArgs(args) {
     return async function testVariantsCall(options) {
       const runContext = createRunContext(
         test,
@@ -32,7 +32,7 @@ export function createTestVariantsWithStore<Args extends Obj>(
         options ?? {},
         createSaveErrorVariantsStore,
       )
-      return testVariantsRun(runContext)
+      return runTestVariants(runContext)
     }
   }
 }

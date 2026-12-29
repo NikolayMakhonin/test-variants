@@ -8,25 +8,25 @@ import type { ArgsWithSeed, TestIterations } from '../types'
 import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
 import type { RunState } from './createRunState'
-import { handleError } from './handleError'
 import { handleModeChange } from './handleModeChange'
+import { handleTestError } from './handleTestError'
 
 /**
- * Runs one test after another, or several at the same time, until the run is over, and waits for the last ones. Throws the
- * first error that ends the run
+ * Lets the modes take turns until the run is over. Runs their tests one after another, or several at the same time, and
+ * waits for the last ones. Throws the first error that ends the run
  */
-export async function runIterationLoop<Args extends Obj>(
+export async function runModes<Args extends Obj>(
   runContext: RunContext<Args>,
 ): Promise<void> {
   const { options, abortController, pool, runLogger } = runContext
   const errors: unknown[] = []
 
-  function onError(error: unknown): void {
+  function endRun(error: unknown): void {
     errors.push(error)
     abortWithErrorLog(abortController, error, runLogger)
   }
 
-  await runSteps(runContext, onError).catch(onError)
+  await runSteps(runContext, endRun).catch(endRun)
   // After this wait, all slots are free, so all tests have ended
   await poolWait({ pool, count: options.parallel })
 
@@ -37,11 +37,11 @@ export async function runIterationLoop<Args extends Obj>(
 
 /**
  * Starts the tests, and begins the turns of the modes, until the run is over. Parallel tests can still run then. If one of
- * them ends the run, onError gets its error
+ * them ends the run, endRun gets its error
  */
 async function runSteps<Args extends Obj>(
   runContext: RunContext<Args>,
-  onError: (error: unknown) => void,
+  endRun: (error: unknown) => void,
 ): Promise<void> {
   const { variantsIterator, abortController, pool, yieldToEventLoop } =
     runContext
@@ -55,7 +55,7 @@ async function runSteps<Args extends Obj>(
       return
     }
     const promiseOrVoid = args
-      ? startTest(runContext, args, onError)
+      ? startTest(runContext, args, endRun)
       : handleModeChange(runContext)
     // Without this check, with an await also after each sync test, a run of empty tests took 20 to 27% more time
     if (isPromiseLike(promiseOrVoid)) {
@@ -84,7 +84,8 @@ function getNeededSlots<Args extends Obj>({
   state,
 }: RunContext<Args>): number {
   const isAlone =
-    state.debugVariants > 0 || (options.sequentialOnError && state.hasError)
+    state.variantsInDebugger > 0 ||
+    (options.sequentialOnError && state.hasError)
   return isAlone ? options.parallel : 1
 }
 
@@ -110,44 +111,44 @@ function getNextVariant<Args extends Obj>(
 
 /**
  * Starts a test. Gives a promise only if the next test has to wait for the end of this one. In a parallel run, the test
- * holds a slot of the pool until its end instead, and if its error ends the run, onError gets this error
+ * holds a slot of the pool until its end instead, and if its error ends the run, endRun gets this error
  */
 function startTest<Args extends Obj>(
   runContext: RunContext<Args>,
   args: ArgsWithSeed<Args>,
-  onError: (error: unknown) => void,
+  endRun: (error: unknown) => void,
 ): PromiseOrValue<void> {
   const { options, pool } = runContext
-  const promiseOrVoid = runTest(runContext, args)
+  const promiseOrVoid = testVariant(runContext, args)
   if (!isPromiseLike(promiseOrVoid) || options.parallel <= 1) {
     return promiseOrVoid
   }
   pool.hold(1)
-  void promiseOrVoid.catch(onError).then(() => pool.release(1))
+  void promiseOrVoid.catch(endRun).then(() => pool.release(1))
   return undefined
 }
 
 /** Runs the test with these args, and counts it. Throws only an error that ends the run */
-function runTest<Args extends Obj>(
+function testVariant<Args extends Obj>(
   runContext: RunContext<Args>,
   args: ArgsWithSeed<Args>,
 ): PromiseOrValue<void> {
-  const { testRun, state } = runContext
+  const { callTest, state } = runContext
   const { tests } = state
   state.tests++
 
   try {
-    const promiseOrResult = testRun(args, tests)
+    const promiseOrResult = callTest(args, tests)
     if (isPromiseLike(promiseOrResult)) {
       return promiseOrResult.then(
         result => countIterations(state, result),
-        (error: unknown) => handleError(runContext, args, error, tests),
+        (error: unknown) => handleTestError(runContext, args, error, tests),
       )
     }
     countIterations(state, promiseOrResult)
     return undefined
   } catch (error) {
-    return handleError(runContext, args, error, tests)
+    return handleTestError(runContext, args, error, tests)
   }
 }
 

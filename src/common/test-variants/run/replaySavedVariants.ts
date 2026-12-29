@@ -78,7 +78,7 @@ async function testSavedVariant<Args extends Obj>(
 ): Promise<boolean> {
   const {
     options,
-    testRun,
+    callTest,
     variantsIterator,
     abortController,
     state,
@@ -94,7 +94,7 @@ async function testSavedVariant<Args extends Obj>(
     const { tests } = state
     state.tests++
     try {
-      const result = await testRun(args, tests)
+      const result = await callTest(args, tests)
       // There is no result when the abort of the run interrupted the test
       if (result) {
         state.iterationsAsync += result.iterationsAsync

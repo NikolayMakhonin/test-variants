@@ -16,39 +16,39 @@ type VariantError = {
 
 /** Checks that a run with errors throws the best of them, or returns it with dontThrowIfError */
 export class ErrorInvariant {
-  private readonly _runOptions: RunOptions
-  private readonly _runModel: RunModel
-  private readonly _clock: ClockMock
-  private readonly _isParallel: boolean
+  readonly #runOptions: RunOptions
+  readonly #runModel: RunModel
+  readonly #clock: ClockMock
+  readonly #isParallel: boolean
   /** The errors of all failed tests, in the order in which the run gets them */
-  private readonly _variantErrors: VariantError[] = []
+  readonly #variantErrors: VariantError[] = []
 
   constructor(runOptions: RunOptions, runModel: RunModel, clock: ClockMock) {
-    this._runOptions = runOptions
-    this._runModel = runModel
-    this._clock = clock
-    this._isParallel = getParallelLimit(runOptions.parallel) > 1
+    this.#runOptions = runOptions
+    this.#runModel = runModel
+    this.#clock = clock
+    this.#isParallel = getParallelLimit(runOptions.parallel) > 1
   }
 
   /** Call after the last callback of a failed test, with the error that the run should take for its variant */
   onError(event: TestErrorEvent<TestArgs>, variantIndex: number): void {
-    const time = this._clock.time.value()
-    this._variantErrors.push({ event, variantIndex, time })
+    const time = this.#clock.time.value()
+    this.#variantErrors.push({ event, variantIndex, time })
   }
 
   /**
    * Call after the end of the run. abortReason is the reason of an abort from outside, and modeChangeError the error that
    * onModeChange has thrown, if there was one
    */
-  validateFinal(
+  onRunEnd(
     result: null | TestVariantsResult<TestArgs>,
     caughtError: unknown,
     abortReason: unknown,
     modeChangeError: Error | null,
   ): void {
-    const bestErrors = this._getBestErrors()
+    const bestErrors = this.#getBestErrors()
     const bestError = result?.bestError
-    const errorsToThrow = this._getErrorsToThrow(
+    const errorsToThrow = this.#getErrorsToThrow(
       bestErrors,
       abortReason,
       modeChangeError,
@@ -68,19 +68,19 @@ export class ErrorInvariant {
   }
 
   /** The errors one of which the run should throw. When there are none, the run should throw nothing */
-  private _getErrorsToThrow(
+  #getErrorsToThrow(
     bestErrors: TestErrorEvent<TestArgs>[],
     abortReason: unknown,
     modeChangeError: Error | null,
   ): unknown[] {
-    const { findBestError } = this._runOptions
+    const { findBestError } = this.#runOptions
     const errors = bestErrors.map((o): unknown => o.error)
     if (modeChangeError) {
       // Without findBestError, a test of a parallel run can fail at the same moment and end the run first
       return findBestError ? [modeChangeError] : [modeChangeError, ...errors]
     }
     // An error of a variant that ends the run can also come after the abort, from a callback
-    if (errors.length > 0 && this._runModel.doesErrorEndRun) {
+    if (errors.length > 0 && this.#runModel.doesErrorEndRun) {
       return errors
     }
     if (abortReason != null) {
@@ -90,18 +90,18 @@ export class ErrorInvariant {
   }
 
   /** The errors that the run can end with. A parallel run handles the errors of one moment in an unknown order */
-  private _getBestErrors(): TestErrorEvent<TestArgs>[] {
-    const variantErrors = this._variantErrors
-    const best = this._runOptions.findBestError
-      ? variantErrors.filter(o => this._runModel.isBestError(o.variantIndex))
+  #getBestErrors(): TestErrorEvent<TestArgs>[] {
+    const variantErrors = this.#variantErrors
+    const best = this.#runOptions.findBestError
+      ? variantErrors.filter(o => this.#runModel.isBestError(o.variantIndex))
       : []
     let errors: VariantError[]
     if (best.length > 0) {
       // Without parallel, each of them is better than the one before it, or it comes from the same variant
-      errors = this._isParallel ? best : best.slice(-1)
+      errors = this.#isParallel ? best : best.slice(-1)
     } else {
       // The first error ends a run without findBestError. With it, the first one stays the best while none limits the run
-      errors = this._isParallel
+      errors = this.#isParallel
         ? variantErrors.filter(o => o.time === variantErrors[0].time)
         : variantErrors.slice(0, 1)
     }

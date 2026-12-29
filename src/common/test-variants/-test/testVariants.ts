@@ -94,14 +94,14 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
 
   function innerTest(
     args: TestArgs,
-    callOptions: TestVariantsTestOptions,
+    testOptions: TestVariantsTestOptions,
   ): PromiseOrValue<TestIterations> {
     let tests!: number
 
     return callController.call({
-      abortSignal: callOptions.abortSignal,
+      abortSignal: testOptions.abortSignal,
       start: () => {
-        tests = runChecker.onTestStart(args, callOptions)
+        tests = runChecker.onTestStart(args, testOptions)
         abortAtMoment(tests, 'start')
       },
       end: result => {
@@ -147,7 +147,7 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   if (isLogEnabled()) {
     logProperties({ result, caughtError })
   }
-  runChecker.validateFinal(result, caughtError)
+  runChecker.onRunEnd(result, caughtError)
 }
 
 export const testVariants = createTestVariants(
