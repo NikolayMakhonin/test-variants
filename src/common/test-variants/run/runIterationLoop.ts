@@ -5,10 +5,10 @@ import {
   type PromiseOrValue,
 } from '@flemist/simple-utils'
 import type { ArgsWithSeed, TestIterations } from '../types'
+import type { RunContext } from './createRunContext'
 import type { RunState } from './createRunState'
 import { handleError } from './handleError'
 import { handleModeChange } from './handleModeChange'
-import type { RunContext } from './RunContext'
 import { throwWithLog } from './throwWithLog'
 
 /**

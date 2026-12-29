@@ -1,46 +1,13 @@
-import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
-import { clockReal, type IClock, type Obj } from '@flemist/simple-utils'
+import { clockReal, type IClock, minMax, type Obj } from '@flemist/simple-utils'
 import { type LogOptionsResolved, resolveLogOptions } from '../log/logOptions'
 import type {
   FindBestErrorOptions,
-  OnModeChangeCallback,
   ParallelOptions,
   SaveErrorVariantsOptions,
   TestVariantsRunOptions,
 } from '../types'
-import type {
-  CreateSaveErrorVariantsStore,
-  SaveErrorVariantsStore,
-} from './types'
 
-const PARALLEL_UNLIMITED = 2 ** 31
-
-type ResolvedParallelOptions = {
-  parallel: number
-  sequentialOnError: boolean
-}
-
-function resolveParallelOptions(
-  option: null | undefined | number | boolean | ParallelOptions,
-): ResolvedParallelOptions {
-  if (option != null && typeof option === 'object') {
-    return {
-      parallel: resolveParallelCount(option.count),
-      sequentialOnError: option.sequentialOnError ?? false,
-    }
-  }
-  return { parallel: resolveParallelCount(option), sequentialOnError: false }
-}
-
-function resolveParallelCount(
-  count: null | undefined | number | boolean,
-): number {
-  if (typeof count !== 'number') {
-    return count ? PARALLEL_UNLIMITED : 1
-  }
-  // Pool throws for a number of slots that is infinite or has a fraction
-  return count >= 1 ? Math.min(Math.floor(count), PARALLEL_UNLIMITED) : 1
-}
+const YIELD_INTERVAL_DEFAULT = 1000
 
 /** How a run tests the variants of its store */
 type ReplayOptions = Pick<
@@ -48,61 +15,76 @@ type ReplayOptions = Pick<
   'attemptsPerVariant' | 'useToFindBestError' | 'extendTemplates'
 >
 
-/** Resolved configuration for test variants run */
-export type RunOptionsResolved<Args extends Obj> = {
-  store: SaveErrorVariantsStore<Args> | null
-  replayOptions: ReplayOptions
-  yieldInterval: false | number
-  logOptions: LogOptionsResolved
-  abortSignalExternal: IAbortSignalFast | null | undefined
-  onModeChange: OnModeChangeCallback | null | undefined
-  findBestError: FindBestErrorOptions | null
-  dontThrowIfError: boolean | null | undefined
-  clock: IClock
-  clockInternal: IClock
-  /** Maximum number of parallel threads */
+/**
+ * The options of a run in the form that its parts need. An option that the user can give in several forms, such as true or
+ * a number, has one form here. The options inside of parallel stand beside the others
+ */
+export type RunOptionsResolved<Args extends Obj> = Omit<
+  TestVariantsRunOptions<Args>,
+  | 'log'
+  | 'saveErrorVariants'
+  | 'parallel'
+  | 'yieldInterval'
+  | 'findBestError'
+  | 'clock'
+  | 'clockInternal'
+> &
+  ParallelResolved & {
+    /** With null, the first error ends the run */
+    findBestError: FindBestErrorOptions | null
+    logOptions: LogOptionsResolved
+    replayOptions: ReplayOptions
+    /** With false or 0, the run never waits */
+    yieldInterval: false | number
+    clock: IClock
+    clockInternal: IClock
+  }
+
+export function resolveRunOptions<Args extends Obj, SavedArgs>(
+  options: TestVariantsRunOptions<Args, SavedArgs>,
+): RunOptionsResolved<Args> {
+  const { findBestError, yieldInterval } = options
+  return {
+    ...options,
+    ...resolveParallel(options.parallel),
+    // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- The value false has to give null too
+    findBestError: findBestError === true ? {} : findBestError || null,
+    logOptions: resolveLogOptions(options.log),
+    replayOptions: { ...options.saveErrorVariants },
+    yieldInterval:
+      yieldInterval == null || yieldInterval === true
+        ? YIELD_INTERVAL_DEFAULT
+        : yieldInterval,
+    clock: options.clock ?? clockReal,
+    clockInternal: options.clockInternal ?? clockReal,
+  }
+}
+
+type ParallelResolved = {
+  /** How many tests can run at the same time */
   parallel: number
-  /** Switch to sequential mode after first error in findBestError mode */
+  /** Whether only one test runs at a time after the first error */
   sequentialOnError: boolean
 }
 
-/**
- * Resolve run options into normalized structure. Without createSaveErrorVariantsStore, the option saveErrorVariants does
- * nothing
- */
-export function resolveRunOptions<Args extends Obj, SavedArgs = Args>(
-  options: TestVariantsRunOptions<Args, SavedArgs>,
-  createSaveErrorVariantsStore: CreateSaveErrorVariantsStore<Args> | null,
-): RunOptionsResolved<Args> {
-  const clockInternal = options.clockInternal ?? clockReal
-  const saveErrorVariantsOptions = options.saveErrorVariants
-  const store: SaveErrorVariantsStore<Args> | null =
-    saveErrorVariantsOptions && createSaveErrorVariantsStore
-      ? createSaveErrorVariantsStore(saveErrorVariantsOptions, clockInternal)
-      : null
-
-  const findBestError =
-    options.findBestError === true ? {} : options.findBestError || null
-
-  const { parallel, sequentialOnError } = resolveParallelOptions(
-    options.parallel,
-  )
-
+function resolveParallel(
+  option: null | undefined | number | boolean | ParallelOptions,
+): ParallelResolved {
+  const { count, sequentialOnError }: ParallelOptions =
+    typeof option === 'object' ? (option ?? {}) : { count: option }
   return {
-    store,
-    replayOptions: saveErrorVariantsOptions || {},
-    yieldInterval:
-      options.yieldInterval == null || options.yieldInterval === true
-        ? 1000
-        : options.yieldInterval,
-    logOptions: resolveLogOptions(options.log),
-    abortSignalExternal: options.abortSignal,
-    onModeChange: options.onModeChange,
-    findBestError,
-    dontThrowIfError: findBestError?.dontThrowIfError,
-    clock: options.clock ?? clockReal,
-    clockInternal,
-    parallel,
-    sequentialOnError,
+    parallel: resolveParallelCount(count),
+    sequentialOnError: !!sequentialOnError,
   }
+}
+
+/** Gives an integer from 1 up, because Pool throws for a fraction and for Infinity */
+function resolveParallelCount(
+  count: null | undefined | number | boolean,
+): number {
+  if (!count) {
+    return 1
+  }
+  const countMax = count === true ? Infinity : Math.floor(count)
+  return minMax(countMax, 1, Number.MAX_SAFE_INTEGER)
 }

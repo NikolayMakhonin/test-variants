@@ -171,7 +171,20 @@ const BROWSER_PAGES = {
 function createBrowserOptionsHeadless(port: number): BrowserConfigOptions {
   return {
     enabled: true,
-    provider: playwright(),
+    provider: playwright({
+      launchOptions: {
+        env: {
+          ...process.env,
+          // In Windows, Firefox starts in its safe mode if the Shift key is pressed at that moment, for example because
+          // someone types meanwhile. The tests then pass, but their run never ends. With this variable, Firefox ignores
+          // the key. Other browsers do not read the variable
+          MOZ_DISABLE_SAFE_MODE_KEY: '1',
+        },
+        // The Firefox of Playwright records a stack for every promise, which the Firefox of a user does only while its
+        // developer tools are open. Other browsers do not read this option
+        firefoxUserPrefs: { 'javascript.options.asyncstack': false },
+      },
+    }),
     headless: true,
     ui: false,
     screenshotDirectory: './tmp/test/screenshots',

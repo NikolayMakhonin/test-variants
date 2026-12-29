@@ -1,7 +1,7 @@
 import type { Obj, PromiseOrValue } from '@flemist/simple-utils'
 import type { ModeChangeEvent } from '../types'
 import { callWithErrorLog } from './callWithErrorLog'
-import type { RunContext } from './RunContext'
+import type { RunContext } from './createRunContext'
 
 /** Calls onModeChange with the mode that has the turn */
 export function handleModeChange<Args extends Obj>(

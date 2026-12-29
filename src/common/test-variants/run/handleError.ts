@@ -1,6 +1,6 @@
 import type { Obj, PromiseOrValue } from '@flemist/simple-utils'
 import type { ArgsWithSeed } from '../types'
-import type { RunContext } from './RunContext'
+import type { RunContext } from './createRunContext'
 
 /**
  * Handles the error of a test or of its callbacks. The first error ends the run, and is thrown. With findBestError, the
@@ -13,8 +13,9 @@ export function handleError<Args extends Obj>(
   error: unknown,
   tests: number,
 ): PromiseOrValue<void> {
-  const { options, variantsIterator, abortController, state } = runContext
-  const { store, logOptions } = options
+  const { options, variantsIterator, abortController, state, store } =
+    runContext
+  const { logOptions } = options
   const isFirstError = !state.hasError
   state.hasError = true
 

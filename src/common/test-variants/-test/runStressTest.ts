@@ -33,13 +33,13 @@ export async function runStressTest(
     withTimeLimits: [false, true, null],
     findBestError: [false, true, null],
     withEquals: ({ findBestError }) =>
-      findBestError !== false ? [false, true, null] : [false],
+      findBestError === false ? [false] : [false, true, null],
     includeErrorVariant: ({ findBestError }) =>
-      findBestError !== false ? [false, true, null] : [false],
+      findBestError === false ? [false] : [false, true, null],
     limitArgOnError: ({ findBestError }) =>
-      findBestError !== false ? [false, true, 'func', null] : [false],
+      findBestError === false ? [false] : [false, true, 'func', null],
     dontThrowIfError: ({ findBestError }) =>
-      findBestError !== false ? [false, true, null] : [true],
+      findBestError === false ? [true] : [false, true, null],
     cyclesMax: [1, 2],
     withSeed: [false, true, null],
     argsCountMax: [1, 2, 3],

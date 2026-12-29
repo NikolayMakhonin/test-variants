@@ -4,7 +4,7 @@ import { runStressTest } from './-test/runStressTest'
 
 // The same test as in createTestVariants.stress.node.ts, but with a time limit. That file runs it until someone stops it
 describe(
-  'test-variants > createTestVariants variants',
+  'createTestVariants: random runs behave as the README says',
   { timeout: 7 * 60 * 60 * 1000 },
   () => {
     // Don't change these limits
@@ -12,12 +12,12 @@ describe(
     const LIMIT_TIME_MIN = 110 * 1000
     const LIMIT_TIME_MAX = 160 * 1000
 
-    it('variants', async () => {
-      const startTime = Date.now()
+    it('for two minutes', async () => {
+      const timeStart = performance.now()
       await runStressTest({ limitTime })
 
       // Validate stress test execution time
-      const elapsedMs = Date.now() - startTime
+      const elapsedMs = performance.now() - timeStart
       const elapsedSeconds = elapsedMs / 1000
       const limitTimeSeconds = limitTime / 1000
       if (elapsedMs < LIMIT_TIME_MIN) {

@@ -690,7 +690,7 @@ describe('test-variants > saveErrorVariants', () => {
     })
 
     it('the first error of a saved variant ends the run, if only one of findBestError and useToFindBestError is on', async () => {
-      await writeSavedVariants({ a: 1 }, { a: 2 })
+      await writeSavedVariants({ a: 2 })
 
       const calls: number[] = []
       const run = createTestVariants(({ a }: { a: number }) => {
@@ -709,9 +709,10 @@ describe('test-variants > saveErrorVariants', () => {
               findBestError,
               log: false,
             }),
-          /error of variant 1/,
+          /error of variant 2/,
         )
-        assert.deepStrictEqual(calls.splice(0), [1])
+        // If the run went on, it would test the variant a=1 too, whose error would be better
+        assert.deepStrictEqual(calls.splice(0), [2])
       }
     })
 

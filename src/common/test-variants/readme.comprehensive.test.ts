@@ -264,6 +264,16 @@ describe('README comprehensive', () => {
     expect(await countTestsBeforeEvent(true, { parallel: true })).toBe(4)
   })
 
+  it('sync tests run inside of the call, before it returns the promise, until the run waits for other events', async () => {
+    const calls: number[] = []
+    const promise = createTestVariants(({ a }: { a: number }) => {
+      calls.push(a)
+    })({ a: [1, 2, 3] })({ log: false, onModeChange: () => {} })
+
+    expect(calls).toEqual([1, 2, 3])
+    await promise
+  })
+
   it('the run lets waiting events run before its end, so that short runs in a row do not block them', async () => {
     let isEventHandled = false
     void waitMicrotasks().then(() => {
@@ -1379,6 +1389,16 @@ describe('README comprehensive', () => {
     // README: "tests - number of tests run before the error"
     // Error at a=3 means 2 tests (a=1 and a=2) ran before
     expect(result.bestError!.tests).toBe(2)
+  })
+
+  it('findBestError.dontThrowIfError: has no effect beside findBestError, so that this mistake hides no error', async () => {
+    // TypeScript reports the mistake only in the call itself, not in a variable
+    const options = { log: false, findBestError: true, dontThrowIfError: true }
+    const run = createTestVariants((_: { a: number }) => {
+      throw new Error('test error')
+    })({ a: [1] })
+
+    await expect(run(options)).rejects.toThrow('test error')
   })
 
   it('without findBestError: throws immediately on first error', async () => {

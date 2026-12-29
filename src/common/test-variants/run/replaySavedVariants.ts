@@ -1,8 +1,7 @@
 import { compareJsonLike, type Obj } from '@flemist/simple-utils'
 import type { TemplateVariant } from '../iterator/VariantsIterator'
-import type { RunLogger } from '../log/RunLogger'
 import type { ArgsWithSeed } from '../types'
-import type { RunContext } from './RunContext'
+import type { RunContext } from './createRunContext'
 import { throwWithLog } from './throwWithLog'
 import type { SavedVariant, SaveErrorVariantsStore } from './types'
 
@@ -14,15 +13,14 @@ import type { SavedVariant, SaveErrorVariantsStore } from './types'
 export async function replaySavedVariants<Args extends Obj>(
   runContext: RunContext<Args>,
   store: SaveErrorVariantsStore<Args>,
-  runLogger: RunLogger,
 ): Promise<void> {
   const savedVariants = await store.load()
-  const variants = findVariants(runContext, savedVariants, runLogger)
+  const variants = findVariants(runContext, savedVariants)
   if (variants.length === 0) {
     return
   }
 
-  runLogger.logReplayStart(variants.length, savedVariants.length)
+  runContext.runLogger.logReplayStart(variants.length, savedVariants.length)
   // The sort leaves variants with the same indexes, but with other seeds, in the order of the store, the newest one first
   variants.sort((a, b) => compareJsonLike(a.indexes, b.indexes))
   for (const { args } of variants) {
@@ -42,9 +40,8 @@ export async function replaySavedVariants<Args extends Obj>(
 function findVariants<Args extends Obj>(
   runContext: RunContext<Args>,
   savedVariants: readonly SavedVariant<Args>[],
-  runLogger: RunLogger,
 ): TemplateVariant<Args>[] {
-  const { options, variantsIterator } = runContext
+  const { options, variantsIterator, runLogger } = runContext
   if (options.replayOptions.extendTemplates) {
     variantsIterator.extendTemplates(savedVariants.map(o => o.args))
   }

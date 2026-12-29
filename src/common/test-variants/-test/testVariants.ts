@@ -56,6 +56,7 @@
  * Write all code, comments, and logs in English following all project text writing rules
  */
 
+// eslint-disable-next-line sonarjs/no-implicit-dependencies -- By the imports of package.json, #this is the entry of this library for Node.js or for browsers, not a package
 import { createTestVariants } from '#this'
 import { delay, type PromiseOrValue } from '@flemist/simple-utils'
 import { createTestVariantsWithStore } from '../createTestVariants'

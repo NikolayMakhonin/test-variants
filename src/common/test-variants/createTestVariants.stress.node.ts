@@ -2,10 +2,10 @@ import { describe, it } from 'vitest'
 import { runStressTest } from './-test/runStressTest'
 
 describe(
-  'test-variants > createTestVariants variants endless',
+  'createTestVariants: random runs behave as the README says',
   { timeout: 7 * 24 * 60 * 60 * 1000 },
   () => {
-    it('variants', async () => {
+    it('until someone stops them', async () => {
       await runStressTest({ useToFindBestError: true })
     })
   },
