@@ -1,19 +1,18 @@
-import { describe, it, beforeEach, afterEach, vi } from 'vitest'
-import * as assert from 'node:assert'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import {
   AbortControllerFast,
   type IAbortSignalFast,
 } from '@flemist/abort-controller-fast'
-import { ClockMock, clockReal, type Obj } from '@flemist/simple-utils'
+import { ClockMock, clockReal, delay, type Obj } from '@flemist/simple-utils'
+import { ClockStalled } from '../../common/test-variants/-test/helpers/ClockStalled'
 import {
   createTestVariants,
   type FindBestErrorOptions,
   type TestVariantsRunOptions,
 } from '../index'
 import { createSaveErrorVariantsStore } from './createSaveErrorVariantsStore'
-import { ClockStalled } from 'src/common/test-variants/-test/helpers/ClockStalled'
 
 const TEST_DIR = path.resolve(`-tmp/-test/saveErrorVariants/${process.pid}`)
 
@@ -39,16 +38,14 @@ async function loadSavedArgs(): Promise<Obj[]> {
   return savedVariants.map(o => o.args)
 }
 
-describe('test-variants > saveErrorVariants', () => {
-  beforeEach(async () => {
-    await cleanTestDir()
-  })
-
+describe('createTestVariants', () => {
+  beforeEach(cleanTestDir)
   afterEach(async () => {
+    vi.restoreAllMocks()
     await cleanTestDir()
   })
 
-  describe('integration with createTestVariants', () => {
+  describe('saveErrorVariants', () => {
     it('saves error-causing args to file', async () => {
       const testFunc = createTestVariants(({ a }: { a: number }) => {
         if (a === 2) {
@@ -56,15 +53,28 @@ describe('test-variants > saveErrorVariants', () => {
         }
       })
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [1, 2, 3] })({
-            saveErrorVariants: { dir: TEST_DIR },
-            log: false,
-          }),
-        /test error/,
-      )
-      assert.deepStrictEqual(await loadSavedArgs(), [{ a: 2 }])
+      await expect(
+        testFunc({ a: [1, 2, 3] })({
+          saveErrorVariants: { dir: TEST_DIR },
+          log: false,
+        }),
+      ).rejects.toThrow('test error')
+      expect(await loadSavedArgs()).toStrictEqual([{ a: 2 }])
+    })
+
+    it('false turns the option off', async () => {
+      const calls: number[] = []
+      const run = createTestVariants(({ a }: { a: number }) => {
+        calls.push(a)
+        if (a === 2) {
+          throw new Error('test error')
+        }
+      })({ a: [1, 2, 3] })
+
+      await expect(
+        run({ saveErrorVariants: false, log: false }),
+      ).rejects.toThrow('test error')
+      expect(calls).toStrictEqual([1, 2])
     })
 
     it('the default file name holds the date of clockInternal', async () => {
@@ -74,18 +84,16 @@ describe('test-variants > saveErrorVariants', () => {
         throw new Error('test error')
       })
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [1] })({
-            saveErrorVariants: { dir: TEST_DIR },
-            clockInternal,
-            log: false,
-          }),
-        /test error/,
-      )
+      await expect(
+        testFunc({ a: [1] })({
+          saveErrorVariants: { dir: TEST_DIR },
+          clockInternal,
+          log: false,
+        }),
+      ).rejects.toThrow('test error')
 
       const [file] = await fs.promises.readdir(TEST_DIR)
-      assert.match(file, /^2024-06-15_14-30-45_[a-z0-9]+\.json$/)
+      expect(file).toMatch(/^2024-06-15_14-30-45_[a-z0-9]+\.json$/u)
     })
 
     it('with parallel, saves error-causing args before the run ends', async () => {
@@ -98,20 +106,16 @@ describe('test-variants > saveErrorVariants', () => {
         }
       })
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [1, 2, 3] })({
-            saveErrorVariants: { dir: TEST_DIR },
-            log: false,
-            parallel: 2,
-          }),
-        /test error/,
-      )
+      await expect(
+        testFunc({ a: [1, 2, 3] })({
+          saveErrorVariants: { dir: TEST_DIR },
+          log: false,
+          parallel: 2,
+        }),
+      ).rejects.toThrow('test error')
       // Holds exclusively the calls that have ended by now
-      assert.strictEqual(rename.mock.settledResults.length, 1)
-      rename.mockRestore()
-
-      assert.deepStrictEqual(await loadSavedArgs(), [{ a: 2 }])
+      expect(rename.mock.settledResults).toHaveLength(1)
+      expect(await loadSavedArgs()).toStrictEqual([{ a: 2 }])
     })
 
     it('with parallel, saves only the first error, and no other test starts meanwhile', async () => {
@@ -121,20 +125,18 @@ describe('test-variants > saveErrorVariants', () => {
         await Promise.resolve()
       })
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [1, 2, 3, 4] })({
-            saveErrorVariants: { dir: TEST_DIR },
-            log: false,
-            parallel: 2,
-            onEnd: ({ args }) => {
-              throw new Error(`error of variant ${args.a}`)
-            },
-          }),
-        /error of variant 1/,
-      )
-      assert.deepStrictEqual(calls, [1, 2])
-      assert.deepStrictEqual(await loadSavedArgs(), [{ a: 1 }])
+      await expect(
+        testFunc({ a: [1, 2, 3, 4] })({
+          saveErrorVariants: { dir: TEST_DIR },
+          log: false,
+          parallel: 2,
+          onEnd: ({ args }) => {
+            throw new Error(`error of variant ${args.a}`)
+          },
+        }),
+      ).rejects.toThrow('error of variant 1')
+      expect(calls).toStrictEqual([1, 2])
+      expect(await loadSavedArgs()).toStrictEqual([{ a: 1 }])
     })
 
     it('throws the error of the save when error-causing args cannot be saved', async () => {
@@ -142,25 +144,23 @@ describe('test-variants > saveErrorVariants', () => {
         parallel: number,
         findBestError: null | FindBestErrorOptions,
       ): Promise<void> {
-        const testFunc = createTestVariants(async (_: { a: number }) => {
-          throw new Error('test error')
-        })
-
-        await assert.rejects(
-          async () =>
-            testFunc({ a: [1, 2, 3] })({
-              saveErrorVariants: {
-                dir: TEST_DIR,
-                argsToJson: () => {
-                  throw new Error('save error')
-                },
-              },
-              log: false,
-              parallel,
-              findBestError,
-            }),
-          /save error/,
+        const testFunc = createTestVariants((_: { a: number }) =>
+          Promise.reject(new Error('test error')),
         )
+
+        await expect(
+          testFunc({ a: [1, 2, 3] })({
+            saveErrorVariants: {
+              dir: TEST_DIR,
+              argsToJson: () => {
+                throw new Error('save error')
+              },
+            },
+            log: false,
+            parallel,
+            findBestError,
+          }),
+        ).rejects.toThrow('save error')
       }
 
       await test(1, null)
@@ -180,10 +180,10 @@ describe('test-variants > saveErrorVariants', () => {
         iterationModes: [{ mode: 'backward' }],
         log: false,
       })
-      assert.deepStrictEqual(result.bestError?.args, { a: undefined })
+      expect(result.bestError?.args).toStrictEqual({ a: undefined })
 
       // JSON leaves undefined out
-      assert.deepStrictEqual(await loadSavedArgs(), [{}])
+      expect(await loadSavedArgs()).toStrictEqual([{}])
     })
 
     it('does not save a variant that abortSignal interrupts', async () => {
@@ -196,16 +196,14 @@ describe('test-variants > saveErrorVariants', () => {
         },
       )
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [1, 2] })({
-            saveErrorVariants: { dir: TEST_DIR },
-            log: false,
-            abortSignal: abortController.signal,
-          }),
-        /aborted by user/,
-      )
-      assert.deepStrictEqual(await loadSavedArgs(), [])
+      await expect(
+        testFunc({ a: [1, 2] })({
+          saveErrorVariants: { dir: TEST_DIR },
+          log: false,
+          abortSignal: abortController.signal,
+        }),
+      ).rejects.toThrow('aborted by user')
+      expect(await loadSavedArgs()).toStrictEqual([])
     })
 
     it('replays saved variants before normal iteration', async () => {
@@ -230,8 +228,8 @@ describe('test-variants > saveErrorVariants', () => {
       })
 
       // Saved variant a=2 replayed first, then normal iteration runs a=1, a=2
-      assert.deepStrictEqual(replayedArgs, [2])
-      assert.deepStrictEqual(normalArgs, [1, 2])
+      expect(replayedArgs).toStrictEqual([2])
+      expect(normalArgs).toStrictEqual([1, 2])
     })
 
     it('replays saved variants from the smallest one, and equal variants from the newest one', async () => {
@@ -254,7 +252,7 @@ describe('test-variants > saveErrorVariants', () => {
         log: false,
       })
 
-      assert.deepStrictEqual(replayedSeeds, [2, 3, 1])
+      expect(replayedSeeds).toStrictEqual([2, 3, 1])
     })
 
     it('replays a saved variant with undefined, which JSON leaves out', async () => {
@@ -270,11 +268,11 @@ describe('test-variants > saveErrorVariants', () => {
         log: false,
       }
 
-      await assert.rejects(async () => run(options), /test error/)
-      assert.deepStrictEqual(calls, [1, undefined])
+      await expect(run(options)).rejects.toThrow('test error')
+      expect(calls).toStrictEqual([1, undefined])
 
-      await assert.rejects(async () => run(options), /test error/)
-      assert.deepStrictEqual(calls, [1, undefined, undefined])
+      await expect(run(options)).rejects.toThrow('test error')
+      expect(calls).toStrictEqual([1, undefined, undefined])
     })
 
     it('skips a saved variant without an arg of the templates, and gives equals no undefined', async () => {
@@ -297,7 +295,7 @@ describe('test-variants > saveErrorVariants', () => {
         log: false,
       })
 
-      assert.deepStrictEqual(calls, [[1, 2]])
+      expect(calls).toStrictEqual([[1, 2]])
     })
 
     it('finds an object of a saved variant in the templates only by jsonToArgs or equals, and tests that of the templates', async () => {
@@ -313,7 +311,7 @@ describe('test-variants > saveErrorVariants', () => {
       })({ a: values })
 
       await run({ saveErrorVariants: { dir: TEST_DIR }, log: false })
-      assert.deepStrictEqual(calls.splice(0), [1, 2])
+      expect(calls.splice(0)).toStrictEqual([1, 2])
 
       await run({
         saveErrorVariants: {
@@ -322,14 +320,14 @@ describe('test-variants > saveErrorVariants', () => {
         },
         log: false,
       })
-      assert.deepStrictEqual(calls.splice(0), [2, 1, 2])
+      expect(calls.splice(0)).toStrictEqual([2, 1, 2])
 
       await run({
         saveErrorVariants: { dir: TEST_DIR },
         findBestError: { equals: (x: ObjArg, y: ObjArg) => x.id === y.id },
         log: false,
       })
-      assert.deepStrictEqual(calls, [2, 1, 2])
+      expect(calls).toStrictEqual([2, 1, 2])
     })
 
     it('with extendTemplates, runs a saved value that the template lacks, and leaves the given array unchanged', async () => {
@@ -347,8 +345,8 @@ describe('test-variants > saveErrorVariants', () => {
       })
 
       // The replay runs a=3, then the iteration runs the extended template
-      assert.deepStrictEqual(calls, [3, 1, 2, 3])
-      assert.deepStrictEqual(templates, { a: [1, 2] })
+      expect(calls).toStrictEqual([3, 1, 2, 3])
+      expect(templates).toStrictEqual({ a: [1, 2] })
     })
 
     it('lets other events run between the replayed tests', async () => {
@@ -373,7 +371,7 @@ describe('test-variants > saveErrorVariants', () => {
         log: false,
       })
 
-      assert.deepStrictEqual(results, [false, true, true])
+      expect(results).toStrictEqual([false, true, true])
     })
 
     it('limitTime: runs all saved variants, and their time counts', async () => {
@@ -391,7 +389,7 @@ describe('test-variants > saveErrorVariants', () => {
         log: false,
       })
 
-      assert.deepStrictEqual(calls, [1, 2])
+      expect(calls).toStrictEqual([1, 2])
     })
 
     it('calls onModeChange after the replay, and counts the replayed variants in its tests', async () => {
@@ -414,13 +412,13 @@ describe('test-variants > saveErrorVariants', () => {
           events.push(`${tests}: a=${args.a}`)
         },
         onModeChange: async ({ mode, tests }) => {
-          await new Promise(r => setTimeout(r, 1))
+          await delay(1)
           events.push(`${tests}: ${mode.mode}`)
         },
         iterationModes: [{ mode: 'forward' }, { mode: 'backward' }],
       })
 
-      assert.deepStrictEqual(events, [
+      expect(events).toStrictEqual([
         '0: a=2',
         '1: forward',
         '[test-variants] mode[0]: forward',
@@ -436,10 +434,9 @@ describe('test-variants > saveErrorVariants', () => {
       await writeSavedVariants({ a: 2, seed: null })
 
       const messages: string[] = []
-      const testFunc = createTestVariants(async ({ a }: { a: number }) => ({
-        iterationsAsync: a * 10,
-        iterationsSync: a,
-      }))
+      const testFunc = createTestVariants(({ a }: { a: number }) =>
+        Promise.resolve({ iterationsAsync: a * 10, iterationsSync: a }),
+      )
 
       const result = await testFunc({ a: [1, 2] })({
         saveErrorVariants: { dir: TEST_DIR },
@@ -452,19 +449,19 @@ describe('test-variants > saveErrorVariants', () => {
         },
       })
 
-      assert.strictEqual(messages.length, 3)
-      assert.match(messages[1], /replay end, tests: 1 .* async: 20,/)
-      assert.match(messages[2], /end, tests: 3 .* async: 50,/) // 20 + 10 + 20
-      assert.strictEqual(result.iterations, 33) // 10 + 1 + 20 + 2
+      expect(messages).toHaveLength(3)
+      expect(messages[1]).toMatch(/replay end, tests: 1 .* async: 20,/u)
+      expect(messages[2]).toMatch(/end, tests: 3 .* async: 50,/u) // 20 + 10 + 20
+      expect(result.iterations).toBe(33) // 10 + 1 + 20 + 2
     })
 
     it('log: also the replay counts its time and memory from the start of the run, and the interval of progress begins again after it', async () => {
       await writeSavedVariants({ a: 1 }, { a: 2 }, { a: 3 })
 
       let megabytes = 50
-      const rss = vi
-        .spyOn(process.memoryUsage, 'rss')
-        .mockImplementation(() => megabytes * 2 ** 20)
+      vi.spyOn(process.memoryUsage, 'rss').mockImplementation(
+        () => megabytes * 2 ** 20,
+      )
       const clockInternal = new ClockMock()
       const messages: string[] = []
       await createTestVariants((_: { a: number }) => {
@@ -488,9 +485,8 @@ describe('test-variants > saveErrorVariants', () => {
         },
         clockInternal,
       })
-      rss.mockRestore()
 
-      assert.deepStrictEqual(messages, [
+      expect(messages).toStrictEqual([
         '[test-variants] replay, files: 3/3, memory: 53MB',
         '[test-variants] replay, tests: 2 (11s), maxTime: 3.0s, async: 0, memory: 54MB (+1.0MB)',
         '[test-variants] replay end, tests: 3 (15s), maxTime: 3.0s, async: 0, memory: 56MB (+6.0MB)',
@@ -516,11 +512,11 @@ describe('test-variants > saveErrorVariants', () => {
       }
 
       await run(options)
-      assert.deepStrictEqual(messages, [])
+      expect(messages).toStrictEqual([])
 
       await writeSavedVariants({ a: 5 })
       await run(options)
-      assert.deepStrictEqual(messages, [
+      expect(messages).toStrictEqual([
         `[test-variants] replay skipped, args not in template; file: ${path.join(TEST_DIR, '2024-01-01_10-00-00.json')}`,
       ])
     })
@@ -539,25 +535,23 @@ describe('test-variants > saveErrorVariants', () => {
           return [1]
         },
       })
-      await assert.rejects(
-        async () =>
-          run({
-            saveErrorVariants: { dir: TEST_DIR, extendTemplates: true },
-            log: {
-              func: (type, message) => {
-                if (type === 'error') {
-                  messages.push(message)
-                }
-              },
-              format: value =>
-                value instanceof Error ? value.message : JSON.stringify(value),
+      await expect(
+        run({
+          saveErrorVariants: { dir: TEST_DIR, extendTemplates: true },
+          log: {
+            func: (type, message) => {
+              if (type === 'error') {
+                messages.push(message)
+              }
             },
-          }),
-        /error of b/,
-      )
+            format: value =>
+              value instanceof Error ? value.message : JSON.stringify(value),
+          },
+        }),
+      ).rejects.toThrow('error of b')
 
       const filePath = path.join(TEST_DIR, '2024-01-01_10-00-00.json')
-      assert.deepStrictEqual(messages, [
+      expect(messages).toStrictEqual([
         `[test-variants] cannot find the variant of the file ${filePath} in the templates, args: {"a":3,"b":1}\nerror of b`,
       ])
     })
@@ -583,7 +577,7 @@ describe('test-variants > saveErrorVariants', () => {
       })
 
       // The progress message is that of the run after the replay
-      assert.deepStrictEqual(types, [
+      expect(types).toStrictEqual([
         'start',
         'modeChange',
         'progress',
@@ -602,21 +596,19 @@ describe('test-variants > saveErrorVariants', () => {
         }
       })
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [1, 2, 3, 4] })({
-            saveErrorVariants: {
-              dir: TEST_DIR,
-              attemptsPerVariant: 2,
-              useToFindBestError: true,
-            },
-            findBestError: true,
-            log: false,
-          }),
-        /error of variant 3/,
-      )
+      await expect(
+        testFunc({ a: [1, 2, 3, 4] })({
+          saveErrorVariants: {
+            dir: TEST_DIR,
+            attemptsPerVariant: 2,
+            useToFindBestError: true,
+          },
+          findBestError: true,
+          log: false,
+        }),
+      ).rejects.toThrow('error of variant 3')
       // The saved variant a=4 comes after a=3, so its error could not be better
-      assert.deepStrictEqual(calls, [1, 1, 3, 1, 2])
+      expect(calls).toStrictEqual([1, 1, 3, 1, 2])
     })
 
     it('gives the best error that the replay finds the same tests as onError', async () => {
@@ -638,8 +630,8 @@ describe('test-variants > saveErrorVariants', () => {
         },
       })
 
-      assert.deepStrictEqual(errorTests, [1])
-      assert.strictEqual(result.bestError?.tests, 1)
+      expect(errorTests).toStrictEqual([1])
+      expect(result.bestError?.tests).toBe(1)
     })
 
     it('parallel.sequentialOnError: the variants run one at a time also after an error of a saved variant', async () => {
@@ -648,7 +640,8 @@ describe('test-variants > saveErrorVariants', () => {
       let runningCount = 0
       const counts: number[] = []
       const testFunc = createTestVariants(async ({ a }: { a: number }) => {
-        counts.push(++runningCount)
+        runningCount++
+        counts.push(runningCount)
         await Promise.resolve()
         runningCount--
         if (a === 4) {
@@ -662,8 +655,8 @@ describe('test-variants > saveErrorVariants', () => {
         parallel: { count: 3, sequentialOnError: true },
         log: false,
       })
-      assert.deepStrictEqual(counts, [1, 1, 1, 1])
-      assert.deepStrictEqual(result.bestError?.args, { a: 4 })
+      expect(counts).toStrictEqual([1, 1, 1, 1])
+      expect(result.bestError?.args).toStrictEqual({ a: 4 })
     })
 
     it('does not save again the best error that the replay finds, when a later error cannot replace it', async () => {
@@ -683,8 +676,8 @@ describe('test-variants > saveErrorVariants', () => {
         log: false,
       })
 
-      assert.deepStrictEqual(result.bestError?.args, { a: 2, b: 0 })
-      assert.deepStrictEqual(await fs.promises.readdir(TEST_DIR), [
+      expect(result.bestError?.args).toStrictEqual({ a: 2, b: 0 })
+      expect(await fs.promises.readdir(TEST_DIR)).toStrictEqual([
         '2024-01-01_10-00-00.json',
       ])
     })
@@ -699,20 +692,18 @@ describe('test-variants > saveErrorVariants', () => {
       })({ a: [1, 2] })
 
       for (const findBestError of [null, { dontThrowIfError: true }]) {
-        await assert.rejects(
-          async () =>
-            run({
-              saveErrorVariants: {
-                dir: TEST_DIR,
-                useToFindBestError: !findBestError,
-              },
-              findBestError,
-              log: false,
-            }),
-          /error of variant 2/,
-        )
+        await expect(
+          run({
+            saveErrorVariants: {
+              dir: TEST_DIR,
+              useToFindBestError: !findBestError,
+            },
+            findBestError,
+            log: false,
+          }),
+        ).rejects.toThrow('error of variant 2')
         // If the run went on, it would test the variant a=1 too, whose error would be better
-        assert.deepStrictEqual(calls.splice(0), [2])
+        expect(calls.splice(0)).toStrictEqual([2])
       }
     })
 
@@ -725,19 +716,17 @@ describe('test-variants > saveErrorVariants', () => {
         }
       })
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [2, 3] })({
-            saveErrorVariants: { dir: TEST_DIR, extendTemplates: true },
-            log: false,
-          }),
-        /replay error/,
-      )
+      await expect(
+        testFunc({ a: [2, 3] })({
+          saveErrorVariants: { dir: TEST_DIR, extendTemplates: true },
+          log: false,
+        }),
+      ).rejects.toThrow('replay error')
 
       // Should still have only the original file, no new file created
       const files = await fs.promises.readdir(TEST_DIR)
-      assert.strictEqual(files.length, 1)
-      assert.strictEqual(files[0], '2024-01-01_10-00-00.json')
+      expect(files).toHaveLength(1)
+      expect(files[0]).toBe('2024-01-01_10-00-00.json')
     })
 
     it('throws on replay failure also when the variant passes in its repeat in debug mode', async () => {
@@ -753,16 +742,14 @@ describe('test-variants > saveErrorVariants', () => {
         }
       })
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [1, 2] })({
-            saveErrorVariants: { dir: TEST_DIR },
-            log: false,
-            clockInternal: clock,
-          }),
-        /replay error/,
-      )
-      assert.strictEqual(callCount, 2)
+      await expect(
+        testFunc({ a: [1, 2] })({
+          saveErrorVariants: { dir: TEST_DIR },
+          log: false,
+          clockInternal: clock,
+        }),
+      ).rejects.toThrow('replay error')
+      expect(callCount).toBe(2)
     })
 
     it('stops the replay when abortSignal aborts, also if the running test fails then', async () => {
@@ -776,16 +763,14 @@ describe('test-variants > saveErrorVariants', () => {
         throw new Error('test error')
       })
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [1, 2] })({
-            saveErrorVariants: { dir: TEST_DIR },
-            log: false,
-            abortSignal: abortController.signal,
-          }),
-        /aborted by user/,
-      )
-      assert.deepStrictEqual(replayedArgs, [1])
+      await expect(
+        testFunc({ a: [1, 2] })({
+          saveErrorVariants: { dir: TEST_DIR },
+          log: false,
+          abortSignal: abortController.signal,
+        }),
+      ).rejects.toThrow('aborted by user')
+      expect(replayedArgs).toStrictEqual([1])
     })
 
     it('when abortSignal aborts in the last replayed variant, the run does not begin: no onModeChange, and no further message', async () => {
@@ -798,25 +783,23 @@ describe('test-variants > saveErrorVariants', () => {
         abortController.abort(new Error('aborted by user'))
       })
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [1, 2] })({
-            saveErrorVariants: { dir: TEST_DIR },
-            log: {
-              func: (_type, message) => {
-                messages.push(message)
-              },
+      await expect(
+        testFunc({ a: [1, 2] })({
+          saveErrorVariants: { dir: TEST_DIR },
+          log: {
+            func: (_type, message) => {
+              messages.push(message)
             },
-            abortSignal: abortController.signal,
-            onModeChange: () => {
-              modeChangeCount++
-            },
-          }),
-        /aborted by user/,
-      )
-      assert.strictEqual(modeChangeCount, 0)
-      assert.strictEqual(messages.length, 1)
-      assert.match(messages[0], /replay, files: 1\/1/)
+          },
+          abortSignal: abortController.signal,
+          onModeChange: () => {
+            modeChangeCount++
+          },
+        }),
+      ).rejects.toThrow('aborted by user')
+      expect(modeChangeCount).toBe(0)
+      expect(messages).toHaveLength(1)
+      expect(messages[0]).toMatch(/replay, files: 1\/1/u)
     })
 
     it('aborts the signal of the tests on replay failure', async () => {
@@ -828,15 +811,13 @@ describe('test-variants > saveErrorVariants', () => {
         throw new Error('replay error')
       })
 
-      await assert.rejects(
-        async () =>
-          testFunc({ a: [1, 2] })({
-            saveErrorVariants: { dir: TEST_DIR },
-            log: false,
-          }),
-        /replay error/,
-      )
-      assert.strictEqual(abortSignal.aborted, true)
+      await expect(
+        testFunc({ a: [1, 2] })({
+          saveErrorVariants: { dir: TEST_DIR },
+          log: false,
+        }),
+      ).rejects.toThrow('replay error')
+      expect(abortSignal.aborted).toBe(true)
     })
 
     it('retries replay variants multiple times', async () => {
@@ -860,7 +841,7 @@ describe('test-variants > saveErrorVariants', () => {
       })
 
       // 3 replay attempts + 1 normal iteration = 4
-      assert.strictEqual(replayCount, 4)
+      expect(replayCount).toBe(4)
     })
   })
 })

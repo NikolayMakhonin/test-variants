@@ -12,7 +12,7 @@ import type {
 
 type Args = { a: number }
 
-// The tests of readme.comprehensive.test.ts check everything else by whole runs
+// The tests of createTestVariants.test.ts check everything else by whole runs
 describe('createTestRun', () => {
   function create(
     test: TestVariantsTest<Args>,
