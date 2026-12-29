@@ -23,7 +23,7 @@ export type TestVariantsTestOptions = {
   /**
    * Aborts when the test should stop: if it takes longer than its timeout, if the abortSignal of the run aborts, or if
    * an error of a parallel test ends the run. It also aborts at the end of the run, so that everything that a test has
-   * left running can stop
+   * left running can stop. Until then, a subscription that the test does not end stays in memory
    */
   abortSignal: IAbortSignalFast
   /** The option `clock` of the run. A test that takes dates, times, and timers from it can run with a mocked time */

@@ -32,7 +32,10 @@ function generateLimitArgOnError(
     : generateOptional(rnd, limitArgOnError, false)
 }
 
-/** Generates a function that limits some of the args. It throws when it gets anything else than the README promises */
+/**
+ * Generates a function that limits some of the args. It throws when it gets anything else than LimitArgOnErrorOptions
+ * promises
+ */
 function generateLimitArgOnErrorFunc(
   rnd: Random,
   template: Template,

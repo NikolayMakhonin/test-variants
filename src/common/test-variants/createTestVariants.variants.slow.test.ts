@@ -4,7 +4,7 @@ import { runStressTest } from './-test/runStressTest'
 
 // The same test as in createTestVariants.stress.node.ts, but with a time limit. That file runs it until someone stops it
 describe(
-  'createTestVariants: random runs behave as the README says',
+  'createTestVariants: random runs behave as TestVariantsRunOptions describes',
   { timeout: 7 * 60 * 60 * 1000 },
   () => {
     // Don't change these limits

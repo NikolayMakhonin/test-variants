@@ -21,7 +21,7 @@ import type { RunOptions, SavedVariantIndexed, TestArgs } from './types'
 // most 3 modes, it makes at least one of them, so the tests and the turns of the modes are about 4000 steps
 const STEPS_MAX = 5000
 
-/** The modes of a run whose options name none, by the README */
+/** The modes of a run that sets no iterationModes, by the comment of this option */
 const MODES_DEFAULT: readonly ModeConfig[] = [{ mode: 'forward' }]
 
 export type RunModelOptions = {
@@ -59,9 +59,9 @@ type Step =
     }
 
 /**
- * A simple model of a run. It finds the steps of the run by the rules of the README, from the list of all variants. It
- * throws when the run takes another step: begins a mode too early or too late, gives a test other args, or ends at
- * another moment.
+ * A simple model of a run. It finds the steps of the run by the comments of TestVariantsRunOptions, from the list of
+ * all variants. It throws when the run takes another step: begins a mode too early or too late, gives a test other
+ * args, or ends at another moment.
  * A run begins with the replay, the tests of its saved variants, one at a time also in a parallel run. After the replay, the
  * model knows the steps of a parallel run only until the first error that limits the run. Then it checks the order of the
  * modes, the limits, and that each test gets a variant that the errors allow

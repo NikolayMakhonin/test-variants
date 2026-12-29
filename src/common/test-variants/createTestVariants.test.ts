@@ -23,7 +23,7 @@ import type {
   TestVariantsRunOptions,
 } from './types'
 
-// Checks what the README promises, by whole runs. The parts of a run have tests of their own, such as
+// Checks what the comments of types.ts promise, by whole runs. The parts of a run have tests of their own, such as
 // VariantsIterator.test.ts
 describe('createTestVariants', () => {
   afterEach(() => {
