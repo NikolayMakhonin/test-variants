@@ -17,9 +17,9 @@ import { isVariantBetter } from './helpers/isVariantBetter'
 import { isLogEnabled, log } from './helpers/log'
 import type { RunOptions, SavedVariantIndexed, TestArgs } from './types'
 
-// More steps than any right run takes. The generators limit a run to 1000 tests after its replay. In each round of its at
-// most 3 modes, it makes at least one of them, so the tests and the turns of the modes are about 4000 steps
-const STEPS_MAX = 5000
+// More steps than any right run takes. The generators limit a run to 600 tests after its replay. In each round of its at
+// most 3 modes, it makes at least one of them, so the tests and the turns of the modes are about 2400 steps
+const STEPS_MAX = 3000
 
 /** The modes of a run that sets no iterationModes, by the comment of this option */
 const MODES_DEFAULT: readonly ModeConfig[] = [{ mode: 'forward' }]
@@ -30,7 +30,7 @@ export type RunModelOptions = {
   /** What the store of the run holds, the newest variant first */
   savedVariants: readonly SavedVariantIndexed[]
   runOptions: RunOptions
-  /** Whether the async tests take time */
+  /** Whether the async tests or the async callbacks around them take time */
   withDelay: boolean
   /** The clock of the run and of its tests */
   clock: ClockMock
@@ -92,14 +92,25 @@ export class RunModel {
   #bestErrorIndexes: readonly number[] = []
   /** Whether an abort from outside or an error of onModeChange has ended the run */
   #isAborted = false
-  /** When an abort, an error of onModeChange, or the error of a variant has ended the run */
+  /**
+   * When an abort, an error of onModeChange, or the error of a variant has ended the run. After this moment, no test begins,
+   * but the callbacks of a failed test still come
+   */
   #timeInterrupted: number | null = null
+  /** Since when the run can have aborted the signals of its tests, and after which moment it must have done so */
+  #timeAbortMin = Infinity
+  #timeAbortMax = Infinity
+  /**
+   * The failed tests whose callbacks still last, and one of which ends the run. This is the test that has failed first. If
+   * several have failed in the same moment, it can be any of them
+   */
+  readonly #firstFailedTests = new Set<number>()
   /** Counts the steps also where the model does not know them, to find a run that never ends */
   #stepsCount = 0
   /**
-   * When a test of a parallel run has failed last with an error that limits the run. The run handles the error a little
-   * later, but before the clock moves. Other tests can end and begin until then in an unknown order, so after the first
-   * such error the model knows no steps
+   * When a test of a parallel run has failed last with an error that limits the run. In the same moment, other tests can end
+   * and begin in an unknown order, so after the first such error the model knows no steps. Later, no test begins until the
+   * callbacks of the failed one have ended, and then the error limits the run
    */
   #timeParallelError: number | null = null
 
@@ -212,8 +223,8 @@ export class RunModel {
     return variantIndex
   }
 
-  /** Call when a test of the variant or a callback around it fails, before it throws */
-  onVariantError(variantIndex: number): void {
+  /** Call when a test of the variant or a callback around it fails, before it throws. `tests` is the index of the test */
+  onVariantError(variantIndex: number, tests: number): void {
     const { variants, runOptions } = this.#options
     const { findBestError } = runOptions
     if (
@@ -240,13 +251,51 @@ export class RunModel {
     }
     if (this.doesErrorEndRun) {
       this.#timeInterrupted ??= time
+      if (time === this.#timeInterrupted) {
+        this.#firstFailedTests.add(tests)
+      }
     }
   }
 
-  /** Call before an abort from outside or an error of onModeChange. After it, no mode and no test should begin */
+  /** Call before an abort from outside. After it, no mode and no test should begin */
   onAbort(): void {
     this.#isAborted = true
     this.#timeInterrupted ??= this.#options.clock.time.value()
+    // This abort reaches the signals of the tests at once
+    this.#timeAbortMin = -Infinity
+    this.#timeAbortMax = -Infinity
+  }
+
+  /** Call before onModeChange throws an error that ends the run. After it, no mode and no test should begin */
+  onModeChangeError(): void {
+    const time = this.#options.clock.time.value()
+    this.#isAborted = true
+    this.#timeInterrupted ??= time
+    this.#timeAbortMin = Math.min(this.#timeAbortMin, time)
+    this.#timeAbortMax = Math.min(this.#timeAbortMax, time)
+  }
+
+  /** Call at the end of the last callback of a failed test, or when a callback throws the error of its variant */
+  onVariantErrorEnd(tests: number): void {
+    if (!this.#firstFailedTests.delete(tests)) {
+      return
+    }
+    const time = this.#options.clock.time.value()
+    this.#timeAbortMin = Math.min(this.#timeAbortMin, time)
+    if (this.#firstFailedTests.size === 0) {
+      this.#timeAbortMax = Math.min(this.#timeAbortMax, time)
+    }
+  }
+
+  /**
+   * Whether the run has aborted the signals of its tests, or null if this is unknown. After an error, the run aborts them a
+   * little later, but before the clock moves
+   */
+  get hasAborted(): boolean | null {
+    if (this.#options.clock.time.value() > this.#timeAbortMax) {
+      return true
+    }
+    return this.#timeAbortMin === Infinity ? false : null
   }
 
   /** When an abort or an error has ended the run, or null */

@@ -51,6 +51,8 @@ export type StressTestArgs = {
   withOnEnd: boolean | null
   /** Whether the callbacks of a run return promises. With null, some of them do */
   asyncCallbacks: boolean | null
+  /** Whether these callbacks take time. With null, those of some runs do */
+  lastingCallbacks: boolean | null
   /** Whether callbacks of a run throw. With null, those of some runs do */
   withCallbackErrors: boolean | null
   findBestError: boolean | null

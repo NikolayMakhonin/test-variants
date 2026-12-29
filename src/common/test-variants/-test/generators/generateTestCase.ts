@@ -13,6 +13,7 @@ import type {
   TestStep,
 } from '../types'
 import { type AbortMoment, generateAbortMoment } from './generateAbortMoment'
+import { generateCallbackDurations } from './generateCallbackDurations'
 import {
   type CallbackTypes,
   generateCallbackTypes,
@@ -62,6 +63,8 @@ export type TestCase = {
   /** Which call of onModeChange throws, by its index, or null when none does */
   modeChangeErrorIndex: number | null
   callbackTypes: CallbackTypes
+  /** How long the calls of async callbacks last, in the same way as testDurations. With 0, a call ends in a microtask */
+  callbackDurations: readonly number[]
   runOptions: RunOptions
   logOptions: LogOptions
 }
@@ -94,7 +97,7 @@ export function generateTestCase(options: StressTestArgs): TestCase {
     isAbortable:
       runOptions.timeout != null ||
       generateBoolean(rnd, options.abortableTests),
-    abortMoment: generateAbortMoment(rnd, options),
+    abortMoment: generateAbortMoment(rnd, options, callbackTypes),
     template,
     savedVariants: savedVariants.map(o => ({
       ...o,
@@ -117,6 +120,7 @@ export function generateTestCase(options: StressTestArgs): TestCase {
     errorSteps: generateErrorSteps(rnd, options, callbackTypes),
     modeChangeErrorIndex: generateModeChangeErrorIndex(rnd, options),
     callbackTypes,
+    callbackDurations: generateCallbackDurations(rnd, options),
     runOptions,
     // When a run fails, the test repeats it with the whole log. Only progress and replay stay the same, because the timer of
     // the progress messages changes the course of the run: while the run waits for other events, the clock moves on to this

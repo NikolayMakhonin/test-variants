@@ -1,4 +1,4 @@
-import { formatAny, TimeoutError } from '@flemist/simple-utils'
+import { type ClockMock, formatAny, TimeoutError } from '@flemist/simple-utils'
 import type { TestEndEvent } from '../../types'
 import type { TestCase } from '../generators/generateTestCase'
 import { getParallelLimit } from '../helpers/getParallelLimit'
@@ -27,10 +27,20 @@ export class CallbacksInvariant {
   /** The count of the tests that have steps left */
   #activeCount = 0
   #isModeChanging = false
-  #hasError = false
+  /** The reasons with which the run can have aborted the signals of its tests by now */
+  readonly #abortReasons = new Set<unknown>()
+  /** When each failed test that has steps left has failed */
+  readonly #failureTimes = new Map<TestRecord, number>()
+  readonly #clock: ClockMock
 
-  constructor(testCase: TestCase) {
+  constructor(testCase: TestCase, clock: ClockMock) {
     this.#testCase = testCase
+    this.#clock = clock
+  }
+
+  /** The count of the tests that have begun and have steps left */
+  get activeCount(): number {
+    return this.#activeCount
   }
 
   /** Call when a step of a test begins, with the event that the callback gets */
@@ -40,6 +50,9 @@ export class CallbacksInvariant {
       this.#addRecord(event)
     }
     const record = this.#records.get(tests)
+    if (record && step === 'onEnd') {
+      this.#skipTestAfterAbort(record, event)
+    }
     // When a test has ended too late, the library makes the TimeoutError itself, so the record holds only one with the same
     // message. It takes over the error of the library here, because isShallowEqual compares the errors by identity
     if (record && isSameTimeout(record.event.error, event.error)) {
@@ -79,21 +92,34 @@ export class CallbacksInvariant {
       record.event = event
       if ('error' in event && !isRunAborted) {
         record.steps.push('onError')
+        this.#failureTimes.set(record, this.#clock.time.value())
       }
-    }
-    if (step === 'onError') {
-      this.#hasError = true
     }
     if (record.steps.length === 0) {
       this.#activeCount--
+      this.#failureTimes.delete(record)
     }
   }
 
-  /** Call before the end of a callback of a test that throws. The test should get no other callback then */
-  onCallbackError(tests: number): void {
-    // The first step is the callback itself
-    this.#records.get(tests)?.steps.splice(1)
-    this.#hasError = true
+  /**
+   * Call before the end of a callback of a test that throws. The test should get no other callback then. But if the run has
+   * aborted before, the error of onEnd is only logged, and onError still gets that of the test. hasRunAborted is null if
+   * this is unknown
+   */
+  onCallbackError(
+    name: Exclude<TestStep, 'test'>,
+    tests: number,
+    hasRunAborted: boolean | null,
+  ): void {
+    if (name !== 'onEnd' || hasRunAborted === false) {
+      // The first step is the callback itself
+      this.#records.get(tests)?.steps.splice(1)
+    }
+  }
+
+  /** Call when an abort from outside or an error ends the run, with the reason that the signals of the tests should get */
+  onAbort(reason: unknown): void {
+    this.#abortReasons.add(reason)
   }
 
   /** Call when onModeChange begins */
@@ -101,7 +127,8 @@ export class CallbacksInvariant {
     // Only a parallel run goes on to the next mode while tests of the last one still run
     if (
       this.#isModeChanging ||
-      (this.#parallelLimit === 1 && this.#activeCount > 0)
+      (this.#parallelLimit === 1 && this.#activeCount > 0) ||
+      this.#isFailedTestRunning()
     ) {
       throw new Error(
         `[test][CallbacksInvariant] onModeChange begins ${this.#describeActive()}`,
@@ -116,18 +143,19 @@ export class CallbacksInvariant {
     this.#isModeChanging = false
   }
 
-  /** Call after the end of the run. isAborted says whether an abort from outside or an error of onModeChange has ended it */
-  onRunEnd(isAborted: boolean): void {
-    // Such an end, and without findBestError the first error of a variant, makes a parallel run drop the errors of its other
-    // tests, also of those that have failed at the same moment
-    const canDropErrors =
-      this.#parallelLimit > 1 &&
-      (isAborted ||
-        (this.#hasError && !this.#testCase.runOptions.findBestError))
+  /** Call after the end of the run */
+  onRunEnd(): void {
+    const hasAborted = this.#abortReasons.size > 0
     this.#records.forEach(record => {
+      const { steps, isStepRunning } = record
+      // An abort drops the last step of a test if this is the test itself, which was still waiting for its onStart, or in a
+      // parallel run onError, because the error of a test that fails in the moment of the abort can come after it
+      const canBeDropped =
+        steps[0] === 'test' ||
+        (steps[0] === 'onError' && this.#parallelLimit > 1)
       const isDropped =
-        canDropErrors && record.steps[0] === 'onError' && !record.isStepRunning
-      if (record.steps.length > 0 && !isDropped) {
+        hasAborted && canBeDropped && steps.length === 1 && !isStepRunning
+      if (steps.length > 0 && !isDropped) {
         throw new Error(
           `[test][CallbacksInvariant] the run ends before the last steps of the test ${formatAny(record)}`,
         )
@@ -141,7 +169,11 @@ export class CallbacksInvariant {
   }
 
   #addRecord({ args, tests }: TestEndEvent<TestArgs>): void {
-    if (this.#isModeChanging || this.#activeCount >= this.#parallelLimit) {
+    if (
+      this.#isModeChanging ||
+      this.#activeCount >= this.#parallelLimit ||
+      this.#isFailedTestRunning()
+    ) {
       throw new Error(
         `[test][CallbacksInvariant] the test ${tests} begins ${this.#describeActive()}`,
       )
@@ -162,10 +194,33 @@ export class CallbacksInvariant {
     })
   }
 
+  /**
+   * If the run is aborted while onStart lasts, the test does not start, and onEnd gets the reason of the abort. Call this
+   * when onEnd begins. If its error is such a reason, a test that has not started is no step of the record any more
+   */
+  #skipTestAfterAbort(
+    record: TestRecord,
+    { error }: TestEndEvent<TestArgs>,
+  ): void {
+    if (record.steps[0] === 'test' && this.#abortReasons.has(error)) {
+      record.steps.shift()
+      record.event = { ...record.event, error: error as unknown }
+    }
+  }
+
+  /**
+   * Whether a test has failed before this moment and still has steps left. The run should then begin no other test, because
+   * its error ends the run or excludes variants. In the moment of the failure, the run may not know of it yet
+   */
+  #isFailedTestRunning(): boolean {
+    const time = this.#clock.time.value()
+    return [...this.#failureTimes.values()].some(o => o < time)
+  }
+
   #describeActive(): string {
     return this.#isModeChanging
       ? 'before onModeChange has ended'
-      : `while ${this.#activeCount} tests have steps left; expected at most ${this.#parallelLimit} tests at the same time`
+      : `while ${this.#activeCount} tests have steps left, and ${this.#failureTimes.size} of them have failed; expected at most ${this.#parallelLimit} tests at the same time, and none after a failure`
   }
 }
 

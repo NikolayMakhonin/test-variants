@@ -4,9 +4,9 @@ import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
 
 /**
- * Handles the error of a test or of its callbacks. The first error ends the run, and is thrown. With findBestError, the
- * run goes on instead, but only with variants that can give a better error. If the run has a store, it saves the args of
- * the error that ends the run, or of a new best error
+ * Handles the error of a test or of its callbacks. That of the test that has failed first ends the run, and is thrown. With
+ * findBestError, the run goes on instead, but only with variants that can give a better error. If the run has a store, it
+ * saves the args of the error that ends the run, or of a new best error
  */
 export function handleTestError<Args extends Obj>(
   runContext: RunContext<Args>,
@@ -22,8 +22,9 @@ export function handleTestError<Args extends Obj>(
     runLogger,
     store,
   } = runContext
-  const isFirstError = !state.hasError
-  state.hasError = true
+  // The state has the index already if the test itself has failed, but not if onStart has, or onEnd after a test that has passed
+  state.firstFailedTestIndex ??= tests
+  state.failedTests.delete(tests)
 
   if (options.findBestError) {
     const isBestError = variantsIterator.addError({ error, args, tests })
@@ -33,8 +34,8 @@ export function handleTestError<Args extends Obj>(
     return isBestError ? store?.save(args) : undefined
   }
 
-  // Another error has already ended the run
-  if (!isFirstError) {
+  // The run ends with the error of the test that has failed first, even if the callbacks of this test have ended sooner
+  if (state.firstFailedTestIndex !== tests) {
     return undefined
   }
   // Before the save, so that no other variant starts while it lasts

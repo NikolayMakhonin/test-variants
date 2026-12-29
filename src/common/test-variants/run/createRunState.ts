@@ -13,10 +13,13 @@ export type RunState = {
   timeLastTest: number
   /** How many milliseconds the longest test has taken */
   maxTestDuration: number
-  /** Whether a variant has failed, also in the replay */
-  hasError: boolean
-  /** How many variants repeat now, because the user steps through them in the debugger */
-  variantsInDebugger: number
+  /** The index of the test that has failed first, also in the replay, or null. The callbacks onStart and onEnd can fail it too */
+  firstFailedTestIndex: number | null
+  /**
+   * The indexes of the failed tests whose errors the run has not handled yet, because their callbacks last, or because the
+   * user debugs their variants
+   */
+  failedTests: Set<number>
 }
 
 export function createRunState(): RunState {
@@ -26,7 +29,7 @@ export function createRunState(): RunState {
     iterationsAsync: 0,
     timeLastTest: 0,
     maxTestDuration: 0,
-    hasError: false,
-    variantsInDebugger: 0,
+    firstFailedTestIndex: null,
+    failedTests: new Set(),
   }
 }

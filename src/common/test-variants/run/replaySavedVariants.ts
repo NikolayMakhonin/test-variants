@@ -103,7 +103,8 @@ async function testSavedVariant<Args extends Obj>(
       if (!options.findBestError || !useToFindBestError) {
         throw error
       }
-      state.hasError = true
+      state.firstFailedTestIndex ??= tests
+      state.failedTests.delete(tests)
       variantsIterator.addError({ error, args, tests })
       return false
     }

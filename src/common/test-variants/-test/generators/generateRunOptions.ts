@@ -28,7 +28,7 @@ const LIMIT_RANDOM_MODE_DEFAULT = 10
  * The option limitTests of a run that could make more tests without it. A few runs in a million would make tens of
  * thousands, which takes many minutes in WebKit
  */
-const TESTS_MAX = 1000
+const TESTS_MAX = 600
 
 /**
  * Generates the options of a run, except its log, its callbacks, its abortSignal, and its clocks. Takes those that decide

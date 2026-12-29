@@ -5,6 +5,6 @@ describe('VariantCursor', () => {
   it('size', async () => {
     expect(
       await calcMinifiedSize([new URL('./VariantCursor.ts', import.meta.url)]),
-    ).toBeLessThanOrEqual(2311)
+    ).toBeLessThanOrEqual(2323)
   })
 })

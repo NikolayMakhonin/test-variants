@@ -8,6 +8,6 @@ describe('callWithErrorLog', () => {
         new URL('./callWithErrorLog.ts', import.meta.url),
         new URL('./abortWithErrorLog.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(406)
+    ).toBeLessThanOrEqual(412)
   })
 })

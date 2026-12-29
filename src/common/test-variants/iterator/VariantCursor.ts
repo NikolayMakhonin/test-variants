@@ -20,10 +20,7 @@ export type VariantCursorOptions<Args extends Obj> = {
  * The variants have the order of the mode `forward`. At first, the cursor stands at no variant
  */
 export class VariantCursor<Args extends Obj> {
-  /**
-   * The args of the variant. Without a variant, each of them is undefined. Each move changes this object, so copy it to
-   * keep the args
-   */
+  /** The args of the variant. Without one, each is undefined. A move changes this object, so copy it to keep them */
   readonly args: Args
   readonly #options: VariantCursorOptions<Args>
   readonly #argNames: readonly ArgName<Args>[]
@@ -31,6 +28,8 @@ export class VariantCursor<Args extends Obj> {
   readonly #argValues: (readonly ArgValue<Args>[])[] = []
   /** The indexes of the values of the args. In the middle of a move, only the first args have a value */
   readonly #indexes: number[] = []
+  /** Whether the cursor stands at a variant. If the templates have no args, #indexes is empty at their one variant too */
+  #isAtVariant = false
   /** The indexes of the failed variant that limits the moves */
   #limitIndexes: readonly number[] | null = null
   /** The index of the first arg whose value a new limit excludes, or -1 */
@@ -66,7 +65,7 @@ export class VariantCursor<Args extends Obj> {
   /** Whether the cursor stands at a variant that the limit allows */
   isAllowed(): boolean {
     return (
-      this.#indexes.length > 0 &&
+      this.#isAtVariant &&
       this.#excludedArgIndex < 0 &&
       !this.#isExcludedAsFailed()
     )
@@ -91,7 +90,8 @@ export class VariantCursor<Args extends Obj> {
    */
   moveToRandom(): boolean {
     this.#cut(0)
-    return this.#argNames.length > 0 && this.#fillRandomly()
+    this.#isAtVariant = this.#fillRandomly()
+    return this.#isAtVariant
   }
 
   /**
@@ -130,30 +130,30 @@ export class VariantCursor<Args extends Obj> {
       }
       this.#push(index)
     }
-    if (this.#indexes.length === argsCount && this.isAllowed()) {
-      return true
+    this.#isAtVariant = this.#indexes.length === argsCount
+    if (!this.isAllowed()) {
+      this.#cut(0)
+      this.#isAtVariant = false
     }
-    this.#cut(0)
-    return false
+    return this.#isAtVariant
   }
 
   /** Moves to the nearest allowed variant, forward with the step 1, and backward with -1 */
   #move(step: 1 | -1): boolean {
     // Whether the first arg without a value begins with its first one, before any other arg goes on to its next value
-    let isArgNew = this.#indexes.length === 0 && this.#argNames.length > 0
+    let isArgNew = !this.#isAtVariant
     if (this.#excludedArgIndex >= 0) {
       // The limit excludes the value of this arg and all its later ones. Backward, the arg begins anew with its last value
       // that is left. Forward, it has none left, so the arg before it goes on
       this.#cut(this.#excludedArgIndex)
       isArgNew = step < 0
     }
-    while (isArgNew || this.#stepLastArg(step)) {
-      if (this.#fill(step)) {
-        return true
-      }
+    this.#isAtVariant = false
+    while (!this.#isAtVariant && (isArgNew || this.#stepLastArg(step))) {
+      this.#isAtVariant = this.#fill(step)
       isArgNew = false
     }
-    return false
+    return this.#isAtVariant
   }
 
   /** Gives each arg without a value its first one in this direction. Returns false if this gives no allowed variant */

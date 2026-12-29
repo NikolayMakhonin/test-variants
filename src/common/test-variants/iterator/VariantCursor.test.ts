@@ -42,14 +42,14 @@ const MOVES = [
   'setLimit',
 ] as const
 
-/** Moves the cursor until no variant is left. Gives each variant as a text, such as 1-2 for a=1 b=2 */
+/** Moves the cursor until no variant is left. Gives each variant as a text, such as 1-2 for a=1 b=2, or {} without args */
 function getCycle(
   cursor: VariantCursor<Args>,
   move: 'moveToNext' | 'moveToPrev',
 ): string {
   const variants: string[] = []
   while (cursor[move]()) {
-    variants.push(Object.values(cursor.args).join('-'))
+    variants.push(Object.values(cursor.args).join('-') || '{}')
   }
   return variants.join(' ')
 }
@@ -90,7 +90,7 @@ describe('VariantCursor', () => {
       }
     }
 
-    test({}, '')
+    test({}, '{}')
     test({ a: [] }, '')
     test({ a: [1] }, '1')
     test({ a: [1, 2, 3] }, '1 2 3')
@@ -190,6 +190,30 @@ describe('VariantCursor', () => {
     test({ limitArgOnError: true }, [2, 0], false, null, '2-1')
   })
 
+  it('templates without args: every move finds the one variant, until its own error excludes it', () => {
+    function test(cursor: VariantCursor<Args>, isAllowed: boolean): void {
+      expect(cursor.moveTo({})).toBe(isAllowed)
+      expect(cursor.moveToIndexes([])).toBe(isAllowed)
+      expect(cursor.moveToRandom()).toBe(isAllowed)
+      expect(cursor.isAllowed()).toBe(isAllowed)
+      expect(getCycle(cursor, 'moveToNext')).toBe('')
+      expect(getCycle(cursor, 'moveToNext')).toBe(isAllowed ? '{}' : '')
+      expect(getCycle(cursor, 'moveToPrev')).toBe(isAllowed ? '{}' : '')
+    }
+
+    for (const includeErrorVariant of [false, true]) {
+      const cursor = new VariantCursor<Args>({
+        templates: {},
+        includeErrorVariant,
+      })
+      test(cursor, true)
+      expect(cursor.moveToNext()).toBe(true)
+      cursor.setLimit([])
+      expect(cursor.isAllowed()).toBe(includeErrorVariant)
+      test(cursor, includeErrorVariant)
+    }
+  })
+
   it('moveTo', () => {
     type Item = { id: number }
     const templates: TestVariantsTemplates<{ a: number; b: Item }> = {
@@ -270,7 +294,6 @@ describe('VariantCursor', () => {
     test([1, 1], '2-5')
     test([2, 1], null)
     test([3, 0], null)
-    expect(new VariantCursor({ templates: {} }).moveToIndexes([])).toBe(false)
   })
 
   it('moveToRandom: each value that leads to a variant has the same chance', () => {

@@ -1,4 +1,9 @@
-import { formatAny, type PromiseOrValue } from '@flemist/simple-utils'
+import {
+  delay,
+  EMPTY_FUNC,
+  formatAny,
+  type PromiseOrValue,
+} from '@flemist/simple-utils'
 import type {
   TestEndEvent,
   TestIterations,
@@ -8,6 +13,7 @@ import type {
   TestVariantsRunOptions,
   TestVariantsTestOptions,
 } from '../types'
+import type { AbortMoment } from './generators/generateAbortMoment'
 import type { CallbackName } from './generators/generateCallbackTypes'
 import type { TestCase } from './generators/generateTestCase'
 import type { CallController } from './helpers/CallController'
@@ -22,6 +28,9 @@ import { SavesInvariant } from './invariants/SavesInvariant'
 import { TestOptionsInvariant } from './invariants/TestOptionsInvariant'
 import { RunModel } from './RunModel'
 import type { TestArgs, TestStep } from './types'
+
+/** Aborts the run from outside, if the test case has this moment for it */
+type AbortAtMoment = (tests: number, place: AbortMoment['place']) => void
 
 /** Checks a run by everything that it shows: its log, its callbacks, its tests, and its end */
 export class RunChecker {
@@ -42,6 +51,8 @@ export class RunChecker {
    * variant share one, but the next attempt begins after the end of the last one
    */
   readonly #testIndexes = new Map<TestArgs, number>()
+  /** How many calls of async callbacks have begun */
+  #asyncCallbackCalls = 0
   readonly #timeStart: number
   /** The sum of the iterations that the passed tests have returned. After the first mode begins, without the tests before */
   #iterations = 0
@@ -49,8 +60,8 @@ export class RunChecker {
   #iterationsAsync = 0
   /** The reason of the abort from outside, after it has come */
   #abortReason: unknown
-  /** The error that onModeChange has thrown */
-  #modeChangeError: Error | null = null
+  /** Whether an error of onModeChange has ended the run */
+  #hasModeChangeError = false
   /** The first error that a check has thrown inside of the run */
   #checkError: unknown
 
@@ -59,7 +70,13 @@ export class RunChecker {
     callController: CallController,
     errorController: ErrorController,
   ) {
-    const { variants, savedVariants, runOptions, testDurations } = testCase
+    const {
+      variants,
+      savedVariants,
+      runOptions,
+      testDurations,
+      callbackDurations,
+    } = testCase
     const { clock } = callController
     this.#testCase = testCase
     this.#callController = callController
@@ -69,10 +86,10 @@ export class RunChecker {
       variants,
       savedVariants,
       runOptions,
-      withDelay: testDurations.some(o => o > 0),
+      withDelay: [...testDurations, ...callbackDurations].some(o => o > 0),
       clock,
     })
-    this.#callbacksInvariant = new CallbacksInvariant(testCase)
+    this.#callbacksInvariant = new CallbacksInvariant(testCase, clock)
     this.#errorInvariant = new ErrorInvariant(runOptions, this.#runModel, clock)
     this.#savesInvariant = new SavesInvariant(runOptions, this.#runModel)
     this.#parallelInvariant = new ParallelInvariant(testCase, callController)
@@ -80,8 +97,13 @@ export class RunChecker {
     this.#testOptionsInvariant = new TestOptionsInvariant(runOptions, clock)
   }
 
-  /** The log and the callbacks that the run should get */
-  getRunOptions(): TestVariantsRunOptions<TestArgs> {
+  /**
+   * The log and the callbacks that the run should get. Each callback calls abortAtMoment before its end, which can abort the
+   * run
+   */
+  getRunOptions(
+    abortAtMoment: AbortAtMoment,
+  ): TestVariantsRunOptions<TestArgs> {
     const callbacks = this.#callbacksInvariant
     return {
       log: {
@@ -92,29 +114,40 @@ export class RunChecker {
       },
       onStart: this.#createCallback(
         'onStart',
+        abortAtMoment,
         event => {
           callbacks.begin('onStart', event)
           this.#onPick(event.args)
+          this.#parallelInvariant.onPick(event.tests, callbacks.activeCount)
         },
-        event => this.#endCallback('onStart', event),
+        (event, error) => {
+          this.#endCallback('onStart', event, error)
+        },
       ),
       onEnd: this.#createCallback(
         'onEnd',
+        abortAtMoment,
         event => {
           callbacks.begin('onEnd', event)
         },
-        event => this.#endCallback('onEnd', event),
+        (event, error) => {
+          this.#endCallback('onEnd', event, error)
+        },
       ),
       onError: this.#createCallback(
         'onError',
+        abortAtMoment,
         event => {
           callbacks.begin('onError', event)
           this.#logInvariant.onError(event)
         },
-        event => this.#endCallback('onError', event),
+        (event, error) => {
+          this.#endCallback('onError', event, error)
+        },
       ),
       onModeChange: this.#createCallback(
         'onModeChange',
+        abortAtMoment,
         event => {
           if (this.#runModel.isReplay) {
             // The result of the run leaves out the tests of the saved variants, with which the run has begun
@@ -125,7 +158,9 @@ export class RunChecker {
           this.#logInvariant.onModeChange(event)
           this.#runModel.onModeChange(event)
         },
-        () => this.#endModeChange(),
+        (_, error) => {
+          this.#endModeChange(error)
+        },
       ),
     }
   }
@@ -133,7 +168,8 @@ export class RunChecker {
   /** Call at the start of a test. Returns its index, which the run gives only to the callbacks */
   onTestStart(args: TestArgs, testOptions: TestVariantsTestOptions): number {
     return this.#check(() => {
-      if (this.#testCase.callbackTypes.onStart === 'none') {
+      const isPicked = this.#testCase.callbackTypes.onStart === 'none'
+      if (isPicked) {
         this.#onPick(args)
       }
       const tests = this.#testIndexes.get(args)
@@ -144,13 +180,15 @@ export class RunChecker {
       }
       const event: TestStartEvent<TestArgs> = { args, tests }
       this.#callbacksInvariant.begin('test', event)
-      const isRunInterrupted = this.#runModel.timeInterrupted != null
-      this.#testOptionsInvariant.onTestStart(
-        event,
-        testOptions,
-        isRunInterrupted,
+      if (isPicked) {
+        const { activeCount } = this.#callbacksInvariant
+        this.#parallelInvariant.onPick(tests, activeCount)
+      }
+      this.#testOptionsInvariant.onTestStart(event, testOptions)
+      this.#parallelInvariant.onTestStart(
+        tests,
+        this.#runModel.timeInterrupted != null,
       )
-      this.#parallelInvariant.onTestStart(isRunInterrupted)
       return tests
     })
   }
@@ -166,7 +204,7 @@ export class RunChecker {
         this.#testOptionsInvariant.onTestEnd(
           tests,
           isAsync,
-          this.#runModel.timeInterrupted,
+          this.#runModel.hasAborted,
         )
       // The run fails a test that passes after its timeout
       const isTooLate = timeoutError != null && result != null
@@ -175,10 +213,13 @@ export class RunChecker {
         isTooLate ? { args, tests, error: timeoutError } : event,
         isRunAborted,
       )
-      if (result && !isTooLate) {
-        this.#countIterations(result, 1)
-      } else if (!isRunAborted) {
-        this.#onVariantError(tests)
+      if (!result || isTooLate) {
+        if (!isRunAborted) {
+          this.#onVariantError(tests)
+        }
+      } else if (this.#testCase.callbackTypes.onEnd === 'none') {
+        // Otherwise, the run counts them after onEnd
+        this.#countIterations(result)
       }
     })
   }
@@ -187,6 +228,7 @@ export class RunChecker {
   onAbort(reason: unknown): void {
     this.#abortReason = reason
     this.#runModel.onAbort()
+    this.#callbacksInvariant.onAbort(reason)
   }
 
   /** Call when the run begins to save the args of a failed test */
@@ -211,18 +253,12 @@ export class RunChecker {
       throw this.#checkError
     }
     const abortReason = this.#abortReason
-    const modeChangeError = this.#modeChangeError
     // An error of onModeChange ends the run as early as an abort does
-    const isAborted = abortReason != null || modeChangeError != null
+    const isAborted = abortReason != null || this.#hasModeChangeError
     // First, because an unexpected error of the run is the cause of what the other checks would find
-    this.#errorInvariant.onRunEnd(
-      result,
-      caughtError,
-      abortReason,
-      modeChangeError,
-    )
+    this.#errorInvariant.onRunEnd(result, caughtError, abortReason)
     this.#runModel.onRunEnd()
-    this.#callbacksInvariant.onRunEnd(isAborted)
+    this.#callbacksInvariant.onRunEnd()
     if (result != null && result.iterations !== this.#iterations) {
       throw new Error(
         `[test][RunChecker] the run returns ${result.iterations} iterations; expected: ${this.#iterations}`,
@@ -249,11 +285,10 @@ export class RunChecker {
     })
   }
 
-  /** Adds the iterations of a passed test to the sums, or takes them away again with the sign -1 */
-  #countIterations(result: TestIterations, sign: 1 | -1): void {
-    const { iterationsSync, iterationsAsync } = result
-    this.#iterations += sign * (iterationsSync + iterationsAsync)
-    this.#iterationsAsync += sign * iterationsAsync
+  /** Adds the iterations of a passed test to the sums */
+  #countIterations({ iterationsSync, iterationsAsync }: TestIterations): void {
+    this.#iterations += iterationsSync + iterationsAsync
+    this.#iterationsAsync += iterationsAsync
   }
 
   /** Call when the run has picked the args of the next test: in onStart, or in a run without it at the start of the test */
@@ -269,85 +304,130 @@ export class RunChecker {
 
   /** Call when the test or a callback around it fails, before it throws */
   #onVariantError(tests: number): void {
-    this.#runModel.onVariantError(this.#variantIndexes[tests])
+    this.#runModel.onVariantError(this.#variantIndexes[tests], tests)
+    this.#errorInvariant.onVariantError(tests)
     this.#parallelInvariant.onVariantError()
   }
 
+  /** Call at the end of the last callback of a failed test, with the error that the run should take for its variant */
+  #onVariantErrorEnd(
+    { args, tests }: TestEndEvent<TestArgs>,
+    error: unknown,
+  ): void {
+    const event = { error, args, tests }
+    const variantIndex = this.#variantIndexes[tests]
+    this.#errorInvariant.onError(event, variantIndex)
+    this.#savesInvariant.onError(event, variantIndex)
+    this.#runModel.onVariantErrorEnd(tests)
+    if (this.#runModel.doesErrorEndRun) {
+      this.#callbacksInvariant.onAbort(error)
+    }
+  }
+
   /**
-   * Call when a callback of a test ends. Gives the error that it should throw, or null. Such an error is the error of the
-   * variant, also when the test itself has failed
+   * Call when a callback of a test ends, with the error that it throws, or null. The error counts as that of the variant,
+   * also when the test itself has failed, but not after an abort of the run. If the test has failed before the abort, its own
+   * error stays then
    */
   #endCallback(
     name: Exclude<TestStep, 'test'>,
     event: TestEndEvent<TestArgs>,
-  ): Error | null {
-    const { args, tests, result } = event
-    const error = this.#errorController.createError(name, tests)
+    error: Error | null,
+  ): void {
+    const { tests, result } = event
+    const { hasAborted } = this.#runModel
     if (error) {
-      this.#callbacksInvariant.onCallbackError(tests)
-      this.#logInvariant.onCallbackError(name, error, tests)
-      this.#onVariantError(tests)
-      if (result) {
-        // The run counts the iterations of a test only when its onEnd throws nothing
-        this.#countIterations(result, -1)
-      }
+      this.#callbacksInvariant.onCallbackError(name, tests, hasAborted)
+      this.#logInvariant.onCallbackError(name, error, tests, hasAborted)
+    } else if (result) {
+      // Only onEnd gets a result. The run counts the iterations of a test only when this callback throws nothing
+      this.#countIterations(result)
     }
     this.#callbacksInvariant.end(name, event)
-    if (error || name === 'onError') {
-      const variantError: unknown = error ?? event.error
-      const errorEvent = { error: variantError, args, tests }
-      const variantIndex = this.#variantIndexes[tests]
-      this.#errorInvariant.onError(errorEvent, variantIndex)
-      this.#savesInvariant.onError(errorEvent, variantIndex)
+    // If it is unknown whether the run has aborted, both errors are possible
+    if (error && !hasAborted) {
+      this.#onVariantError(tests)
+      this.#onVariantErrorEnd(event, error)
     }
-    return error
-  }
-
-  /** Call when onModeChange ends. Gives the error that it should throw, or null. Such an error ends the run at once */
-  #endModeChange(): Error | null {
-    this.#callbacksInvariant.endModeChange()
-    const error = this.#errorController.createModeChangeError()
-    if (error) {
-      this.#logInvariant.onModeChangeError(error)
-      this.#modeChangeError = error
-      this.#runModel.onAbort()
+    if (name === 'onError' && (!error || hasAborted !== false)) {
+      this.#onVariantErrorEnd(event, event.error)
     }
-    return error
   }
 
   /**
-   * Makes a callback of the run, or nothing when the run should lack it. `end` gives the error that the callback should
-   * throw, or null. The end of an async callback comes with its promise
+   * Call when onModeChange ends, with the error that it throws, or null. Such an error ends the run at once, but after an
+   * abort of the run it is only logged
    */
-  #createCallback<Event>(
+  #endModeChange(error: Error | null): void {
+    this.#callbacksInvariant.endModeChange()
+    if (!error) {
+      return
+    }
+    const doesEndRun = !this.#runModel.hasAborted
+    this.#logInvariant.onModeChangeError(error, doesEndRun)
+    if (doesEndRun) {
+      this.#hasModeChangeError = true
+      this.#errorInvariant.onModeChangeError(error)
+      this.#runModel.onModeChangeError()
+      this.#callbacksInvariant.onAbort(error)
+    }
+  }
+
+  /**
+   * Makes a callback of the run, or nothing when the run should lack it. `end` gets the error that the callback throws, or
+   * null. The end of an async callback comes with its promise
+   */
+  #createCallback<Event extends { tests: number }>(
     name: CallbackName,
+    abortAtMoment: AbortAtMoment,
     begin: (event: Event) => void,
-    end: (event: Event) => Error | null,
+    end: (event: Event, error: Error | null) => void,
   ): undefined | ((event: Event) => PromiseOrValue<void>) {
     const type = this.#testCase.callbackTypes[name]
     if (type === 'none') {
       return undefined
     }
+
+    const abortOrCreateError = ({ tests }: Event): Error | null => {
+      abortAtMoment(tests, name)
+      return name === 'onModeChange'
+        ? this.#errorController.createModeChangeError()
+        : this.#errorController.createError(name, tests)
+    }
+
     if (type === 'sync') {
       return event => {
-        const error = this.#check(() => {
-          begin(event)
-          return end(event)
-        })
+        this.#check(() => begin(event))
+        const error = abortOrCreateError(event)
+        this.#check(() => end(event, error))
         if (error) {
           throw error
         }
       }
     }
-    return async event => {
-      this.#check(() => {
-        begin(event)
+    return event => {
+      this.#check(() => begin(event))
+      const { callbackDurations } = this.#testCase
+      const duration =
+        callbackDurations[this.#asyncCallbackCalls % callbackDurations.length]
+      this.#asyncCallbackCalls++
+      const { clock } = this.#callController
+      const promise = delay(duration, null, clock).then(() => {
+        const error = abortOrCreateError(event)
+        if (error) {
+          throw error
+        }
       })
-      await Promise.resolve()
-      const error = this.#check(() => end(event))
-      if (error) {
-        throw error
-      }
+      // The run adds its own handlers to this promise after these, so they run right after these. No abort can come in
+      // between, and the check knows for sure whether the run was aborted before the callback has thrown
+      promise
+        .then(
+          () => this.#check(() => end(event, null)),
+          (error: unknown) => this.#check(() => end(event, error as Error)),
+        )
+        // The error of the check is kept already
+        .catch(EMPTY_FUNC)
+      return promise
     }
   }
 

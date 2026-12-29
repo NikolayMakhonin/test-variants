@@ -11,12 +11,12 @@ export type Variant = {
   newObjectArgs: readonly string[]
 }
 
-/** Lists all variants of a template in the order of the mode forward. A template without args has none */
+/**
+ * Lists all variants of a template in the order of the mode forward. A template without args has one variant, without args
+ * too, as nested loops over no values would run their body once
+ */
 export function getVariants(template: Template): Variant[] {
   const argKeys = Object.keys(template)
-  if (argKeys.length === 0) {
-    return []
-  }
   let variants: Variant[] = [
     { args: {}, argValues: [], indexes: [], newObjectArgs: [] },
   ]

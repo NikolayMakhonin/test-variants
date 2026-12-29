@@ -9,6 +9,6 @@ describe('runModes', () => {
         new URL('./handleTestError.ts', import.meta.url),
         new URL('./handleModeChange.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(1961)
+    ).toBeLessThanOrEqual(2055)
   })
 })

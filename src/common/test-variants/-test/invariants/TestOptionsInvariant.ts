@@ -36,14 +36,10 @@ export class TestOptionsInvariant {
     this.#clock = clock
   }
 
-  /**
-   * Call at the start of a test, with what it gets from the run. isRunInterrupted says whether an abort or an error has
-   * ended the run before
-   */
+  /** Call at the start of a test, with what it gets from the run */
   onTestStart(
     { args, tests }: TestStartEvent<TestArgs>,
     testOptions: TestVariantsTestOptions,
-    isRunInterrupted: boolean,
   ): void {
     const { abortSignal, clock } = testOptions
     if (clock !== this.#clock) {
@@ -51,8 +47,7 @@ export class TestOptionsInvariant {
         `[test][TestOptionsInvariant] the test gets another clock than the option clock of the run`,
       )
     }
-    // A parallel run can end while the test waits for the promise of its onStart, and then the test still starts
-    if (abortSignal.aborted && !isRunInterrupted) {
+    if (abortSignal.aborted) {
       throw new Error(
         `[test][TestOptionsInvariant] the signal of the test ${tests} has aborted before its start, with the reason ${formatAny(abortSignal.reason)}`,
       )
@@ -67,24 +62,22 @@ export class TestOptionsInvariant {
   }
 
   /**
-   * Call at the end of a test. isAsync says whether it is an async one. timeInterrupted says when an abort or an error has
-   * ended the run, if there was one. Returns what the run should make of the end of the test
+   * Call at the end of a test. isAsync says whether it is an async one. hasRunAborted says whether the run has aborted the
+   * signals of its tests, or null if this is unknown. Returns what the run should make of the end of the test
    */
   onTestEnd(
     tests: number,
     isAsync: boolean,
-    timeInterrupted: number | null,
+    hasRunAborted: boolean | null,
   ): TestEnd {
     const { abortSignal, timeStart, timeout } = this.#calls.get(tests)!
     const { aborted } = abortSignal
-    const time = this.#clock.time.value()
-    // The run handles an abort or an error before the clock moves
-    if (!aborted && timeInterrupted != null && time > timeInterrupted) {
+    if (!aborted && hasRunAborted) {
       throw new Error(
-        `[test][TestOptionsInvariant] the signal of the test ${tests} has not aborted ${time - timeInterrupted} ms after an abort or an error has ended the run`,
+        `[test][TestOptionsInvariant] the signal of the test ${tests} has not aborted, although an abort or an error has ended the run`,
       )
     }
-    const duration = time - timeStart
+    const duration = this.#clock.time.value() - timeStart
     if (timeout == null || duration <= timeout) {
       return { timeoutError: null, isRunAborted: aborted }
     }

@@ -13,7 +13,7 @@ import { handleTestError } from './handleTestError'
 
 /**
  * Lets the modes take turns until the run is over. Runs their tests one after another, or several at the same time, and
- * waits for the last ones. Throws the first error that ends the run
+ * waits for the last ones. Throws the error that has ended the run
  */
 export async function runModes<Args extends Obj>(
   runContext: RunContext<Args>,
@@ -31,7 +31,9 @@ export async function runModes<Args extends Obj>(
   await poolWait({ pool, count: options.parallel })
 
   if (errors.length > 0) {
-    throw errors[0]
+    // An error of onModeChange aborts the run at once. If the error of a test still comes after it, the test has failed
+    // before, and only its callbacks have lasted longer. So the last error is the one that has ended the run
+    throw errors.pop()
   }
 }
 
@@ -76,16 +78,17 @@ async function runSteps<Args extends Obj>(
 }
 
 /**
- * How many slots of the pool have to be free before the next test starts. After the first error with sequentialOnError,
- * and while a variant repeats in the debugger, the next test waits for the end of all running ones
+ * How many slots of the pool have to be free before the next test starts. While the callbacks of a failed test last, or the
+ * user debugs its variant, all of them have to be. The error of this test then ends the run, or leaves fewer variants, so a
+ * test that starts before can be useless. With sequentialOnError, all have to be free also after the first error
  */
 function getNeededSlots<Args extends Obj>({
   options,
   state,
 }: RunContext<Args>): number {
   const isAlone =
-    state.variantsInDebugger > 0 ||
-    (options.sequentialOnError && state.hasError)
+    state.failedTests.size > 0 ||
+    (options.sequentialOnError && state.firstFailedTestIndex != null)
   return isAlone ? options.parallel : 1
 }
 

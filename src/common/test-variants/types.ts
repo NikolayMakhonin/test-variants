@@ -46,7 +46,7 @@ export type TestIterations = {
 /**
  * Takes the templates. The template of an arg is an array of its values, or a function that gives this array. The
  * function gets the args that stand before its own one in the templates. If it gives an empty array, no variant has
- * these args
+ * these args. For a test that takes only a seed, or no args at all, the templates are `{}`, which give one variant
  */
 export type TestVariantsSetArgs<Args extends Obj> = <ArgsExtra extends Obj>(
   args: TestVariantsTemplatesExt<Omit<Args, 'seed'>, ArgsExtra>,
@@ -106,9 +106,9 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
    */
   getSeed?: null | ((params: GetSeedParams) => unknown)
   /**
-   * How many async tests can run at the same time. true means any number of them, and false means one. If a test fails,
-   * the run aborts the signals of the other running tests, and ends when they have ended. With findBestError, it lets
-   * them go on. Default: 1
+   * How many async tests can run at the same time. true means any number of them, and false means one. If a test fails, no
+   * other test starts until onEnd and onError have ended for it. Then the run aborts the signals of the other running
+   * tests, and ends when they have ended. With findBestError, it lets them go on, and starts further tests. Default: 1
    */
   parallel?: null | number | boolean | ParallelOptions
   /**
@@ -120,7 +120,8 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
     null | number | ((args: ArgsWithSeed<Args>) => number | null | undefined)
   /**
    * Aborts the run. The run then starts no other test, and aborts the signals of the running ones. When they have
-   * ended, it rejects with the reason of the abort
+   * ended, it rejects with the reason of the abort, unless the error of a test has ended the run before. An error that a
+   * callback throws after the abort is only logged
    */
   abortSignal?: null | IAbortSignalFast
   /** The clock that every test gets. Pass a ClockMock to run the tests with a mocked time. Default: clockReal */
@@ -144,7 +145,8 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   pauseDebuggerOnError?: null | boolean
   /**
    * Called before each test. If it throws, the test does not run, and its variant counts as failed with this error.
-   * Neither onEnd nor onError is called for it then
+   * Neither onEnd nor onError is called for it then. If the run is aborted while onStart lasts, the test does not run
+   * either, but onEnd is called, with the reason of the abort as the error
    */
   onStart?: null | OnTestStartCallback<Args>
   /**

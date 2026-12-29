@@ -62,6 +62,7 @@ import { delay, type PromiseOrValue } from '@flemist/simple-utils'
 import { createTestVariantsWithStore } from '../createTestVariants'
 import type { SaveErrorVariantsStore } from '../run/types'
 import type { TestIterations, TestVariantsTestOptions } from '../types'
+import type { AbortMoment } from './generators/generateAbortMoment'
 import { generateTestCase } from './generators/generateTestCase'
 import { CallController } from './helpers/CallController'
 import { ErrorController } from './helpers/ErrorController'
@@ -84,7 +85,7 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   const runChecker = new RunChecker(testCase, callController, errorController)
 
   /** Aborts the run from outside, if the test case has this moment for it */
-  function abortAtMoment(tests: number, place: 'start' | 'end'): void {
+  function abortAtMoment(tests: number, place: AbortMoment['place']): void {
     if (abortMoment?.tests === tests && abortMoment.place === place) {
       const reason = new Error('the run is aborted from outside')
       runChecker.onAbort(reason)
@@ -138,7 +139,7 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   const { result, caughtError } = await runWithClock(clock, () =>
     testFunc(template)({
       ...runOptions,
-      ...runChecker.getRunOptions(),
+      ...runChecker.getRunOptions(abortAtMoment),
       abortSignal: callController.abortSignal,
       clock,
       clockInternal: clock,

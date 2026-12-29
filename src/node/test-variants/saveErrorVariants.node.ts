@@ -275,6 +275,28 @@ describe('createTestVariants', () => {
       expect(calls).toStrictEqual([1, undefined, undefined])
     })
 
+    it('replays a saved variant of templates without args, which has only a seed', async () => {
+      const seeds: number[] = []
+      const run = createTestVariants(({ seed }: { seed: number }) => {
+        seeds.push(seed)
+        if (seed === 1) {
+          throw new Error('test error')
+        }
+      })({})
+      const options: TestVariantsRunOptions<{ seed: number }> = {
+        saveErrorVariants: { dir: TEST_DIR },
+        cycles: 3,
+        getSeed: ({ tests }) => tests,
+        log: false,
+      }
+
+      await expect(run(options)).rejects.toThrow('test error')
+      expect(seeds.splice(0)).toStrictEqual([0, 1])
+
+      await expect(run(options)).rejects.toThrow('test error')
+      expect(seeds).toStrictEqual([1])
+    })
+
     it('skips a saved variant without an arg of the templates, and gives equals no undefined', async () => {
       type ObjArg = { id: number }
 
