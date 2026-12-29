@@ -53,7 +53,6 @@ describe('RunLogger', () => {
     for (let i = 0; i < 3; i++) {
       runTest(3000)
     }
-    logger.logReplayEnd()
 
     logger.logStart()
     // The time of onModeChange

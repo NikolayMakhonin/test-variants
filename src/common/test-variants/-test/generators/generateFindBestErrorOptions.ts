@@ -41,11 +41,12 @@ function generateLimitArgOnErrorFunc(
   return function limitArgOnError(options: LimitArgOnErrorOptions): boolean {
     const { name, values, maxValueIndex } = options
     const argTemplate = template[name]
-    // In another variant, a template function can give fewer values than the index of the limit
+    // In another variant, a template function can give fewer values than the index of the limit. With extendTemplates, the
+    // values of the saved variants come after those of the template
     if (
       values.length === 0 ||
       (typeof argTemplate !== 'function' &&
-        !deepEqualJsonLike(values, argTemplate)) ||
+        !deepEqualJsonLike(values.slice(0, argTemplate.length), argTemplate)) ||
       !(Number.isInteger(maxValueIndex) && maxValueIndex >= 0)
     ) {
       throw new Error(`[test][limitArgOnError] gets ${formatAny(options)}`)

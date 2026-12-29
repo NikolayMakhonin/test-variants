@@ -5,6 +5,6 @@ describe('RunLogger', () => {
   it('size', async () => {
     expect(
       await calcMinifiedSize([new URL('./RunLogger.ts', import.meta.url)]),
-    ).toBeLessThanOrEqual(1429)
+    ).toBeLessThanOrEqual(1407)
   })
 })

@@ -383,9 +383,9 @@ function findWrongMove(rnd: Random): string | null {
     },
     moveTo(): boolean {
       const index = randomInt(rnd, 0, variants.length)
-      const { args, hasNewObjects } = variants[index]
+      const { args, newObjectArgs } = variants[index]
       // Without equals, an object that the template makes anew at each call is never found
-      const canFind = options?.equals != null || !hasNewObjects
+      const canFind = options?.equals != null || newObjectArgs.length === 0
       place = canFind && isAllowed(index) ? index : -1
       return cursor.moveTo(args)
     },

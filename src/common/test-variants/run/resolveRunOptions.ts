@@ -72,7 +72,7 @@ export type RunOptionsResolved<Args extends Obj> = {
  */
 export function resolveRunOptions<Args extends Obj, SavedArgs = Args>(
   options: TestVariantsRunOptions<Args, SavedArgs>,
-  createSaveErrorVariantsStore: CreateSaveErrorVariantsStore | null,
+  createSaveErrorVariantsStore: CreateSaveErrorVariantsStore<Args> | null,
 ): RunOptionsResolved<Args> {
   const clockInternal = options.clockInternal ?? clockReal
   const saveErrorVariantsOptions = options.saveErrorVariants

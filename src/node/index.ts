@@ -11,5 +11,5 @@ import { createSaveErrorVariantsStore } from './test-variants/createSaveErrorVar
 export function createTestVariants<Args extends Obj>(
   test: TestVariantsTest<Args>,
 ): TestVariantsSetArgs<Args> {
-  return createTestVariantsWithStore(test, createSaveErrorVariantsStore)
+  return createTestVariantsWithStore<Args>(test, createSaveErrorVariantsStore)
 }

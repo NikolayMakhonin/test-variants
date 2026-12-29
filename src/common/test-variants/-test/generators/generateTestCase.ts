@@ -1,9 +1,13 @@
-import { Random } from '@flemist/simple-utils'
+import { Random, randomInt } from '@flemist/simple-utils'
+import { TEST_DURATION_MAX } from '../constants'
+import { extendTemplate } from '../helpers/extendTemplate'
+import { findSavedVariantIndex } from '../helpers/findSavedVariantIndex'
 import { getVariants, type Variant } from '../helpers/getVariants'
 import { isLogEnabled } from '../helpers/log'
 import type {
   LogOptions,
   RunOptions,
+  SavedVariantIndexed,
   StressTestArgs,
   Template,
   TestStep,
@@ -15,9 +19,12 @@ import {
 } from './generateCallbackTypes'
 import { generateErrorSteps } from './generateErrorSteps'
 import { generateErrorVariantIndexes } from './generateErrorVariantIndexes'
+import { generateFindBestErrorOptions } from './generateFindBestErrorOptions'
 import { generateLogOptions } from './generateLogOptions'
 import { generateModeChangeErrorIndex } from './generateModeChangeErrorIndex'
 import { generateRunOptions } from './generateRunOptions'
+import { generateSavedVariants } from './generateSavedVariants'
+import { generateSaveErrorVariantsOptions } from './generateSaveErrorVariantsOptions'
 import { generateTemplate } from './generateTemplate'
 import { generateTestDurations } from './generateTestDurations'
 import { generateBoolean, generateBoundaryInt } from './primitives'
@@ -37,7 +44,14 @@ export type TestCase = {
   /** When the run is aborted from outside, or null when it is not */
   abortMoment: AbortMoment | null
   template: Template
-  /** All variants of the template, in the order of the mode forward */
+  /** What the store of the run holds, the newest variant first. A run without the option saveErrorVariants has no store */
+  savedVariants: readonly SavedVariantIndexed[]
+  /** How long each save into the store takes, in milliseconds of the clock */
+  saveDuration: number
+  /**
+   * All variants of the run, in the order of the mode forward. With extendTemplates, the values of the saved variants are
+   * among those of the template
+   */
   variants: readonly Variant[]
   /** The variants that fail */
   errorVariantIndexes: readonly number[]
@@ -55,11 +69,23 @@ export type TestCase = {
 export function generateTestCase(options: StressTestArgs): TestCase {
   const rnd = new Random(options.seed)
   const template = generateTemplate(rnd, options)
-  const variants = getVariants(template)
+  const findBestError = generateFindBestErrorOptions(rnd, options, template)
+  const saveErrorVariants = generateSaveErrorVariantsOptions(rnd, options)
+  const savedVariants = saveErrorVariants
+    ? generateSavedVariants(rnd, options, template)
+    : []
+  const variants = getVariants(
+    saveErrorVariants?.extendTemplates
+      ? extendTemplate(template, savedVariants, findBestError?.equals)
+      : template,
+  )
   const testDurations = generateTestDurations(rnd, options)
-  const runOptions = generateRunOptions(rnd, options, template, variants.length)
+  const runOptions = generateRunOptions(rnd, options, variants.length, {
+    findBestError,
+    saveErrorVariants,
+  })
   const callbackTypes = generateCallbackTypes(rnd, options)
-  const logOptions = generateLogOptions(rnd, options)
+  const logOptions = generateLogOptions(rnd, options, testDurations)
   return {
     isAsync: options.async,
     testDurations,
@@ -70,6 +96,17 @@ export function generateTestCase(options: StressTestArgs): TestCase {
       generateBoolean(rnd, options.abortableTests),
     abortMoment: generateAbortMoment(rnd, options),
     template,
+    savedVariants: savedVariants.map(o => ({
+      ...o,
+      variantIndex: findSavedVariantIndex(
+        variants,
+        o.args,
+        findBestError?.equals,
+      ),
+    })),
+    saveDuration: generateBoolean(rnd, options.withDelay)
+      ? randomInt(rnd, 0, TEST_DURATION_MAX + 1)
+      : 0,
     variants,
     errorVariantIndexes: generateErrorVariantIndexes(
       rnd,
@@ -81,16 +118,20 @@ export function generateTestCase(options: StressTestArgs): TestCase {
     modeChangeErrorIndex: generateModeChangeErrorIndex(rnd, options),
     callbackTypes,
     runOptions,
-    // When a run fails, the test repeats it with the whole log. Only progress stays the same, because the timer of its
-    // messages changes the course of the run: while the run waits for other events, the clock moves on to this timer
+    // When a run fails, the test repeats it with the whole log. Only progress and replay stay the same, because the timer of
+    // the progress messages changes the course of the run: while the run waits for other events, the clock moves on to this
+    // timer. During the tests of the saved variants, it runs only with replay
     logOptions: isLogEnabled()
-      ? { ...LOG_ALL, progress: logOptions.progress }
+      ? {
+          ...LOG_ALL,
+          progress: logOptions.progress,
+          replay: logOptions.replay,
+        }
       : logOptions,
   }
 }
 
-const LOG_ALL: Omit<LogOptions, 'progress'> = {
-  replay: true,
+const LOG_ALL: Omit<LogOptions, 'progress' | 'replay'> = {
   start: true,
   completed: true,
   error: true,

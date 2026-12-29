@@ -7,8 +7,8 @@ import {
   withTimeout,
 } from '@flemist/simple-utils'
 
-// 1.5 times as long as the longest of 290000 random runs would take in the slowest browser. This run had 3495 tests and
-// mode changes, each of which can take up to 34 ms in WebKit
+// 1.3 times as long as the longest run can take in the slowest browser. It has about 4000 tests and turns of modes, each of
+// which can take up to 34 ms in WebKit
 const RUN_TIMEOUT = 3 * 60 * 1000
 
 export type RunWithClockResult<T> = {

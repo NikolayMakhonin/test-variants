@@ -57,6 +57,10 @@
  */
 
 import { createTestVariants } from '#this'
+import { delay, type PromiseOrValue } from '@flemist/simple-utils'
+import { createTestVariantsWithStore } from '../createTestVariants'
+import type { SaveErrorVariantsStore } from '../run/types'
+import type { TestIterations, TestVariantsTestOptions } from '../types'
 import { generateTestCase } from './generators/generateTestCase'
 import { CallController } from './helpers/CallController'
 import { ErrorController } from './helpers/ErrorController'
@@ -67,7 +71,8 @@ import type { StressTestArgs, TestArgs } from './types'
 
 async function executeStressTest(options: StressTestArgs): Promise<void> {
   const testCase = generateTestCase(options)
-  const { template, abortMoment, runOptions } = testCase
+  const { template, savedVariants, saveDuration, abortMoment, runOptions } =
+    testCase
   if (isLogEnabled()) {
     logProperties(testCase)
   }
@@ -86,10 +91,10 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     }
   }
 
-  const testFunc = createTestVariants(function innerTest(
+  function innerTest(
     args: TestArgs,
-    callOptions,
-  ) {
+    callOptions: TestVariantsTestOptions,
+  ): PromiseOrValue<TestIterations> {
     let tests!: number
 
     return callController.call({
@@ -113,7 +118,21 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
         runChecker.onTestEnd({ args, tests, error: reason }, true)
       },
     })
-  })
+  }
+
+  function createStore(): SaveErrorVariantsStore<TestArgs> {
+    return {
+      load: () => Promise.resolve(savedVariants),
+      save: async args => {
+        runChecker.onSaveStart(args)
+        await delay(saveDuration, null, clock)
+        runChecker.onSaveEnd()
+      },
+    }
+  }
+
+  // Not createTestVariants, because in a browser it has no store, and in Node.js one that writes files
+  const testFunc = createTestVariantsWithStore<TestArgs>(innerTest, createStore)
 
   const { result, caughtError } = await runWithClock(clock, () =>
     testFunc(template)({

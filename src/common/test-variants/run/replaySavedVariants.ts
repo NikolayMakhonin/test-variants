@@ -7,9 +7,9 @@ import { throwWithLog } from './throwWithLog'
 import type { SavedVariant, SaveErrorVariantsStore } from './types'
 
 /**
- * Tests the variants of the store one at a time, in the order of the mode `forward`. So the first error is the best one
- * among them. It ends the run, and is thrown. But with useToFindBestError, the other saved variants are tested too, and
- * then the run goes on only with variants that can give a better error
+ * Tests the variants of the store one at a time, in the order of the mode `forward`, until the first error. This is the
+ * best error among them. It ends the run, and is thrown. But with useToFindBestError, the run goes on after the replay
+ * with the variants that can give a better error
  */
 export async function replaySavedVariants<Args extends Obj>(
   runContext: RunContext<Args>,
@@ -27,9 +27,12 @@ export async function replaySavedVariants<Args extends Obj>(
   variants.sort((a, b) => compareJsonLike(a.indexes, b.indexes))
   for (const { args } of variants) {
     // eslint-disable-next-line no-await-in-loop -- One variant is tested after another
-    await testSavedVariant(runContext, args)
+    const hasPassed = await testSavedVariant(runContext, args)
+    if (!hasPassed) {
+      // The variants after this one also come later in the order, so none of them can give a better error
+      break
+    }
   }
-  runLogger.logReplayEnd()
 }
 
 /**
@@ -69,11 +72,14 @@ function findVariants<Args extends Obj>(
   return variants
 }
 
-/** Tests the variant until it fails, but not more often than attemptsPerVariant says */
+/**
+ * Tests the variant until it fails, but not more often than attemptsPerVariant says. Returns whether it has passed. An
+ * error that ends the run is thrown
+ */
 async function testSavedVariant<Args extends Obj>(
   runContext: RunContext<Args>,
   args: ArgsWithSeed<Args>,
-): Promise<void> {
+): Promise<boolean> {
   const {
     options,
     testRun,
@@ -103,8 +109,9 @@ async function testSavedVariant<Args extends Obj>(
       }
       state.hasError = true
       variantsIterator.addError({ error, args, tests })
-      return
+      return false
     }
   }
   /* eslint-enable no-await-in-loop */
+  return true
 }

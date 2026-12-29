@@ -96,8 +96,8 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   limitTests?: null | number
   /**
    * How many milliseconds the run can take. After this time it starts no other test, but it does not interrupt a
-   * running one. Use `timeout` for that. The run tests all saved variants in any case, but the time of their tests
-   * counts too. By default, there is no limit
+   * running one. Use `timeout` for that. The limit never ends the tests of the saved variants, but their time counts
+   * too. By default, there is no limit
    */
   limitTime?: null | number
   /**
@@ -316,8 +316,8 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
    */
   jsonToArgs?: null | ((json: SavedArgs) => ArgsWithSeed<Args>)
   /**
-   * With true and findBestError, the run does not end with the first error of a saved variant. It tests all of them,
-   * and then goes on with the variants before the best one that has failed
+   * With true and findBestError, the first error of a saved variant does not end the run. The run goes on with the
+   * variants before the failed one. It leaves out the other saved variants, because all of them come after it
    */
   useToFindBestError?: null | boolean
   /**

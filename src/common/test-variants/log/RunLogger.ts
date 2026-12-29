@@ -74,14 +74,12 @@ export class RunLogger {
     }
   }
 
-  logReplayEnd(): void {
-    if (this.#options.replay) {
+  /** Tells that the modes of the run begin. If there was a replay, also tells that it has ended */
+  logStart(): void {
+    if (this.#isReplay) {
       this.#isReplay = false
       this.#write('replay', `replay end, ${this.#formatTotal()}`)
     }
-  }
-
-  logStart(): void {
     this.#beginInterval()
     if (this.#options.start) {
       this.#write('start', `start${formatMemory(this.#memoryIntervalStart)}`)

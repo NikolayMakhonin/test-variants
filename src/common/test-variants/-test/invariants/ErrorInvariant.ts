@@ -79,8 +79,11 @@ export class ErrorInvariant {
       // Without findBestError, a test of a parallel run can fail at the same moment and end the run first
       return findBestError ? [modeChangeError] : [modeChangeError, ...errors]
     }
-    // Without findBestError, the run throws the first error of a variant, also that of a callback after the abort
-    if (abortReason != null && (findBestError || errors.length === 0)) {
+    // An error of a variant that ends the run can also come after the abort, from a callback
+    if (errors.length > 0 && this._runModel.doesErrorEndRun) {
+      return errors
+    }
+    if (abortReason != null) {
       return [abortReason]
     }
     return findBestError?.dontThrowIfError ? [] : errors

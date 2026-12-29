@@ -20,7 +20,8 @@ type TestRecord = {
  */
 export class CallbacksInvariant {
   private readonly _testCase: TestCase
-  private readonly _parallelLimit: number
+  /** How many tests can run at the same time. Before the first mode, a run tests its saved variants one at a time */
+  private _parallelLimit = 1
   /** All tests that have begun, by their indexes */
   private readonly _records = new Map<number, TestRecord>()
   /** The count of the tests that have steps left */
@@ -30,7 +31,6 @@ export class CallbacksInvariant {
 
   constructor(testCase: TestCase) {
     this._testCase = testCase
-    this._parallelLimit = getParallelLimit(testCase.runOptions.parallel)
   }
 
   /** Call when a step of a test begins, with the event that the callback gets */
@@ -108,6 +108,7 @@ export class CallbacksInvariant {
       )
     }
     this._isModeChanging = true
+    this._parallelLimit = getParallelLimit(this._testCase.runOptions.parallel)
   }
 
   /** Call when onModeChange ends */

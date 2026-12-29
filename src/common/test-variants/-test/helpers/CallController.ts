@@ -19,6 +19,12 @@ import { isLogEnabled, log } from './log'
 const ITERATIONS_SYNC = 10
 const ITERATIONS_ASYNC = 1000
 
+/**
+ * The time of the clock at the start of a run, in milliseconds. It is longer than any limit, timeout, or interval of the
+ * generators, so a run that takes the time of the clock for its own duration ends or reports too early
+ */
+const TIME_START = 10_000
+
 type CallControllerCallOptions = {
   /** The signal that the library gives the test */
   abortSignal: IAbortSignalFast
@@ -34,7 +40,6 @@ type CallControllerCallOptions = {
 export class CallController {
   private _callCount = 0
   private _currentConcurrent = 0
-  private _maxConcurrent = 0
   private readonly _testCase: TestCase
   private readonly _isParallel: boolean
   private readonly _abortController: IAbortControllerFast
@@ -45,6 +50,7 @@ export class CallController {
     this._isParallel = getParallelLimit(testCase.runOptions.parallel) > 1
     this._abortController = new AbortControllerFast()
     this._clock = new ClockMock()
+    this._clock.time.addValue(TIME_START)
   }
 
   /**
@@ -58,9 +64,6 @@ export class CallController {
     const startIndex = this._callCount
     this._callCount++
     this._currentConcurrent++
-    if (this._currentConcurrent > this._maxConcurrent) {
-      this._maxConcurrent = this._currentConcurrent
-    }
 
     start()
 
@@ -70,7 +73,6 @@ export class CallController {
       log('[test][CallController][call] the test starts', {
         startIndex,
         currentConcurrent: this._currentConcurrent,
-        maxConcurrent: this._maxConcurrent,
         shouldBeAsync,
         duration,
       })
@@ -108,16 +110,8 @@ export class CallController {
     )
   }
 
-  get callCount(): number {
-    return this._callCount
-  }
-
   get currentConcurrent(): number {
     return this._currentConcurrent
-  }
-
-  get maxConcurrent(): number {
-    return this._maxConcurrent
   }
 
   /** The option abortSignal of the run */

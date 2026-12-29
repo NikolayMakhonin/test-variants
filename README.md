@@ -131,7 +131,7 @@ const result = await testVariants({
   // Maximum total runtime of testVariants
   // Does not interrupt a running test, only prevents starting the next iteration
   // Use timeout to interrupt individual tests
-  // All variants of saveErrorVariants are tested in any case, but the time of their tests counts too
+  // It never ends the tests of the variants of saveErrorVariants, but the time of these tests counts too
   limitTime: number,          // default: null - unlimited, (milliseconds)
   // Test terminates when min(completedCount) across sequential modes (forward/backward) >= cycles
   // Random mode is excluded from this calculation - it is limited only by global limits
@@ -258,8 +258,9 @@ const result = await testVariants({
     argsToJson: (args) => string | SavedArgs,
     // Custom deserialization
     jsonToArgs: (json) => Args,
-    // If true and findBestError is enabled, all files are checked,
-    // all errors from them are collected and used as initial constraints for findBestError
+    // If true and findBestError is enabled, the first error of a saved variant does not end the run,
+    // but is the initial constraint for findBestError. The other saved variants are not checked then,
+    // because all of them come after the failed one, so their errors could not be better
     // Useful when you need to continue best error search after testVariants restart
     useToFindBestError: false,
     // Extend template with extra args from limit if they are missing

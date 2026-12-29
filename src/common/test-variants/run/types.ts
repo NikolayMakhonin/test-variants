@@ -35,7 +35,7 @@ export type SavedVariant<Args extends Obj> = {
 }
 
 /** Creates the store for the option saveErrorVariants of a run */
-export type CreateSaveErrorVariantsStore = <Args extends Obj, SavedArgs = Args>(
+export type CreateSaveErrorVariantsStore<Args extends Obj> = <SavedArgs>(
   options: SaveErrorVariantsOptions<Args, SavedArgs>,
   /** Resolved option clockInternal of the run */
   clockInternal: IClock,

@@ -7,8 +7,7 @@ import type {
 } from '../../types'
 import { deepFreezeJsonLike } from '../helpers/deepFreezeJsonLike'
 import { getParallelLimit } from '../helpers/getParallelLimit'
-import type { RunOptions, StressTestArgs, Template, TestArgs } from '../types'
-import { generateFindBestErrorOptions } from './generateFindBestErrorOptions'
+import type { RunOptions, StressTestArgs, TestArgs } from '../types'
 import {
   generateBoolean,
   generateBoundaryInt,
@@ -25,13 +24,21 @@ const PARALLEL_MAX = 10
 const LIMIT_TIME_MAX = 10
 /** The option limitTests of a run that would never end without it */
 const LIMIT_RANDOM_MODE_DEFAULT = 10
+/**
+ * The option limitTests of a run that could make more tests without it. A few runs in a million would make tens of
+ * thousands, which takes many minutes in WebKit
+ */
+const TESTS_MAX = 1000
 
-/** Generates the options of a run, except its log, its callbacks, its abortSignal, and its clocks */
+/**
+ * Generates the options of a run, except its log, its callbacks, its abortSignal, and its clocks. Takes those that decide
+ * which variants the run has
+ */
 export function generateRunOptions(
   rnd: Random,
   options: StressTestArgs,
-  template: Template,
   variantsCount: number,
+  variantsOptions: Pick<RunOptions, 'findBestError' | 'saveErrorVariants'>,
 ): RunOptions {
   const withTimeLimits = generateBoolean(rnd, options.withTimeLimits)
   let limitTests = randomBoolean(rnd) ? generateLimit(rnd, variantsCount) : null
@@ -49,28 +56,25 @@ export function generateRunOptions(
       ),
     )
   }
-  // Random modes alone end only by a limit. Without any mode, the run takes the mode forward, which ends by itself
-  if (
-    limitTests == null &&
-    modes.length > 0 &&
-    modes.every(o => o.mode === 'random')
-  ) {
-    limitTests = LIMIT_RANDOM_MODE_DEFAULT
-  }
+  const cycles = generateCount(rnd, options.cyclesMax)
+  limitTests ??= getNeededLimit(modes, variantsCount, cycles)
 
   const parallel = generateParallel(rnd, options)
   const timeout = generateBoolean(rnd, options.withTimeout)
     ? generateTimeout(rnd)
     : generateOptional(rnd, null, null)
   const runOptions: RunOptions = {
+    ...variantsOptions,
+    saveErrorVariants:
+      variantsOptions.saveErrorVariants ??
+      randomItem(rnd, [false, null, undefined]),
     yieldInterval: generateYieldInterval(rnd, getParallelLimit(parallel) > 1),
     timeout,
     parallel,
-    cycles: generateOptional(rnd, generateCount(rnd, options.cyclesMax), 1),
+    cycles: generateOptional(rnd, cycles, 1),
     getSeed: generateGetSeed(rnd, options),
     iterationModes:
       modes.length > 0 ? modes : randomItem(rnd, [modes, null, undefined]),
-    findBestError: generateFindBestErrorOptions(rnd, options, template),
     limitTests: generateOptional(rnd, limitTests, null),
     limitTime: generateLimitTime(rnd, withTimeLimits),
   }
@@ -110,6 +114,45 @@ function generateMode(
     limitTests: generateOptional(rnd, limitTests, null),
     limitTime,
   }
+}
+
+/** Gives the option limitTests that a run needs to end at all, or in a reasonable time. null means that it needs none */
+function getNeededLimit(
+  modes: readonly ModeConfig[],
+  variantsCount: number,
+  cycles: number,
+): number | null {
+  // Random modes alone end only by a limit. Without any mode, the run takes the mode forward, which ends by itself
+  if (modes.length > 0 && modes.every(o => o.mode === 'random')) {
+    return LIMIT_RANDOM_MODE_DEFAULT
+  }
+  return getTestsMax(modes, variantsCount, cycles) > TESTS_MAX
+    ? TESTS_MAX
+    : null
+}
+
+/**
+ * Gives a count that the tests of a run without a limit never exceed. In the longest run, a mode makes one test in each of
+ * its turns until it has completed its cycles, and in each round the other modes make as many tests as they can
+ */
+function getTestsMax(
+  modes: readonly ModeConfig[],
+  variantsCount: number,
+  cycles: number,
+): number {
+  let roundsMax = 0
+  let roundTestsMax = 0
+  for (const mode of modes) {
+    let turnTestsMax = Infinity
+    if (mode.mode !== 'random') {
+      turnTestsMax =
+        variantsCount * (mode.cycles ?? 1) * (mode.attemptsPerVariant ?? 1)
+      // The mode can find out in a turn without a test that it has completed its cycles
+      roundsMax = Math.max(roundsMax, (turnTestsMax + 1) * cycles)
+    }
+    roundTestsMax += Math.min(turnTestsMax, mode.limitTests ?? Infinity)
+  }
+  return roundsMax * roundTestsMax
 }
 
 function generateLimitTime(

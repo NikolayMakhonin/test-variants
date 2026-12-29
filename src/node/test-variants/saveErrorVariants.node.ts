@@ -591,6 +591,34 @@ describe('test-variants > saveErrorVariants', () => {
       ])
     })
 
+    it('useToFindBestError: after the first saved variant that fails, the run goes on with the variants before it', async () => {
+      await writeSavedVariants({ a: 4 }, { a: 3 }, { a: 1 })
+
+      const calls: number[] = []
+      const testFunc = createTestVariants(({ a }: { a: number }) => {
+        calls.push(a)
+        if (a >= 3) {
+          throw new Error(`error of variant ${a}`)
+        }
+      })
+
+      await assert.rejects(
+        async () =>
+          testFunc({ a: [1, 2, 3, 4] })({
+            saveErrorVariants: {
+              dir: TEST_DIR,
+              attemptsPerVariant: 2,
+              useToFindBestError: true,
+            },
+            findBestError: true,
+            log: false,
+          }),
+        /error of variant 3/,
+      )
+      // The saved variant a=4 comes after a=3, so its error could not be better
+      assert.deepStrictEqual(calls, [1, 1, 3, 1, 2])
+    })
+
     it('gives the best error that the replay finds the same tests as onError', async () => {
       await writeSavedVariants({ a: 1, seed: null }, { a: 2, seed: null })
 
@@ -759,11 +787,12 @@ describe('test-variants > saveErrorVariants', () => {
       assert.deepStrictEqual(replayedArgs, [1])
     })
 
-    it('does not call onModeChange when abortSignal aborts in the last replayed variant', async () => {
+    it('when abortSignal aborts in the last replayed variant, the run does not begin: no onModeChange, and no further message', async () => {
       await writeSavedVariants({ a: 1, seed: null })
 
       const abortController = new AbortControllerFast()
       let modeChangeCount = 0
+      const messages: string[] = []
       const testFunc = createTestVariants((_: { a: number }) => {
         abortController.abort(new Error('aborted by user'))
       })
@@ -772,7 +801,11 @@ describe('test-variants > saveErrorVariants', () => {
         async () =>
           testFunc({ a: [1, 2] })({
             saveErrorVariants: { dir: TEST_DIR },
-            log: false,
+            log: {
+              func: (_type, message) => {
+                messages.push(message)
+              },
+            },
             abortSignal: abortController.signal,
             onModeChange: () => {
               modeChangeCount++
@@ -781,6 +814,8 @@ describe('test-variants > saveErrorVariants', () => {
         /aborted by user/,
       )
       assert.strictEqual(modeChangeCount, 0)
+      assert.strictEqual(messages.length, 1)
+      assert.match(messages[0], /replay, files: 1\/1/)
     })
 
     it('aborts the signal of the tests on replay failure', async () => {

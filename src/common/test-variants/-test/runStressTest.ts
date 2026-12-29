@@ -50,6 +50,15 @@ export async function runStressTest(
     errorVariantIndex: ['none', 0, 'last', null],
     errorVariantsCountMax: ({ errorVariantIndex }) =>
       errorVariantIndex === 'none' ? [1] : [1, 2, 3],
+    withSavedVariants: [false, true, null],
+    savedVariantsCountMax: ({ withSavedVariants }) =>
+      withSavedVariants === false ? [1] : [1, 2, 3],
+    savedAttemptsMax: ({ withSavedVariants }) =>
+      withSavedVariants === false ? [1] : [1, 2, 3],
+    useToFindBestError: ({ withSavedVariants }) =>
+      withSavedVariants === false ? [false] : [false, true, null],
+    extendTemplates: ({ withSavedVariants }) =>
+      withSavedVariants === false ? [false] : [false, true, null],
     withOnStart: [false, true, null],
     withOnEnd: [false, true, null],
     asyncCallbacks: [false, true, null],
@@ -72,9 +81,9 @@ export async function runStressTest(
       limitArgOnError: true,
     },
     saveErrorVariants: {
-      // The date of the last change of the generators. A saved variant holds the args with a seed, from which changed
-      // generators make another case. So with such a change, begin a new folder
-      dir: 'tmp/test/runStressTest/variants-2026-12-29',
+      // The date of the last change of the generators, with a number for a second change on one day. A saved variant holds the
+      // args with a seed, from which changed generators make another case. So with such a change, begin a new folder
+      dir: 'tmp/test/runStressTest/variants-2026-12-29-2',
       attemptsPerVariant: 10,
       useToFindBestError: options?.useToFindBestError,
     },

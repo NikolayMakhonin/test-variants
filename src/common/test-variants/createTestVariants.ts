@@ -20,7 +20,7 @@ export function createTestVariants<Args extends Obj>(
  */
 export function createTestVariantsWithStore<Args extends Obj>(
   test: TestVariantsTest<Args>,
-  createSaveErrorVariantsStore: CreateSaveErrorVariantsStore | null,
+  createSaveErrorVariantsStore: CreateSaveErrorVariantsStore<Args> | null,
 ): TestVariantsSetArgs<Args> {
   return function testVariantsArgs(args) {
     return async function testVariantsCall(optionsOrNull) {

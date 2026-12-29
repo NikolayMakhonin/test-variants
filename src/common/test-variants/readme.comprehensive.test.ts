@@ -675,11 +675,12 @@ describe('README comprehensive', () => {
     expect(await getReports(2)).toEqual([])
   })
 
-  it('abortSignal: a signal aborted before the run lets no test run', async () => {
+  it('abortSignal: a signal aborted before the run lets no test run, and the log stays empty', async () => {
     const abortController = new AbortControllerFast()
     const reason = new Error('aborted by user')
     abortController.abort(reason)
     let calls = 0
+    const messages: string[] = []
 
     const testVariants = createTestVariants(() => {
       calls++
@@ -687,11 +688,12 @@ describe('README comprehensive', () => {
 
     await expect(
       testVariants({ a: [1, 2] })({
-        log: false,
+        log: { func: (_, message) => messages.push(message) },
         abortSignal: abortController.signal,
       }),
     ).rejects.toBe(reason)
     expect(calls).toBe(0)
+    expect(messages).toEqual([])
   })
 
   it('abortSignal: the run picks no other variant after an abort during its wait for other events', async () => {

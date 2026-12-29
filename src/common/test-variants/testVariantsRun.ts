@@ -70,8 +70,8 @@ export async function testVariantsRun<Args extends Obj>(
       await replaySavedVariants(runContext, store, runLogger)
     }
 
-    runLogger.logStart()
     abortController.signal.throwIfAborted()
+    runLogger.logStart()
 
     const modeChangeResult = handleModeChange(runContext)
     if (isPromiseLike(modeChangeResult)) {
