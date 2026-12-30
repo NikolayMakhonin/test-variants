@@ -318,13 +318,18 @@ export class LogInvariant {
     }
   }
 
-  /** Checks that no progress message is missing. Each comes as soon as its interval ends, also while a test runs */
+  /**
+   * Checks that no progress message is missing. Each comes at the moment when its interval ends, also while a test runs.
+   * At this very moment it can still be to come: a timer of the same moment that was set before the timer of the message
+   * runs first, and if it ends a test, the run picks the next test before the message. So a message is missing only once
+   * more than the interval has passed
+   */
   #checkProgress(): void {
     const time = this.#getTimeSinceProgress()
     if (
       this.#progressInterval &&
       time != null &&
-      time >= this.#progressInterval
+      time > this.#progressInterval
     ) {
       throw new Error(
         `[test][LogInvariant] the last progress message has come ${time} ms ago; expected: a new one after ${this.#progressInterval} ms`,
