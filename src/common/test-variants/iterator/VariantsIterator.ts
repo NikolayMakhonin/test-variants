@@ -3,7 +3,7 @@ import type {
   ArgsWithSeed,
   BaseModeConfig,
   ModeConfig,
-  TestVariantsBestError,
+  TestErrorEvent,
   TestVariantsRunOptions,
 } from '../types'
 import { extendTemplates, hasTemplates } from './helpers/template'
@@ -45,7 +45,7 @@ export class VariantsIterator<Args extends Obj> {
   readonly #countedModes: readonly ModeCursor<Args>[]
   /** How often each of these modes has to make its cycles */
   readonly #cycles: number
-  #bestError: TestVariantsBestError<Args> | null = null
+  #bestError: TestErrorEvent<Args> | null = null
   /** The mode that has searched a variant last */
   #modeLast: ModeCursor<Args>
   /** How many tests have begun */
@@ -84,7 +84,7 @@ export class VariantsIterator<Args extends Obj> {
   }
 
   /** The best error that addError has got, or null */
-  get bestError(): TestVariantsBestError<Args> | null {
+  get bestError(): TestErrorEvent<Args> | null {
     return this.#bestError
   }
 
@@ -145,7 +145,7 @@ export class VariantsIterator<Args extends Obj> {
    * Leaves only the variants that can give a better error than this one. Returns whether it is the best error now. An
    * error whose args the templates do not give leaves all variants, and is the best one only as long as there is no other
    */
-  addError(error: TestVariantsBestError<Args>): boolean {
+  addError(error: TestErrorEvent<Args>): boolean {
     const variant = this.findByArgs(error.args)
     if (variant) {
       this.#searchCursor.setLimit(variant.indexes)

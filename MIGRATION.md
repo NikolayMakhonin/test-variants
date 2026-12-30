@@ -1,6 +1,6 @@
 # Migration guide
 
-This guide lists only the changes after which your code still compiles and passes the type check, but works differently. Search it for the names of the options that you use, and check the places of your code that use them. The first entry concerns every use of `createTestVariants`.
+This guide lists only the changes after which your code still compiles and passes the type check, but works differently. Search it for the names of the options that you use, and check the places of your code that use them. The first two entries concern every use of `createTestVariants`.
 
 ## From version 5 to 6
 
@@ -15,9 +15,23 @@ Your test now gets exactly the values that you list. In version 5 it got copies 
 
 If you use `saveErrorVariants`, the second change also concerns some of the files that version 5 has saved. If the test failed for a variant with `undefined`, its file contains `null` instead. The run now skips this file, because you do not list `null`. The log shows `replay skipped, args not in template` and the path of the file. Remove this `null` from the file together with its name, for example change `{ "a": null, "b": 2 }` to `{ "b": 2 }`.
 
+### The error of a run, `bestError`
+
+This entry concerns code that looks at the error with which a run rejects, for example `await expect(run).rejects.toThrow(MyError)`, or a `catch` that reads a property of the error.
+
+If a test fails, the run now rejects with a `TestVariantsError`. Its message begins with the message of the error of your test, and then tells the args of the failed test and how many tests came before it. The error of your test is its `cause`. Version 5 rejected with the error of your test itself. So check three things:
+
+- If your code checks the class of the error, or compares it with an error of yours, check its `cause` instead, for example `expect(error.cause).toBeInstanceOf(MyError)`.
+- If your code reads a property that your own error has, such as `error.code`, read it from `error.cause`.
+- If your code compares the whole message, compare the message of `error.cause`. A check that looks for a part of the message, such as `rejects.toThrow('not found')`, works as before.
+
+An error that `onStart`, `onEnd`, or `onError` throws comes in the same way, as the `cause` of a `TestVariantsError`. Every other error comes as it is: the reason of an abort, and an error of `onModeChange`, of `getSeed`, or of a function that returns the values of a parameter.
+
+With `dontThrowIfError`, `bestError` is now this `TestVariantsError` too. In version 5 it was an object with the fields `error`, `args`, and `tests`. So a comparison of `bestError` with such an object now fails. Compare `bestError.cause`, `bestError.args`, and `bestError.tests` instead.
+
 ### `parallel`
 
-This entry concerns runs that have no `findBestError`, and `parallel` greater than 1 or `true`. If a test fails, the run now starts no other tests. It waits for the tests that are running, and rejects with the error of the test that failed first. Version 5 went on with the other variants, one at a time, until another test failed or no variants were left. If you need the results of the other variants after an error, catch the errors inside your test and collect them.
+This entry concerns runs that have no `findBestError`, and `parallel` greater than 1 or `true`. If a test fails, the run now starts no other tests. It waits for the tests that are running, and the test that failed first gives the error of the run. Version 5 went on with the other variants, one at a time, until another test failed or no variants were left. If you need the results of the other variants after an error, catch the errors inside your test and collect them.
 
 ### `iterationModes`
 
@@ -40,7 +54,7 @@ onEnd: ({ args }) => {
 
 ### `onEnd`
 
-If `onEnd` throws after a test that has passed, for example because it checks the result, the run rejects with this error, as in version 5. If the test was not async, version 5 also called `onEnd` again, and then `onError`, with this error. This no longer happens. If your `onError` must get such an error, move the check from `onEnd` into your test.
+If `onEnd` throws after a test that has passed, for example because it checks the result, this error ends the run, as in version 5. If the test was not async, version 5 also called `onEnd` again, and then `onError`, with this error. This no longer happens. If your `onError` must get such an error, move the check from `onEnd` into your test.
 
 ### `onError`
 
@@ -70,6 +84,6 @@ One option, `yieldInterval`, takes the place of these three. It does what `GC_In
 
 An async test that takes longer than its `timeout` now always fails with a `TimeoutError`. Version 5 checked the time only once in 100 ms, so a test that ended before the next check passed. For example, a test of 90 ms passed with `timeout: 20`. If your tests need more time, raise `timeout`.
 
-If your test throws an error of its own because the timeout has aborted its signal, the run now always rejects with the `TimeoutError`, and your error is lost. In version 5 the run could reject with your error. If your error tells you something, for example at which step the test hangs, write it to the console before you throw it.
+If your test throws an error of its own because the timeout has aborted its signal, the test now always fails with the `TimeoutError`, and your error is lost. In version 5 the test could fail with your error. If your error tells you something, for example at which step the test hangs, write it to the console before you throw it.
 
-`TimeoutError` is now the class of `@flemist/simple-utils`. If your code checks `error instanceof TimeoutError`, this is now also true for a timeout of that package inside of your test, for example of its `withTimeout`. In version 5 it was true only for the option `timeout`. If you need to tell the two apart, look at the message of the error: for the option `timeout`, it begins with `[test-variants]`.
+`TimeoutError` is now the class of `@flemist/simple-utils`. If your code checks whether the error of a test is an `instanceof TimeoutError`, this is now also true for a timeout of that package inside of your test, for example of its `withTimeout`. In version 5 it was true only for the option `timeout`. If you need to tell the two apart, look at the message of this error: for the option `timeout`, it begins with `[test-variants]`.

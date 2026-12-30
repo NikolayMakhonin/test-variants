@@ -43,7 +43,11 @@ describe('build', { timeout: 2 * 60 * 1000 }, () => {
   }
 
   it('cjs and esm entries export the public names alone', async () => {
-    const names = new Set(['createTestVariants', 'TimeoutError'])
+    const names = new Set([
+      'createTestVariants',
+      'TestVariantsError',
+      'TimeoutError',
+    ])
     const require = createRequire(import.meta.url)
     for (let i = 0; i < ENTRIES.length; i++) {
       const entry = path.join(OUT_DIR, ENTRIES[i])

@@ -1,7 +1,7 @@
 import { type ClockMock, formatAny } from '@flemist/simple-utils'
+import { TestVariantsError } from '../../TestVariantsError'
 import type { TestErrorEvent, TestVariantsResult } from '../../types'
 import { getParallelLimit } from '../helpers/getParallelLimit'
-import { isShallowEqual } from '../helpers/isShallowEqual'
 import type { RunModel } from '../RunModel'
 import type { RunOptions, TestArgs } from '../types'
 
@@ -21,7 +21,14 @@ type ModeChangeError = {
   time: number
 }
 
-/** Checks that a run with errors throws the best of them, or returns it with dontThrowIfError */
+type ErrorsToThrow = {
+  /** The failed tests. The run throws a TestVariantsError of one of them */
+  events: TestErrorEvent<TestArgs>[]
+  /** The errors that the run throws as they are: that of onModeChange, and the reason of an abort */
+  others: unknown[]
+}
+
+/** Checks that a run with errors throws a TestVariantsError of the best of them, or returns it with dontThrowIfError */
 export class ErrorInvariant {
   readonly #runOptions: RunOptions
   readonly #runModel: RunModel
@@ -72,48 +79,51 @@ export class ErrorInvariant {
   ): void {
     const bestErrors = this.#getBestErrors()
     const bestError = result?.bestError
-    const errorsToThrow = this.#getErrorsToThrow(bestErrors, abortReason)
+    const { events, others } = this.#getErrorsToThrow(bestErrors, abortReason)
     const isExpected =
-      errorsToThrow.length > 0
-        ? errorsToThrow.includes(caughtError)
+      events.length > 0 || others.length > 0
+        ? isErrorOfEvents(events, caughtError) || others.includes(caughtError)
         : caughtError == null &&
           (bestError
-            ? bestErrors.some(o => isShallowEqual(o, bestError))
+            ? isErrorOfEvents(bestErrors, bestError)
             : bestErrors.length === 0)
     if (!isExpected) {
       throw new Error(
-        `[test][ErrorInvariant] the run throws ${formatAny(caughtError)} and returns ${formatAny(bestError)}; expected to throw one of ${formatAny(errorsToThrow)}, or to return one of ${formatAny(bestErrors)}`,
+        `[test][ErrorInvariant] the run throws ${formatAny(caughtError)} and returns ${formatAny(bestError)}; expected to throw a TestVariantsError of one of ${formatAny(events)}, or one of ${formatAny(others)}, or to return a TestVariantsError of one of ${formatAny(bestErrors)}`,
       )
     }
   }
 
-  /** The errors one of which the run should throw. When there are none, the run should throw nothing */
+  /** What the run should throw. When both lists are empty, the run should throw nothing */
   #getErrorsToThrow(
     bestErrors: TestErrorEvent<TestArgs>[],
     abortReason: unknown,
-  ): unknown[] {
+  ): ErrorsToThrow {
     const { findBestError } = this.#runOptions
-    const errors = bestErrors.map((o): unknown => o.error)
     const modeChangeError = this.#modeChangeError
     if (modeChangeError) {
-      if (findBestError || errors.length === 0) {
-        return [modeChangeError.error]
+      if (findBestError || bestErrors.length === 0) {
+        return { events: [], others: [modeChangeError.error] }
       }
       // A test of a parallel run has failed too, and its error ends the run if it comes first. The callbacks of this test can
       // last until after the error of onModeChange. In the same moment, the order is unknown
       const timeFirst = Math.min(...this.#failureTimes.values())
-      return timeFirst < modeChangeError.time
-        ? errors
-        : [modeChangeError.error, ...errors]
+      return {
+        events: bestErrors,
+        others: timeFirst < modeChangeError.time ? [] : [modeChangeError.error],
+      }
     }
     // The variant has failed before the abort, which has come only during a callback of its test
-    if (errors.length > 0 && this.#runModel.doesErrorEndRun) {
-      return errors
+    if (bestErrors.length > 0 && this.#runModel.doesErrorEndRun) {
+      return { events: bestErrors, others: [] }
     }
     if (abortReason != null) {
-      return [abortReason]
+      return { events: [], others: [abortReason] }
     }
-    return findBestError?.dontThrowIfError ? [] : errors
+    return {
+      events: findBestError?.dontThrowIfError ? [] : bestErrors,
+      others: [],
+    }
   }
 
   /** The errors that the run can end with. A parallel run handles the errors of one moment in an unknown order */
@@ -138,4 +148,23 @@ export class ErrorInvariant {
     }
     return errors.map(o => o.event)
   }
+}
+
+/**
+ * Whether the value is a TestVariantsError of one of the failed tests: with the error of this test as its cause, and with
+ * its args and its index
+ */
+function isErrorOfEvents(
+  events: readonly TestErrorEvent<TestArgs>[],
+  value: unknown,
+): boolean {
+  return (
+    value instanceof TestVariantsError &&
+    events.some(
+      o =>
+        o.error === value.cause &&
+        o.args === value.args &&
+        o.tests === value.tests,
+    )
+  )
 }

@@ -1,5 +1,6 @@
 import { AbortError } from '@flemist/abort-controller-fast'
 import { isPromiseLike, type Obj, waitMicrotasks } from '@flemist/simple-utils'
+import { TestVariantsError } from '../TestVariantsError'
 import type { TestVariantsResult } from '../types'
 import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
@@ -15,19 +16,14 @@ const ABORT_REASON_ENDED = /* @__PURE__ */ new AbortError(
 
 /**
  * Makes the run from its start to its end: first the tests of the saved variants, and then the turns of the modes. Rejects
- * with the error that ends the run, or at the end with the best error, unless the option dontThrowIfError is on
+ * with the error that ends the run. The error of a failed test comes as a TestVariantsError, also the best one at the end.
+ * With the option dontThrowIfError, the run gives the best one as bestError instead
  */
 export async function runTestVariants<Args extends Obj>(
   runContext: RunContext<Args>,
 ): Promise<TestVariantsResult<Args>> {
-  const {
-    options,
-    variantsIterator,
-    abortController,
-    state,
-    runLogger,
-    store,
-  } = runContext
+  const { options, variantsIterator, abortController, runLogger, store } =
+    runContext
   const { signal } = abortController
 
   // The loop reads aborted twice per variant. With a signal of combineAbortSignals, which looks through its sources at
@@ -76,8 +72,22 @@ export async function runTestVariants<Args extends Obj>(
   // tests have left running can end before the run does
   await waitMicrotasks()
 
-  if (bestError && !options.findBestError?.dontThrowIfError) {
-    throw bestError.error
+  return getRunResult(runContext)
+}
+
+/**
+ * Gives the result of a run that has come to its end. If a test has failed, the best error is thrown instead, as a
+ * TestVariantsError. With the option dontThrowIfError, the result holds this error
+ */
+function getRunResult<Args extends Obj>(
+  runContext: RunContext<Args>,
+): TestVariantsResult<Args> {
+  const { options, variantsIterator, state, runLogger } = runContext
+  const { bestError } = variantsIterator
+  const variantError =
+    bestError && new TestVariantsError(bestError, runLogger.format)
+  if (variantError && !options.findBestError?.dontThrowIfError) {
+    throw variantError
   }
-  return { iterations: state.iterations, bestError }
+  return { iterations: state.iterations, bestError: variantError }
 }

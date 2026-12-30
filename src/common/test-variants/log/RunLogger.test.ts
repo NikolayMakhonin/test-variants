@@ -148,6 +148,14 @@ describe('RunLogger', () => {
     expect(getErrorLog({ debug: true, error: false })).toEqual([debug])
   })
 
+  it('format gives the text of a value as the messages show it', () => {
+    const { logger } = createLogger()
+    expect(logger.format({ a: 1 })).toBe('{"a":1}')
+    expect(logger.format(new Error('error of the test'))).toBe(
+      'error of the test',
+    )
+  })
+
   it('logMode shows a mode again only after another one', () => {
     const modeSource = { mode: MODES[0], modeIndex: 0 }
     const { messages, logger } = createLogger(null, modeSource)

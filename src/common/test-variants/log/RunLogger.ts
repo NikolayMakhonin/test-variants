@@ -5,8 +5,18 @@ import {
 } from '@flemist/simple-utils'
 import type { VariantsIterator } from '../iterator/VariantsIterator'
 import type { RunState } from '../run/createRunState'
-import type { TestVariantsLogType, TestVariantsRunOptions } from '../types'
-import { formatMemory, formatModeConfig, formatTestStats } from './format'
+import type {
+  TestVariantsLogFormat,
+  TestVariantsLogType,
+  TestVariantsRunOptions,
+} from '../types'
+import {
+  formatErrorVariant,
+  formatMemory,
+  formatModeConfig,
+  formatTestStats,
+  LOG_PREFIX,
+} from './format'
 import { getMemoryUsage } from './getMemoryUsage'
 import { type LogOptionsResolved, resolveLogOptions } from './resolveLogOptions'
 
@@ -51,6 +61,11 @@ export class RunLogger {
     this.#timeStart = clockTime.value()
     this.#memoryStart = getMemoryUsage()
     this.#memoryIntervalStart = this.#memoryStart
+  }
+
+  /** Gives the text of a value as the messages of the log show it */
+  get format(): TestVariantsLogFormat {
+    return this.#options.format
   }
 
   logReplaySkipped(file: string): void {
@@ -112,7 +127,7 @@ export class RunLogger {
       const { format } = this.#options
       this.#write(
         'error',
-        `error variant: ${format(args)}\ntests: ${tests}\n${format(error)}`,
+        `${formatErrorVariant(args, tests, format)}\n${format(error)}`,
       )
     }
   }
@@ -174,6 +189,6 @@ export class RunLogger {
   }
 
   #write(type: TestVariantsLogType, text: string): void {
-    this.#options.func(type, `[test-variants] ${text}`)
+    this.#options.func(type, `${LOG_PREFIX} ${text}`)
   }
 }

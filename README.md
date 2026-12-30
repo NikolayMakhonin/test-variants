@@ -42,7 +42,7 @@ it('removeAt', async () => {
 
 This makes 16 tests, one for each index of each array. Such a combination of values, for example `length` 3 with `index` 0, is called a variant. For `length` 0, the list of `index` is empty, so there is no variant with this length.
 
-The test can be sync or async. The first error ends the run, and the promise rejects with it. The log shows which variant has failed, and how many tests came before it. For example, it shows this if `removeAt` calls `splice(index)` instead of `splice(index, 1)`:
+The test can be sync or async. The first error ends the run, and the promise rejects with a `TestVariantsError`. Its message is that of your error, followed by the variant that has failed and by the number of tests before it, so the report of your test framework tells them too. Your error is the `cause` of this error, and its `args` and `tests` hold the variant and that number. The log shows them as well. For example, it shows this if `removeAt` calls `splice(index)` instead of `splice(index, 1)`:
 
 ```
 [test-variants] error variant: {
@@ -108,7 +108,7 @@ it('sortNumbers', { timeout: 20_000 }, async () => {
 })
 ```
 
-Now the last error in the log shows what is wrong:
+Now the error of the run shows what is wrong, and so does the last error in the log:
 
 ```
 [test-variants] error variant: {
@@ -137,7 +137,7 @@ If the values of an arg are objects or arrays, the run cannot find the saved one
 
 ## Async tests
 
-If your test is async, `parallel` lets several tests run at the same time, and a test that takes longer than `timeout` fails with a `TimeoutError`. The second argument of the test has a signal, which aborts when the test should stop:
+If your test is async, `parallel` lets several tests run at the same time, and a test that takes longer than `timeout` fails with a `TimeoutError`, which the error of the run then has as its `cause`. The second argument of the test has a signal, which aborts when the test should stop:
 
 ```ts
 import { loadUser } from './loadUser'
@@ -234,7 +234,7 @@ await testRemoveAt({ length: [1, 2, 3], index: [0] })({
 })
 ```
 
-The run resolves with `{ iterations, bestError }`. `iterations` is the count of the tests that have passed. A test that makes many checks in a loop of its own can return their number to have them counted instead. With `findBestError: { dontThrowIfError: true }`, the run does not reject with the error that it has found, but gives it as `bestError`, with the args of its variant. Without such an error, `bestError` is null.
+The run resolves with `{ iterations, bestError }`. `iterations` is the count of the tests that have passed. A test that makes many checks in a loop of its own can return their number to have them counted instead. With `findBestError: { dontThrowIfError: true }`, the run does not reject with the `TestVariantsError` that it has found, but gives it as `bestError`. Without such an error, `bestError` is null.
 
 ## License
 

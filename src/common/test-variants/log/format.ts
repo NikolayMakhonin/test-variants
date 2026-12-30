@@ -1,4 +1,4 @@
-import type { ModeConfig } from '../types'
+import type { ModeConfig, TestVariantsLogFormat } from '../types'
 
 /**
  * The end of a message, such as `, memory: 148MB (+8.8MB)`, with the change since memoryPrev in parentheses. Without
@@ -47,6 +47,21 @@ export function formatModeConfig(
     }
   }
   return result
+}
+
+/** Each message of the log begins with this mark, and so does the text that the error of a run has about its variant */
+export const LOG_PREFIX = '[test-variants]'
+
+/**
+ * The text that names a failed test: its args, and in a line of its own its index, such as `tests: 5`. `format` gives the
+ * text of the args
+ */
+export function formatErrorVariant(
+  args: unknown,
+  tests: number,
+  format: TestVariantsLogFormat,
+): string {
+  return `error variant: ${format(args)}\ntests: ${tests}`
 }
 
 /* eslint-disable @typescript-eslint/no-magic-numbers -- The numbers are those of the units, such as 60 seconds of a minute,

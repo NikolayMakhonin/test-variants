@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { ModeConfig } from '../types'
-import { formatMemory, formatModeConfig, formatTestStats } from './format'
+import {
+  formatErrorVariant,
+  formatMemory,
+  formatModeConfig,
+  formatTestStats,
+} from './format'
 
 describe('formatTestStats', () => {
   it('base', () => {
@@ -84,6 +89,14 @@ describe('formatModeConfig', () => {
     test(
       { mode: 'forward', cycles: 2, attemptsPerVariant: 3 },
       'forward, cycles=2, attemptsPerVariant=3',
+    )
+  })
+})
+
+describe('formatErrorVariant', () => {
+  it('base', () => {
+    expect(formatErrorVariant({ a: 1 }, 5, o => JSON.stringify(o))).toBe(
+      'error variant: {"a":1}\ntests: 5',
     )
   })
 })

@@ -2,6 +2,7 @@
 import type { IAbortSignalFast } from '@flemist/abort-controller-fast'
 import type { IClock, Obj, PromiseLikeOrValue } from '@flemist/simple-utils'
 import type { TestVariantsTemplates } from './iterator/types'
+import type { TestVariantsError } from './TestVariantsError'
 
 /**
  * Tests one variant, which is one combination of the values of the args. Each call counts as one test. The test fails if
@@ -68,8 +69,9 @@ export type TestVariantsTemplatesExt<
 }
 
 /**
- * Runs the tests. The promise rejects with the error that ends the run. With findBestError, an error of a test does not
- * end the run, and the promise rejects at the end with the best error
+ * Runs the tests. The promise rejects with the error that ends the run. The error of a failed test comes as a
+ * TestVariantsError, which names its variant. With findBestError, an error of a test does not end the run, and the promise
+ * rejects at the end with the best error
  */
 export type TestVariantsCall<Args extends Obj> = <SavedArgs = Args>(
   options?: null | TestVariantsRunOptions<Args, SavedArgs>,
@@ -419,7 +421,10 @@ export type TestVariantsLogOptions = {
   debug?: null | boolean
   /** Gets each message. Default: console.log */
   func?: null | TestVariantsLogFunc
-  /** Gives the text of the args, the events, and the errors in the messages. Default: formatAny of simple-utils */
+  /**
+   * Gives the text of the args, the events, and the errors in the messages, and the text of the args in the message of a
+   * TestVariantsError. Default: formatAny of simple-utils
+   */
   format?: null | TestVariantsLogFormat
 }
 
@@ -444,13 +449,5 @@ export type TestVariantsResult<Args extends Obj> = {
    * The best error, if dontThrowIfError of findBestError is true and a test has failed, and otherwise null. Without
    * dontThrowIfError, the run rejects with the error
    */
-  bestError: null | TestVariantsBestError<Args>
-}
-
-export type TestVariantsBestError<Args extends Obj> = {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- A test can throw any value, and code reads its message without a cast
-  error: any
-  args: ArgsWithSeed<Args>
-  /** How many tests had started before the failed one. The tests of saved variants count here */
-  tests: number
+  bestError: null | TestVariantsError<Args>
 }

@@ -1,4 +1,5 @@
 import { formatAny } from '@flemist/simple-utils'
+import { TestVariantsError } from '../../TestVariantsError'
 import type { TestErrorEvent, TestVariantsResult } from '../../types'
 import { getParallelLimit } from '../helpers/getParallelLimit'
 import type { RunModel } from '../RunModel'
@@ -59,7 +60,10 @@ export class SavesInvariant {
     result: null | TestVariantsResult<TestArgs>,
     caughtError: unknown,
   ): void {
-    const error: unknown = result ? result.bestError?.error : caughtError
+    const runError: unknown = result ? result.bestError : caughtError
+    // The error of a failed test is the cause of what the run throws or returns for it
+    const error: unknown =
+      runError instanceof TestVariantsError ? runError.cause : runError
     // There are none when the run ends without an error, with that of a saved variant, or by an abort
     const args = this.#errorArgs.get(error)
     const isLastWrong = args != null && args !== this.#savedLast

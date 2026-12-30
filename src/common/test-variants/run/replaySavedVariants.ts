@@ -1,13 +1,15 @@
 import { compareJsonLike, type Obj } from '@flemist/simple-utils'
 import type { TemplateVariant } from '../iterator/VariantsIterator'
+import { TestVariantsError } from '../TestVariantsError'
 import type { ArgsWithSeed } from '../types'
+import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
 import type { SavedVariant, SaveErrorVariantsStore } from './types'
 
 /**
  * Tests the variants of the store one at a time, in the order of the mode `forward`, until the first error. This is the
- * best error among them. It ends the run, and is thrown. But with useToFindBestError, the run goes on after the replay
- * with the variants that can give a better error
+ * best error among them. It ends the run, and is thrown as a TestVariantsError. But with useToFindBestError, the run goes
+ * on after the replay with the variants that can give a better error
  */
 export async function replaySavedVariants<Args extends Obj>(
   runContext: RunContext<Args>,
@@ -82,6 +84,7 @@ async function testSavedVariant<Args extends Obj>(
     variantsIterator,
     abortController,
     state,
+    runLogger,
     yieldToEventLoop,
   } = runContext
   const { attemptsPerVariant, useToFindBestError } = options.replayOptions
@@ -101,7 +104,9 @@ async function testSavedVariant<Args extends Obj>(
       }
     } catch (error) {
       if (!options.findBestError || !useToFindBestError) {
-        throw error
+        // The signal of the tests gets the error of the test as its reason, as when a test of a mode ends the run
+        abortWithErrorLog(abortController, error, runLogger)
+        throw new TestVariantsError({ error, args, tests }, runLogger.format)
       }
       state.firstFailedTestIndex ??= tests
       state.failedTests.delete(tests)
