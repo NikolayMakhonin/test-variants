@@ -195,16 +195,32 @@ describe('VariantsIterator', () => {
     test(1, [forward, random], 'f1 r11')
     test(1, [random, forward], 'r11 f1')
     test(1, [forward, random], 'f1 r11 f1 r11', { cycles: 2 })
-    // Random modes alone go on until a limit of the run
-    test(1, [random, random], 'r11 r11 r1', { limitTests: 5, cycles: 0 })
+    // Random modes alone go on until a limit of the run. Only a given value of cycles limits their turns
+    test(1, [random, random], 'r11 r11 r1', { limitTests: 5 })
+    test(1, [random, random], 'r11 r11 r1', { limitTests: 5, cycles: null })
+    test(1, [random, random], 'r11 r11', { cycles: 1 })
+    test(1, [random], 'r11 r11 r11', { cycles: 3 })
+    test(1, [random, random], 'r11 r11 r1', { limitTests: 5, cycles: 2 })
+    test(1, [random], 'r', { cycles: 0 })
+    test(1, [random, { mode: 'random', limitTests: 0 }], 'r11 r', { cycles: 1 })
+    test(1, [random, { mode: 'random' }], 'r11 r111', {
+      limitTests: 5,
+      cycles: 1,
+    })
 
-    // A mode that can make no test does not count either
-    test(2, [{ mode: 'forward', limitTests: 0 }, backward], 'f b21')
+    // A mode that can make no test counts as missing
+    const forwardOff: ModeConfig = { mode: 'forward', limitTests: 0 }
+    test(2, [forwardOff, backward], 'f b21')
     test(2, [backward, { mode: 'forward', cycles: 0 }], 'b21 f')
     test(2, [{ mode: 'forward', attemptsPerVariant: 0 }, backward], 'f b21')
     test(1, [{ mode: 'random', limitTests: 0 }, forward], 'r f1')
     test(1, [{ mode: 'random', limitTests: 0 }], 'r')
-    test(1, [{ mode: 'forward', limitTests: 0 }, random], 'f')
+    test(1, [forwardOff], 'f')
+    // So the random mode beside it is alone
+    test(1, [forwardOff, random], 'f r11 f r11 f r1', { limitTests: 5 })
+    test(1, [forwardOff, random], 'f r11', { cycles: 1 })
+    test(1, [random, forwardOff], 'r11 f r11 f', { cycles: 2 })
+    test(1, [forwardOff, { mode: 'random', limitTests: 0 }], 'f')
 
     // Without a variant, no other mode begins
     test(0, [forward, backward, random], 'f', { cycles: 2 })
@@ -255,8 +271,7 @@ describe('VariantsIterator', () => {
           args.a === failedVariant &&
           (!failedMode || iterator.mode.mode === failedMode)
         ) {
-          const indexes = [...iterator.indexes]
-          iterator.addError(indexes)
+          iterator.addError({ args, indexes: [...iterator.indexes] })
         }
       })
       expect(turns).toBe(expected)
@@ -366,7 +381,7 @@ describe('VariantsIterator', () => {
 
     // The error of a saved variant, whose test does not count here
     const iterator = createIterator(1, {})
-    iterator.addError([0])
+    iterator.addError({ args: { a: 1 }, indexes: [0] })
     expect(getTurns(iterator)).toBe('f')
     iterator.throwIfNoTests()
   })
@@ -375,7 +390,8 @@ describe('VariantsIterator', () => {
     const iterator = createIterator(3, {})
 
     function test(a: number, isBest: boolean): void {
-      expect(iterator.addError([a - 1])).toBe(isBest)
+      const variant = { args: { a }, indexes: [a - 1] }
+      expect(iterator.addError(variant)).toBe(isBest)
     }
 
     test(3, true)
@@ -406,15 +422,15 @@ describe('VariantsIterator', () => {
           limitArgOnError: true,
           clockInternal: clockReal,
         })
-        // Before the first error, because findByArgs finds only the variants before it
-        const variants = order.map(o => {
-          const [a, b] = o.split('-').map(Number)
-          return iterator.findByArgs({ a, b })!
-        })
         let best = ''
-        for (const { args, indexes } of variants) {
-          if (iterator.addError(indexes)) {
-            best = `${args.a}-${args.b}`
+        for (const error of order) {
+          const [a, b] = error.split('-').map(Number)
+          const args = { a, b }
+          const valuesB =
+            typeof templateB === 'function' ? templateB(args) : templateB
+          const indexes = [a - 1, valuesB.indexOf(b)]
+          if (iterator.addError({ args, indexes })) {
+            best = error
           }
         }
         expect(best, order.join(' ')).toBe(expectedBest)
@@ -446,16 +462,16 @@ describe('VariantsIterator', () => {
       templates: { a: () => values },
       clockInternal: clockReal,
     })
-    iterator.next()
-    const indexes = [...iterator.indexes]
+    const args = iterator.next()!
+    const variant = { args, indexes: [...iterator.indexes] }
     values = []
 
-    expect(iterator.addError(indexes)).toBe(true)
+    expect(iterator.addError(variant)).toBe(true)
     // A second error of this kind does not take its place
-    expect(iterator.addError(indexes)).toBe(false)
+    expect(iterator.addError(variant)).toBe(false)
   })
 
-  it('addError: an error limits nothing when a template function gives fewer values than for its test', () => {
+  it('addError: when a template function gives fewer values than for the failed test, the next tests get all of them', () => {
     type Item = { id: number }
     let items: Item[] = [{ id: 1 }, { id: 2 }]
     const iterator = new VariantsIterator<{ a: number; b: Item }>({
@@ -470,11 +486,12 @@ describe('VariantsIterator', () => {
     iterator.next()
     iterator.next()
     iterator.next()
-    expect(iterator.next()).toEqual({ a: 2, b: { id: 2 } })
+    const args = iterator.next()!
+    expect(args).toEqual({ a: 2, b: { id: 2 } })
     const indexes = [...iterator.indexes]
     items = [{ id: 1 }]
 
-    expect(iterator.addError(indexes)).toBe(true)
+    expect(iterator.addError({ args, indexes })).toBe(true)
     // The second cycle has all variants that the function gives now
     expect(iterator.next()).toBeNull()
     expect(iterator.nextMode()).toBe(true)
@@ -494,8 +511,7 @@ describe('VariantsIterator', () => {
     })
     const turns = getTurns(iterator, args => {
       if (args.a === 5) {
-        const indexes = [...iterator.indexes]
-        iterator.addError(indexes)
+        iterator.addError({ args, indexes: [...iterator.indexes] })
       }
     })
     // Near a=5 are a=1, a=3, and a=4
@@ -531,7 +547,7 @@ describe('VariantsIterator', () => {
           args.c >= best.c &&
           args.d >= best.d
         ) {
-          iterator.addError(indexes)
+          iterator.addError({ args, indexes })
         }
         args = iterator.next()!
         indexes = [...iterator.indexes]
@@ -617,52 +633,6 @@ describe('VariantsIterator', () => {
     }
     expect(() => iteratorWithSeed.next()).toThrow('getSeed')
     expect(iteratorWithSeed.args).toEqual({ a: 2 })
-  })
-
-  it('findByArgs: gives the values of the templates in place of equal ones, and the seed if there is one', () => {
-    const values = [{ id: 1 }, { id: 2 }]
-    const iterator = new VariantsIterator<{ a: object; b?: number }>({
-      templates: { a: values, b: [3, undefined] },
-      equals: deepEqualJsonLike,
-      clockInternal: clockReal,
-    })
-    const variant = iterator.findByArgs({ a: { id: 2 }, seed: null })
-    expect(iterator.findByArgs({ a: { id: 1 }, b: 3 })).toStrictEqual({
-      args: { a: values[0], b: 3 },
-      indexes: [0, 0],
-    })
-    expect(variant).toStrictEqual({
-      args: { a: values[1], b: undefined, seed: null },
-      indexes: [1, 1],
-    })
-    expect(variant?.args.a).toBe(values[1])
-  })
-
-  it('getArgNamesWithoutTemplate', () => {
-    const iterator = createIterator(1, {})
-    expect(iterator.getArgNamesWithoutTemplate({ a: 5, seed: 1 })).toEqual([])
-    const argsWithUnknown = { a: 1, b: 2, c: 3 }
-    expect(iterator.getArgNamesWithoutTemplate(argsWithUnknown)).toEqual([
-      'b',
-      'c',
-    ])
-  })
-
-  it('extendTemplates and findByArgs: the templates of the user and the places of the modes stay as they are', () => {
-    const a = Object.freeze([1, 2])
-    const templates = { a }
-    const iterator = new VariantsIterator<Args>({
-      templates,
-      clockInternal: clockReal,
-    })
-    expect(iterator.findByArgs({ a: 5 })).toBeNull()
-    iterator.extendTemplates([{ a: 5 }, { a: 4 }])
-    expect(templates.a).toBe(a)
-
-    expect(iterator.next()).toEqual({ a: 1 })
-    expect(iterator.findByArgs({ a: 5 })?.indexes).toEqual([2])
-    expect(iterator.findByArgs({ a: 4 })?.indexes).toEqual([3])
-    expect(getTurns(iterator)).toBe('f254')
   })
 
   it('mode and modeIndex: the mode that has the turn', () => {

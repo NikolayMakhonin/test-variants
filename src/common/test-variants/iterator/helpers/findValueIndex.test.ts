@@ -1,47 +1,63 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { Equals } from '../../types'
 import { findValueIndex } from './findValueIndex'
 
-describe('findValueIndex', () => {
-  it('without equals', () => {
-    function test(
-      values: readonly unknown[],
-      value: unknown,
-      expected: number,
-    ) {
-      expect(findValueIndex(values, value)).toBe(expected)
-      expect(findValueIndex(values, value, null)).toBe(expected)
-    }
+class Item {
+  readonly id: number
+  constructor(id: number) {
+    this.id = id
+  }
+}
 
-    const object = {}
+describe('findValueIndex', () => {
+  function test(
+    values: readonly unknown[],
+    value: unknown,
+    expected: number,
+    equals?: null | Equals,
+  ) {
+    expect(findValueIndex(values, value, equals)).toBe(expected)
+  }
+
+  it('finds the first value with the same content', () => {
     test([], undefined, -1)
     test([1], 1, 0)
     test([1], 2, -1)
     test([1], '1', -1)
     test([1, 2, 2], 2, 1)
-    test([{}, object], object, 1)
-    test([{}], {}, -1)
     test([null, undefined], undefined, 1)
     test([undefined], null, -1)
     test([0, NaN], NaN, 1)
     test([0, -0], -0, 1)
     test([-0, 0], 0, 1)
+    test([1], 1, 0, null)
+
+    test([{ id: 1 }, { id: 2 }, { id: 2 }], { id: 2 }, 1)
+    test([{}, { id: undefined }, { id: null }], { id: null }, 2)
+    test([[1], [1, 2]], [1, 2], 1)
+
+    // An object of a class is the same only as itself
+    const item = new Item(1)
+    test([new Item(1), item], item, 1)
+    test([{ id: 1 }, new Item(1)], new Item(1), -1)
   })
 
-  it('with equals', () => {
-    function test(
-      values: readonly number[],
-      value: number,
-      equals: (a: number, b: number) => boolean,
-      expected: number,
-    ) {
-      expect(findValueIndex(values, value, equals)).toBe(expected)
-    }
+  it('equals: is asked only about two objects, and only if no value has the same content', () => {
+    const equals = vi.fn((a: Item, b: Item) => a.id === b.id)
+    const items = [new Item(1), new Item(2)]
+    test(items, { id: 2 }, 1, equals)
+    test(items, { id: 3 }, -1, equals)
+    // An item of the list is the first argument
+    expect(equals.mock.calls[0]).toEqual([items[0], { id: 2 }])
+    expect(equals.mock.calls[0][0]).toBe(items[0])
+    equals.mockClear()
 
-    test([], 1, () => true, -1)
-    test([1, 2], 1, () => false, -1)
-    test([1, 2], 3, () => true, 0)
-    // An item is the first argument
-    test([1, 2, 3], 2, (a, b) => a > b, 2)
-    test([1, 2, 3], 2, (a, b) => a < b, 0)
+    // This function takes any two objects without an id for the same, and would throw for null
+    test([{ size: 10 }, { size: 20 }], { size: 20 }, 1, equals)
+    test([1, 2], 3, -1, equals)
+    test([null, undefined, 1], { id: 1 }, -1, equals)
+    test([{ id: 1 }], null, -1, equals)
+    test([vi.fn()], vi.fn(), -1, equals)
+    expect(equals).not.toHaveBeenCalled()
   })
 })

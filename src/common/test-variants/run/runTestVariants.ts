@@ -3,6 +3,7 @@ import { isPromiseLike, type Obj, waitMicrotasks } from '@flemist/simple-utils'
 import type { TestVariantsResult } from '../types'
 import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
+import { getErrorLogger } from './getErrorLogger'
 import { handleModeChange } from './handleModeChange'
 import { replaySavedVariants } from './replaySavedVariants'
 import { runModes } from './runModes'
@@ -21,15 +22,7 @@ const ABORT_REASON_ENDED = /* @__PURE__ */ new AbortError(
 export async function runTestVariants<Args extends Obj>(
   runContext: RunContext<Args>,
 ): Promise<TestVariantsResult<Args>> {
-  const {
-    options,
-    variantsIterator,
-    abortController,
-    state,
-    runLogger,
-    store,
-  } = runContext
-  const { signal } = abortController
+  const { options, abortController, state, runLogger, store } = runContext
 
   // The loop reads aborted twice per variant. With a signal of combineAbortSignals, which looks through its sources at
   // every read, a variant took 51 ns longer
@@ -41,23 +34,13 @@ export async function runTestVariants<Args extends Obj>(
     if (store) {
       await replaySavedVariants(runContext, store)
     }
-    signal.throwIfAborted()
-
-    runLogger.logStart()
-    const promiseOrVoid = handleModeChange(runContext)
-    // Sync tests run inside of the call, so the caller can read their results right after it. An await without this check
-    // would delay them until the call has returned
-    if (isPromiseLike(promiseOrVoid)) {
-      await promiseOrVoid
+    // After the error of a saved variant, only useToFindBestError lets the run go on
+    if (!state.bestFailedTest || options.replayOptions.useToFindBestError) {
+      await testByModes(runContext)
     }
-    runLogger.logMode()
-
-    await runModes(runContext)
-    signal.throwIfAborted()
-    variantsIterator.throwIfNoTests()
   } catch (error) {
-    abortWithErrorLog(abortController, error, runLogger)
-    throw error
+    abortWithErrorLog(abortController, error, getErrorLogger(runContext))
+    throw getRunError(runContext, error)
   } finally {
     runLogger.stopProgress()
     unsubscribe?.()
@@ -84,6 +67,29 @@ export async function runTestVariants<Args extends Obj>(
   return getRunResult(runContext)
 }
 
+/** Tests the variants of the templates in the turns of the modes. Throws the error or the reason of the abort that ends it */
+async function testByModes<Args extends Obj>(
+  runContext: RunContext<Args>,
+): Promise<void> {
+  const { variantsIterator, abortController, runLogger } = runContext
+  const { signal } = abortController
+  // An abort can have come during the tests of the saved variants
+  signal.throwIfAborted()
+
+  runLogger.logStart()
+  const promiseOrVoid = handleModeChange(runContext)
+  // Sync tests run inside of the call, so the caller can read their results right after it. An await without this check
+  // would delay them until the call has returned
+  if (isPromiseLike(promiseOrVoid)) {
+    await promiseOrVoid
+  }
+  runLogger.logMode()
+
+  await runModes(runContext)
+  signal.throwIfAborted()
+  variantsIterator.throwIfNoTests()
+}
+
 /**
  * Gives the result of a run that has come to its end. If a test has failed, the best error is thrown instead, as a
  * TestVariantsError. With the option dontThrowIfError, the result holds this error
@@ -97,4 +103,20 @@ function getRunResult<Args extends Obj>({
     throw bestError
   }
   return { iterations: state.iterations, bestError }
+}
+
+/**
+ * Gives the error with which the run rejects, from the one that has ended it. If findBestError has found an error of a test
+ * before, this best one stays the error of the run, and the other one is among its later errors. Only the reason of an
+ * abort by the user takes its place
+ */
+function getRunError<Args extends Obj>(
+  { options, state }: RunContext<Args>,
+  error: unknown,
+): unknown {
+  const { abortSignal } = options
+  const isAbortedByUser = abortSignal?.aborted && abortSignal.reason === error
+  return state.bestFailedTest && !isAbortedByUser
+    ? state.bestFailedTest.createErrorAfter(error)
+    : error
 }

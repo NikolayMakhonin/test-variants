@@ -2,9 +2,11 @@ import * as fs from 'fs'
 import * as path from 'path'
 import {
   compareJsonLike,
+  converterTypedJson,
   formatDateFileName,
   type Obj,
   poolRunWait,
+  type PromiseLikeOrValue,
 } from '@flemist/simple-utils'
 import {
   fileLock,
@@ -25,7 +27,7 @@ const INDENT_SIZE = 2
 /** The end of the names of the saved files. A run reads no other files in the folder */
 const EXTENSION = '.json'
 
-/** Creates a store that keeps the variant of each run in a JSON file of its own */
+/** Creates a store that keeps each variant in a JSON file of its own */
 export function createSaveErrorVariantsStore<
   Args extends Obj,
   SavedArgs = Args,
@@ -36,33 +38,41 @@ export function createSaveErrorVariantsStore<
   const { getFilePath, argsToJson, jsonToArgs } = options
   // The messages about a file then show where a relative dir leads
   const dir = path.resolve(options.dir)
-  const filePath = resolveFilePath(
-    dir,
-    getFilePath?.({ sessionDate }) ?? generateFileName(sessionDate),
-  )
 
-  async function save(args: ArgsWithSeed<Args>): Promise<string> {
-    // The lock runs the calls one after another. Without it, the file could end up with the variant of an earlier call
-    await fileLock({
-      filePath,
-      func: () => writeVariant(filePath, argsToJson ? argsToJson(args) : args),
-    })
-    return filePath
+  function getNextFilePath(): string {
+    return resolveFilePath(
+      dir,
+      getFilePath?.({ sessionDate }) ?? generateFileName(sessionDate),
+    )
+  }
+
+  // The path for the first save comes already now, before the first test of the run. Otherwise a wrong path of getFilePath
+  // would show only after the first error, which a long run can find after hours
+  let filePathNext: string | null = getNextFilePath()
+
+  async function save(args: ArgsWithSeed<Args>): Promise<SavedVariant<Args>> {
+    const filePath = filePathNext ?? getNextFilePath()
+    filePathNext = null
+    const text = toText(argsToJson ? argsToJson(args) : args)
+    // The path can be that of a save that has not ended yet. The lock runs such calls one after another, so the file ends up
+    // with the variant of the last one
+    await fileLock({ filePath, func: () => writeText(filePath, text) })
+    // Not from the file, because another run can have replaced it since
+    return loadVariant(filePath, () => text)
   }
 
   async function load(): Promise<SavedVariant<Args>[]> {
     const locations = await findSavedFiles(dir)
-    return Promise.all(locations.map(loadVariant))
+    return Promise.all(locations.map(o => loadVariant(o, () => readText(o))))
   }
 
-  async function loadVariant(location: string): Promise<SavedVariant<Args>> {
+  /** Gives the variant of the file with this path. getText gives the text of the file */
+  async function loadVariant(
+    location: string,
+    getText: () => PromiseLikeOrValue<string>,
+  ): Promise<SavedVariant<Args>> {
     try {
-      const text = await poolRunWait({
-        pool: poolFs,
-        count: 1,
-        func: () => fs.promises.readFile(location, 'utf8'),
-      })
-      const json: unknown = JSON.parse(text)
+      const json: unknown = converterTypedJson.from(JSON.parse(await getText()))
       const args = jsonToArgs
         ? jsonToArgs(json as SavedArgs)
         : (json as ArgsWithSeed<Args>)
@@ -95,24 +105,37 @@ function resolveFilePath(dir: string, filePath: string): string {
   return pathResolved
 }
 
-/** The random text gives runs that begin in the same second files of their own */
+/** The random text tells the files of one run apart, and those of runs that begin in the same second */
 function generateFileName(date: Date): string {
   const randomText = Math.random().toString(RADIX_MAX).replace('0.', '')
   return `${formatDateFileName(date, 'UTC')}_${randomText}${EXTENSION}`
 }
 
-/** Writes the variant into the file as JSON. A text has to be JSON already, so it goes into the file as it is */
-async function writeVariant(filePath: string, variant: unknown): Promise<void> {
-  const text =
-    typeof variant === 'string'
-      ? variant
-      : JSON.stringify(variant, null, INDENT_SIZE)
+/** Gives the variant as JSON. A text has to be JSON already, so it stays as it is */
+function toText(variant: unknown): string {
+  return typeof variant === 'string'
+    ? variant
+    : JSON.stringify(converterTypedJson.to(variant), null, INDENT_SIZE)
+}
+
+async function writeText(filePath: string, text: string): Promise<void> {
   // Another run can read the file at this moment. If the text went into the file directly, that run could get a part of it
   const tmpPath = path.join(path.dirname(filePath), generateTempFileName())
   await writeFileThroughTmp(filePath, tmpPath, Buffer.from(text))
 }
 
-/** Gives the paths of the JSON files in the folder. Their default names begin with the date, so the newest one is the first */
+async function readText(filePath: string): Promise<string> {
+  return poolRunWait({
+    pool: poolFs,
+    count: 1,
+    func: () => fs.promises.readFile(filePath, 'utf8'),
+  })
+}
+
+/**
+ * Gives the paths of the JSON files in the folder. Their default names begin with the date of their run, so those of the
+ * newest run come first
+ */
 async function findSavedFiles(dir: string): Promise<string[]> {
   let fileNames: string[]
   try {

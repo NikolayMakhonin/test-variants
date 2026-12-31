@@ -1,23 +1,29 @@
 import { inspect } from 'util'
 import { describe, it } from 'vitest'
 import { calcPerformance } from 'rdtsc/node'
+import type { Equals } from '../../types'
 import { findValueIndex } from './findValueIndex'
 
-type Input<T> = {
-  values: readonly T[]
-  value: T
-  equals?: (a: T, b: T) => boolean
+type Input = {
+  values: readonly unknown[]
+  value: unknown
+  equals?: Equals
 }
 
-type Item = { id: number }
+class Item {
+  readonly id: number
+  constructor(id: number) {
+    this.id = id
+  }
+}
 
 describe('findValueIndex perf', () => {
   // Each call gets other values, as each arg of a test has values of its own
   const INPUTS_COUNT = 16
   const VALUES_COUNT = 8
-  const INPUTS_NUMBER_LAST: Input<number>[] = []
-  const INPUTS_OBJECT_MISSING: Input<Item>[] = []
-  const INPUTS_EQUALS_LAST: Input<Item>[] = []
+  const INPUTS_NUMBER_LAST: Input[] = []
+  const INPUTS_PLAIN_LAST: Input[] = []
+  const INPUTS_EQUALS_LAST: Input[] = []
   function equalItems(a: Item, b: Item) {
     return a.id === b.id
   }
@@ -28,12 +34,13 @@ describe('findValueIndex perf', () => {
     }
     const value = values[VALUES_COUNT - 1]
     INPUTS_NUMBER_LAST.push({ values, value })
-    INPUTS_OBJECT_MISSING.push({
+    INPUTS_PLAIN_LAST.push({
       values: values.map(id => ({ id })),
       value: { id: value },
     })
+    // The object of a class comes as a plain one from a file
     INPUTS_EQUALS_LAST.push({
-      values: values.map(id => ({ id })),
+      values: values.map(id => new Item(id)),
       value: { id: value },
       equals: equalItems,
     })
@@ -41,7 +48,7 @@ describe('findValueIndex perf', () => {
   // The time is measured in steps of a counter. Each measured function makes many calls, so that it lasts many steps
   const CALLS_COUNT = 100
 
-  function createRepeatedCall<T>(inputs: Input<T>[]) {
+  function createRepeatedCall(inputs: Input[]) {
     // Vitest turns an import into a getter that every call reads, while the bundle calls the function directly
     const target = findValueIndex
     return () => {
@@ -54,14 +61,14 @@ describe('findValueIndex perf', () => {
     }
   }
 
-  it('the last of 8 numbers, an object that 8 objects do not hold, and the last of 8 objects by equals', () => {
+  it('the last of 8 numbers, of 8 plain objects by their content, and of 8 objects of a class by equals', () => {
     const result = calcPerformance({
       time: 5000,
       timeGc: 1000,
       funcs: [
         () => {},
         createRepeatedCall(INPUTS_NUMBER_LAST),
-        createRepeatedCall(INPUTS_OBJECT_MISSING),
+        createRepeatedCall(INPUTS_PLAIN_LAST),
         createRepeatedCall(INPUTS_EQUALS_LAST),
       ],
     })
@@ -70,9 +77,7 @@ describe('findValueIndex perf', () => {
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [10440 +/- 4157, 12204 +/- 5063, 7155 +/- 2964]
-    // gc.allocatedBytes.absoluteDiff: [0 +/- 0, 0 +/- 0, 0 +/- 0]
-    // The intervals are wide, because other programs slowed each process down by another degree. The relations between
-    // the three numbers differed by at most 2% from process to process
+    // cycles.absoluteDiff: [41393 +/- 740, 211760 +/- 4482, 296982 +/- 15199]
+    // gc.allocatedBytes.absoluteDiff: [10400 +/- 0, 106400 +/- 0, 16000 +/- 0]
   })
 })

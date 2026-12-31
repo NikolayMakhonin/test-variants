@@ -9,6 +9,6 @@ describe('handleFailedTest', () => {
         new URL('./FailedTest.ts', import.meta.url),
         new URL('./abortWithErrorLog.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(3204)
+    ).toBeLessThanOrEqual(3903)
   })
 })

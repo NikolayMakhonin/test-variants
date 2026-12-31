@@ -1,9 +1,78 @@
 import { describe, expect, it } from 'vitest'
-import type { Equals } from '../../types'
 import type { TestVariantsTemplates } from '../types'
-import { extendTemplates, getArgNamesWithoutTemplate } from './template'
+import { getArgNamesWithoutTemplate, restrictTemplateArgs } from './template'
 
 type Args = Record<string, unknown>
+
+describe('restrictTemplateArgs', () => {
+  /** Calls the function that the restricted templates have for the arg with this name */
+  function getValues(
+    templates: TestVariantsTemplates<Args>,
+    name: string,
+    args: Args,
+  ): readonly unknown[] {
+    const template = restrictTemplateArgs(templates)[name]
+    if (typeof template !== 'function') {
+      throw new Error(`the template of ${name} is no function`)
+    }
+    return template(args)
+  }
+
+  it('an array stays the same one, and the templates of the user do not change', () => {
+    const a = [1]
+    function b(): number[] {
+      return [2]
+    }
+    const templates: TestVariantsTemplates<Args> = { a, b }
+    const templatesRestricted = restrictTemplateArgs(templates)
+    expect(Object.keys(templatesRestricted)).toEqual(['a', 'b'])
+    expect(templatesRestricted.a).toBe(a)
+    expect(templates.a).toBe(a)
+    expect(templates.b).toBe(b)
+  })
+
+  it('a function gets a new object at each call, with the args before its own one alone', () => {
+    const got: Args[] = []
+    function addArgs(args: Args): unknown[] {
+      got.push(args)
+      return []
+    }
+    const templates = { a: addArgs, b: [2], c: addArgs, d: [4] }
+    const args = { a: 1, b: undefined, c: 3, d: 4 }
+
+    getValues(templates, 'a', args)
+    expect(got.splice(0).map(Object.entries)).toEqual([[]])
+
+    getValues(templates, 'c', args)
+    getValues(templates, 'c', args)
+    expect(got.map(Object.entries)).toEqual(
+      Array(2).fill([
+        ['a', 1],
+        ['b', undefined],
+      ]),
+    )
+    expect(got[0]).not.toBe(got[1])
+  })
+
+  it('a read of the own arg of the function or of a later one throws, also if Object.prototype has the name', () => {
+    function readArg(name: string): readonly unknown[] {
+      return getValues(
+        { a: [1], b: args => [args[name]], c: [3], constructor: [4] },
+        'b',
+        { a: 1, b: 2, c: 3, constructor: 4 },
+      )
+    }
+
+    expect(readArg('a')).toEqual([1])
+    for (const name of ['b', 'c', 'constructor']) {
+      expect(() => readArg(name)).toThrow(
+        `[test-variants] the template of b reads the arg ${name}, which does not stand before b in the templates, so it has no value yet`,
+      )
+    }
+    // No arg has this name
+    expect(readArg('d')).toEqual([undefined])
+  })
+})
 
 describe('getArgNamesWithoutTemplate', () => {
   it('base', () => {
@@ -24,75 +93,5 @@ describe('getArgNamesWithoutTemplate', () => {
     // Each object inherits this name from Object.prototype
     test(['a'], { constructor: 1 }, ['constructor'])
     test(['constructor'], { constructor: 1 }, [])
-  })
-})
-
-describe('extendTemplates', () => {
-  function test(
-    templates: TestVariantsTemplates<Args>,
-    variants: Args[],
-    expected: Record<string, unknown[]>,
-    equals?: Equals,
-  ): void {
-    const templatesCopy = { ...templates }
-    extendTemplates(templatesCopy, variants, equals)
-    const values = Object.entries(templatesCopy).map(([name, template]) => [
-      name,
-      typeof template === 'function' ? template({}) : template,
-    ])
-    expect(Object.fromEntries(values)).toEqual(expected)
-  }
-
-  it('base', () => {
-    const a = Object.freeze([1, 2])
-    test({}, [], {})
-    test({ a }, [], { a: [1, 2] })
-    test({ a }, [{ a: 2 }], { a: [1, 2] })
-    test({ a }, [{ a: 3 }], { a: [1, 2, 3] })
-    test({ a }, [{ a: 4 }, { a: 3 }, { a: 4 }], { a: [1, 2, 4, 3] })
-    test({ a: () => a }, [], { a: [1, 2] })
-    test({ a: () => a }, [{ a: 4 }, { a: 2 }, { a: 4 }], { a: [1, 2, 4] })
-    test({ a, b: [] }, [{ a: 1, b: 5 }], { a: [1, 2], b: [5] })
-  })
-
-  it('a function gets the args, and its values come first', () => {
-    const templates: TestVariantsTemplates<{ a: number; b: number }> = {
-      a: [1, 2],
-      b: ({ a }) => (a === 1 ? [] : [a, a + 1]),
-    }
-    extendTemplates(templates, [
-      { a: 1, b: 3 },
-      { a: 1, b: 4 },
-    ])
-    const { b } = templates
-    if (typeof b !== 'function') {
-      throw new Error('b is no function')
-    }
-    expect(b({ a: 1, b: 0 })).toEqual([3, 4])
-    expect(b({ a: 2, b: 0 })).toEqual([2, 3, 4])
-  })
-
-  it('a variant adds nothing for an arg that it lacks, and its seed has no template', () => {
-    test({ a: [1], b: [1] }, [{ a: 2 }], { a: [1, 2], b: [1] })
-    test({ a: [1] }, [{ a: undefined }], { a: [1] })
-    // Each object inherits this name from Object.prototype
-    test({ a: [1], constructor: [1] }, [{ a: 2 }], {
-      a: [1, 2],
-      constructor: [1],
-    })
-    test({ a: [1] }, [{ a: 2, seed: 2 }], { a: [1, 2] })
-  })
-
-  it('equals', () => {
-    type Item = { id: number }
-    const variants = [{ a: { id: 2 } }, { a: { id: 1 } }, { a: { id: 2 } }]
-    const item = { id: 1 }
-    test({ a: [item] }, variants, { a: [item, ...variants.map(o => o.a)] })
-    test(
-      { a: [item] },
-      variants,
-      { a: [item, { id: 2 }] },
-      (x: Item, y: Item) => x.id === y.id,
-    )
   })
 })

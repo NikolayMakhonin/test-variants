@@ -1,6 +1,7 @@
 import type { Equals, LimitArgOnError } from '../../types'
 import type { TemplateArray } from '../types'
 import type { Variant } from './getVariants'
+import { isSameValue } from './isSameValue'
 
 /**
  * Whether the run can still test the variant after the error of another one: it comes before the other one, and none of
@@ -43,9 +44,6 @@ function isSameList(
   equals: null | undefined | Equals,
 ): boolean {
   return (
-    a.length === b.length &&
-    a.every((value, i) =>
-      equals ? equals(value, b[i]) : Object.is(value, b[i]),
-    )
+    a.length === b.length && a.every((o, i) => isSameValue(o, b[i], equals))
   )
 }

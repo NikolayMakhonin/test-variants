@@ -1,6 +1,6 @@
 import { Random, randomInt } from '@flemist/simple-utils'
 import { TEST_DURATION_MAX } from '../constants'
-import { extendTemplate } from '../helpers/extendTemplate'
+import type { SavedArgsChange } from '../helpers/changeSavedArgs'
 import { findSavedVariantIndex } from '../helpers/findSavedVariantIndex'
 import { getArgsWithoutTemplate } from '../helpers/getArgsWithoutTemplate'
 import { getVariants, type Variant } from '../helpers/getVariants'
@@ -19,12 +19,14 @@ import {
   type CallbackTypes,
   generateCallbackTypes,
 } from './generateCallbackTypes'
+import { generateEquals } from './generateEquals'
 import { generateErrorSteps } from './generateErrorSteps'
 import { generateErrorVariantIndexes } from './generateErrorVariantIndexes'
 import { generateFindBestErrorOptions } from './generateFindBestErrorOptions'
 import { generateLogOptions } from './generateLogOptions'
 import { generateModeChangeErrorIndex } from './generateModeChangeErrorIndex'
 import { generateRunOptions } from './generateRunOptions'
+import { generateSavedArgsChange } from './generateSavedArgsChange'
 import { generateSavedVariants } from './generateSavedVariants'
 import { generateSaveErrorVariantsOptions } from './generateSaveErrorVariantsOptions'
 import { generateTemplate } from './generateTemplate'
@@ -55,9 +57,10 @@ export type TestCase = {
   argsWithoutTemplate: readonly string[]
   /** How long each save into the store takes, in milliseconds of the clock */
   saveDuration: number
+  savedArgsChange: SavedArgsChange
   /**
-   * All variants of the run, in the order of the mode forward. With extendTemplates, the values of the saved variants are
-   * among those of the template
+   * All variants of the run, in the order of the mode forward. With extendTemplates, they also have the values that only the
+   * saved variants have
    */
   variants: readonly Variant[]
   /** The variants that fail */
@@ -83,18 +86,20 @@ export type TestCase = {
 export function generateTestCase(options: StressTestArgs): TestCase {
   const rnd = new Random(options.seed)
   const template = generateTemplate(rnd, options)
+  const equals = generateEquals(rnd, options)
   const findBestError = generateFindBestErrorOptions(rnd, options, template)
   const saveErrorVariants = generateSaveErrorVariantsOptions(rnd, options)
   const savedVariants = saveErrorVariants
     ? generateSavedVariants(rnd, options, template)
     : []
   const variants = getVariants(
-    saveErrorVariants?.extendTemplates
-      ? extendTemplate(template, savedVariants, findBestError?.equals)
-      : template,
+    template,
+    saveErrorVariants?.extendTemplates ? savedVariants : [],
+    equals,
   )
   const testDurations = generateTestDurations(rnd, options)
   const runOptions = generateRunOptions(rnd, options, variants.length, {
+    equals,
     findBestError,
     saveErrorVariants,
   })
@@ -109,16 +114,17 @@ export function generateTestCase(options: StressTestArgs): TestCase {
     template,
     savedVariants: savedVariants.map(o => ({
       ...o,
-      variantIndex: findSavedVariantIndex(
-        variants,
-        o.args,
-        findBestError?.equals,
-      ),
+      variantIndex: findSavedVariantIndex(variants, o.args, equals),
     })),
     argsWithoutTemplate: getArgsWithoutTemplate(template, savedVariants),
     saveDuration: generateBoolean(rnd, options.withDelay)
       ? randomInt(rnd, 0, TEST_DURATION_MAX + 1)
       : 0,
+    savedArgsChange: generateSavedArgsChange(
+      rnd,
+      options,
+      Object.keys(template),
+    ),
     variants,
     errorVariantIndexes: generateErrorVariantIndexes(
       rnd,

@@ -1,4 +1,6 @@
 import { compareJsonLike, type Obj } from '@flemist/simple-utils'
+import { findSavedVariant } from '../iterator/helpers/savedVariant'
+import { getArgNamesWithoutTemplate } from '../iterator/helpers/template'
 import type { TemplateVariant } from '../iterator/types'
 import type {
   ArgsWithSeed,
@@ -53,7 +55,7 @@ function checkArgNames<Args extends Obj>(
 ): void {
   const files: string[] = []
   for (const { args, location } of savedVariants) {
-    const names = variantsIterator.getArgNamesWithoutTemplate(args)
+    const names = getArgNamesWithoutTemplate(variantsIterator.templates, args)
     if (names.length > 0) {
       files.push(`${location}: ${names.join(', ')}`)
     }
@@ -65,26 +67,24 @@ function checkArgNames<Args extends Obj>(
   }
 }
 
-/**
- * Finds the saved variants among the variants of the templates. The log shows those that the templates do not give, also
- * after extendTemplates
- */
+/** Finds the variant that the run should test for each saved one. The log shows the files for which there is none */
 function findVariants<Args extends Obj>(
   runContext: RunContext<Args>,
   savedVariants: readonly SavedVariant<Args>[],
 ): SavedTemplateVariant<Args>[] {
   const { options, variantsIterator, runLogger } = runContext
-  if (options.replayOptions.extendTemplates) {
-    variantsIterator.extendTemplates(savedVariants.map(o => o.args))
-  }
-
+  const { equals, replayOptions } = options
+  const { extendTemplates } = replayOptions
   const variants: SavedTemplateVariant<Args>[] = []
   for (const { args, location } of savedVariants) {
     let variant: TemplateVariant<Args> | null
     try {
-      variant = variantsIterator.findByArgs(args)
+      variant = findSavedVariant(variantsIterator.templates, args, {
+        equals,
+        extendTemplates,
+      })
     } catch (error) {
-      // A template function has thrown, for example because of a value that extendTemplates has added
+      // A template function has thrown, for example for a saved value of another arg, which only extendTemplates lets it get
       runLogger.logError(
         `cannot find the variant of the file ${location} in the templates, args`,
         args,

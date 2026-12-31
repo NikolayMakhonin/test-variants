@@ -5,6 +5,7 @@ import {
   type PromiseOrValue,
 } from '@flemist/simple-utils'
 import type {
+  SavedVariant,
   TestEndEvent,
   TestErrorEvent,
   TestIterations,
@@ -20,6 +21,8 @@ import type { TestCase } from './generators/generateTestCase'
 import type { CallController } from './helpers/CallController'
 import { deepFreezeJsonLike } from './helpers/deepFreezeJsonLike'
 import type { ErrorController } from './helpers/ErrorController'
+import { ErrorOfLibrary } from './helpers/ErrorOfLibrary'
+import { getArgKeysNotFoundAgain } from './helpers/getArgKeysNotFoundAgain'
 import { isLogEnabled, log } from './helpers/log'
 import { CallbacksInvariant } from './invariants/CallbacksInvariant'
 import { ErrorInvariant } from './invariants/ErrorInvariant'
@@ -315,13 +318,32 @@ export class RunChecker {
     })
   }
 
-  /** Call when this save ends, with the location that the store gives, or with the error that it throws */
-  onSaveEnd(tests: number, location: string, error: Error | null): void {
+  /**
+   * Call when this save ends, with the variant that the store gives back, or with the error that it throws. If a later run
+   * could not find the failed variant by this one, the run should tell it as an error of the save
+   */
+  onSaveEnd(
+    { args, tests }: TestStartEvent<TestArgs>,
+    { args: savedArgs, location }: SavedVariant<TestArgs>,
+    error: Error | null,
+  ): void {
     this.#check(() => {
       if (error) {
         this.#onLaterError('saveErrorVariants', tests, error)
       } else {
         this.#logInvariant.onSaveEnd(location)
+        const argKeys = getArgKeysNotFoundAgain(
+          this.#testCase,
+          this.#variantIndexes[tests],
+          args,
+          savedArgs,
+        )
+        if (argKeys.length > 0) {
+          const errorOfLibrary = new ErrorOfLibrary(
+            `the variant is saved in ${location}, but later runs cannot repeat its test, because they will not find the values of these args again: ${argKeys.join(', ')}. `,
+          )
+          this.#onLaterError('saveErrorVariants', tests, errorOfLibrary)
+        }
       }
       this.#endStep('save', tests)
     })
@@ -342,9 +364,11 @@ export class RunChecker {
     this.#errorInvariant.onRunEnd(result, caughtError, abortReason)
     this.#runModel.onRunEnd()
     this.#callbacksInvariant.onRunEnd()
-    if (result != null && result.iterations !== this.#iterations) {
+    // The result leaves out the tests of the saved variants, also if one of them has ended the run
+    const iterations = this.#runModel.isReplay ? 0 : this.#iterations
+    if (result != null && result.iterations !== iterations) {
       throw new Error(
-        `[test][RunChecker] the run returns ${result.iterations} iterations; expected: ${this.#iterations}`,
+        `[test][RunChecker] the run returns ${result.iterations} iterations; expected: ${iterations}`,
       )
     }
     // A run that an abort or an error ends does not come to the message about its end
@@ -445,7 +469,7 @@ export class RunChecker {
         this.#runModel.getSavedLocation(tests),
       )
     }
-    return this.#savesInvariant.getExpectation(variantIndex, tests)
+    return this.#savesInvariant.getExpectation(tests)
   }
 
   /** Call when the save or a callback throws after the error of the test. Its error stays beside that of the test */

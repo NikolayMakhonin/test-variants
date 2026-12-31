@@ -31,9 +31,9 @@ export class TestVariantsError<Args extends Obj = Obj> extends Error {
   /** How many tests had started before the failed one. The tests of saved variants count here */
   readonly tests: number
   /**
-   * The errors that came after that of the test, while the run handled it: of the save of its variant, of onEnd, of onError,
-   * of a message in the log, of a subscriber of its signal, or of the search for a better error. The message tells of each
-   * of them in a line at its end. Mostly there are none
+   * The errors that came after that of the test: of the save of its variant, of onEnd, of onError, of a message in the log,
+   * of a subscriber of its signal, or of a function that has ended the search for a better error, such as a template
+   * function or onModeChange. The message tells of each of them in a line at its end. Mostly there are none
    */
   readonly laterErrors: readonly unknown[]
 

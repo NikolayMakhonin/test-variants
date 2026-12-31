@@ -13,7 +13,7 @@ import type {
   TestEndEvent,
   TestIterations,
   TestStartEvent,
-  TestVariantsRunOptions,
+  TestVariantsRunOptionsBase,
   TestVariantsTest,
   TestVariantsTestOptions,
   TestVariantsTestResult,
@@ -40,7 +40,7 @@ export type CallTest<Args extends Obj> = (
 ) => PromiseOrValue<TestIterations | FailedTest<Args>>
 
 type CallTestOptions<Args extends Obj> = Pick<
-  TestVariantsRunOptions<Args>,
+  TestVariantsRunOptionsBase<Args>,
   'onStart' | 'onEnd' | 'timeout'
 > & {
   /** The second argument of the test. With a timeout, each test gets a signal of its own, which also aborts with this one */

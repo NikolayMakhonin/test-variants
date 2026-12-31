@@ -137,7 +137,7 @@ The next run gets other seeds, so it may not find the same error again. To keep 
 saveErrorVariants: { dir: 'tmp/errors/sortNumbers' },
 ```
 
-The run then saves the args of its error as a JSON file in this folder, and the log shows the path of the file. Each later run first tests the variants of all files there, so after a fix, you see at once whether it works. Give each test function a folder of its own, because a run does not know for which function a file was saved. The files stay until you delete them.
+The run then saves the args of its error as a JSON file in this folder, and the log shows the path of the file. With `findBestError`, each simpler error that the run finds gets a file of its own, because it can have another cause than the one before. Each later run first tests the variants of all files there, so after a fix, you see at once whether it works. Give each test function a folder of its own, because a run does not know for which function a file was saved. The files stay until you delete them.
 
 A browser has no files, so this option does nothing there by itself. To save errors in a browser too, pass a store of your own to `createTestVariants`, in its second argument: `createTestVariants(test, { createSaveErrorVariantsStore })`. This is a function that returns `save` and `load`, and its comments in [types.ts](src/common/test-variants/types.ts) say what the two have to do.
 
@@ -147,7 +147,7 @@ Your test can change after a save:
 - If you remove an arg, the run rejects before its first test. Its error names the files that still have this arg. Remove the arg from them, or delete them.
 - If you no longer list a saved value, the run skips its variant and says so in the log.
 
-If the values of an arg are objects or arrays, the run cannot find the saved ones among yours by itself. Then set `equals` of `findBestError`, or `jsonToArgs` of `saveErrorVariants`.
+The run finds saved arrays and plain objects among yours by their content, and also values that JSON alone would lose, such as `undefined`, `Infinity`, a `Date`, or a `Map`. But a file keeps no functions, and an object of a class of yours only as a plain one. If later runs would not find the failed variant again because of this, the error of the run says so and names the args. For objects of your classes, then set the option `equals`, a function that tells whether two of them are the same. For other values, set `argsToJson` and `jsonToArgs` of `saveErrorVariants`, which change the args for the file and back.
 
 ## Async tests
 
@@ -246,6 +246,8 @@ await testRemoveAt(
     clock: null,
     // Looks for the simplest error. true, or an object with options
     findBestError: false,
+    // Tells whether two objects of a class of yours are the same, for example a saved one and one of your list
+    equals: null,
     // Saves failed variants, and tests them first in later runs. An object with the folder
     saveErrorVariants: false,
     // Stops in an attached debugger after an error

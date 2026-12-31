@@ -10,15 +10,8 @@ import type {
   LimitArgOnError,
   LimitArgOnErrorOptions,
 } from '../../types'
-import type { StressTestArgs, Template, TemplateValue } from '../types'
+import type { StressTestArgs, Template } from '../types'
 import { generateBoolean, generateOptional } from './primitives'
-
-/** Compares two values of a template. Unlike Object.is, it also takes two objects with the same value for equal */
-function equals(a: TemplateValue, b: TemplateValue): boolean {
-  return typeof a === 'object' && typeof b === 'object'
-    ? a.value === b.value
-    : a === b
-}
 
 function generateLimitArgOnError(
   rnd: Random,
@@ -44,11 +37,10 @@ function generateLimitArgOnErrorFunc(
   return function limitArgOnError(options: LimitArgOnErrorOptions): boolean {
     const { name, values, maxValueIndex } = options
     const argTemplate = template[name]
-    // With extendTemplates, the values of the saved variants come after those of the template. The run asks only if there
-    // are values after maxValueIndex
+    // The run asks only if there are values after maxValueIndex
     if (
       (typeof argTemplate !== 'function' &&
-        !deepEqualJsonLike(values.slice(0, argTemplate.length), argTemplate)) ||
+        !deepEqualJsonLike(values, argTemplate)) ||
       !(
         Number.isInteger(maxValueIndex) &&
         maxValueIndex >= 0 &&
@@ -64,7 +56,6 @@ function generateLimitArgOnErrorFunc(
 type GenerateFindBestErrorOptions = Pick<
   StressTestArgs,
   | 'findBestError'
-  | 'withEquals'
   | 'limitArgOnError'
   | 'includeErrorVariant'
   | 'dontThrowIfError'
@@ -80,9 +71,6 @@ export function generateFindBestErrorOptions(
     return generateOptional(rnd, null, null)
   }
   return {
-    equals: generateBoolean(rnd, options.withEquals)
-      ? equals
-      : generateOptional(rnd, null, null),
     limitArgOnError: generateLimitArgOnError(rnd, options, template),
     includeErrorVariant: generateOptional(
       rnd,

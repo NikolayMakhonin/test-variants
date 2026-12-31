@@ -154,12 +154,12 @@ describe('ModeCursor', () => {
   })
 
   it('nearBestError: in a near variant, an arg that has not moved keeps its value, also at another place of its list', () => {
-    type TwoArgs = { a: number; b: number }
+    type TwoArgs = { a: number; b: number | undefined }
     vi.spyOn(Math, 'random').mockReturnValue(0)
 
     // `expected` are the first tests after the error of this variant, such as 1-2 for a=1 b=2
     function test(
-      templateB: (args: TwoArgs) => number[],
+      templateB: (args: TwoArgs) => (number | undefined)[],
       failedVariant: FailedVariant,
       expected: string,
     ): void {
@@ -212,22 +212,41 @@ describe('ModeCursor', () => {
       },
       '0-1 2-7 1-1 2-8',
     )
+    // Only a saved variant has the failed value of b, so its index comes after those of the list, and b gets the last value,
+    // not undefined, which the list has too, and which the text shows as nothing
+    const VALUES = [undefined, 8]
+    for (const templateB of [() => VALUES, () => [...VALUES]]) {
+      test(
+        templateB,
+        { argValues: [[0, 1, 2], VALUES], indexes: [2, 2] },
+        '0-8 2- 1-8 2-8',
+      )
+    }
   })
 
-  it('nearBestError: equals gets only the values of a template function', () => {
-    const values = getValues(3)
+  it('nearBestError: equals gets only the objects that a template function makes anew', () => {
+    class Item {
+      readonly id: number
+      constructor(id: number) {
+        this.id = id
+      }
+    }
+    const items = [new Item(1), new Item(2), new Item(3)]
     vi.spyOn(Math, 'random').mockReturnValue(0)
     for (const [a, isEqualsCalled] of [
-      [values, false],
-      [() => [...values], true],
+      [items, false],
+      [() => items.map(o => new Item(o.id)), true],
     ] as const) {
-      const equals = vi.fn((x: number, y: number) => x === y)
-      const cursor = new ModeCursor<Args>(
+      const equals = vi.fn((x: Item, y: Item) => x.id === y.id)
+      const cursor = new ModeCursor<{ a: Item }>(
         { mode: 'random', nearBestError: true },
         { templates: { a }, equals },
       )
-      cursor.setLimit({ argValues: [values], indexes: [2] })
-      expect(getTests(cursor, 2)).toBe('12')
+      cursor.setLimit({ argValues: [items], indexes: [2] })
+      for (const id of [1, 2]) {
+        expect(cursor.findVariant()).toBe(true)
+        expect(cursor.beginTest().a.id).toBe(id)
+      }
       expect(equals.mock.calls.length > 0).toBe(isEqualsCalled)
     }
   })

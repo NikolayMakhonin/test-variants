@@ -9,7 +9,7 @@ import { RunLogger } from '../log/RunLogger'
 import type {
   CreateSaveErrorVariantsStore,
   SaveErrorVariantsStore,
-  TestVariantsRunOptions,
+  TestVariantsRunOptionsBase,
   TestVariantsTest,
 } from '../types'
 import { abortWithErrorLog } from './abortWithErrorLog'
@@ -19,6 +19,7 @@ import {
   createYieldToEventLoop,
   type YieldToEventLoop,
 } from './createYieldToEventLoop'
+import { getErrorLogger } from './getErrorLogger'
 import { resolveRunOptions, type RunOptionsResolved } from './resolveRunOptions'
 
 /** What the functions that run the tests share during a run */
@@ -44,7 +45,7 @@ export type RunContext<Args extends Obj> = {
 export function createRunContext<Args extends Obj, SavedArgs>(
   test: TestVariantsTest<Args>,
   templates: TestVariantsTemplates<Args>,
-  runOptions: TestVariantsRunOptions<Args, SavedArgs>,
+  runOptions: TestVariantsRunOptionsBase<Args, SavedArgs>,
   createSaveErrorVariantsStore:
     null | undefined | CreateSaveErrorVariantsStore<Args>,
 ): RunContext<Args> {
@@ -53,18 +54,18 @@ export function createRunContext<Args extends Obj, SavedArgs>(
   const { log, saveErrorVariants } = runOptions
   const state = createRunState<Args>()
   const abortController = new AbortControllerFast()
-  const variantsIterator = new VariantsIterator<Args>({
-    ...options,
-    ...options.findBestError,
-    templates,
-  })
+  const variantsIterator = createVariantsIterator(templates, options)
   const runLogger = new RunLogger(
     log,
     clockInternal.time,
     state,
     variantsIterator,
     error => {
-      abortWithErrorLog(abortController, error, runLogger)
+      abortWithErrorLog(
+        abortController,
+        error,
+        getErrorLogger({ state, runLogger }),
+      )
     },
   )
   return {
@@ -89,4 +90,24 @@ export function createRunContext<Args extends Obj, SavedArgs>(
           )
         : null,
   }
+}
+
+function createVariantsIterator<Args extends Obj>(
+  templates: TestVariantsTemplates<Args>,
+  options: RunOptionsResolved<Args>,
+): VariantsIterator<Args> {
+  const { findBestError } = options
+  // Each option by its name, because with a spread, one that the user writes at a wrong place would act here all the same
+  return new VariantsIterator({
+    templates,
+    iterationModes: options.iterationModes,
+    cycles: options.cycles,
+    limitTests: options.limitTests,
+    limitTime: options.limitTime,
+    getSeed: options.getSeed,
+    equals: options.equals,
+    limitArgOnError: findBestError?.limitArgOnError,
+    includeErrorVariant: findBestError?.includeErrorVariant,
+    clockInternal: options.clockInternal,
+  })
 }

@@ -7,6 +7,7 @@ import {
 import type { SavedVariant } from '../../types'
 import { deepFreezeJsonLike } from '../helpers/deepFreezeJsonLike'
 import { getVariants, type Variant } from '../helpers/getVariants'
+import { InstanceValue } from '../helpers/InstanceValue'
 import type {
   StressTestArgs,
   Template,
@@ -19,6 +20,7 @@ import { generateCount } from './primitives'
 const UNKNOWN_VALUES: readonly TemplateValue[] = [
   10,
   Object.freeze({ value: 11 }),
+  new InstanceValue(12),
 ]
 
 // How often a saved variant has an arg without a template. The error about it ends the run at its start, and such a run shows

@@ -112,4 +112,21 @@ export class FailedTest<Args extends Obj> {
       return new TestVariantsError(this, formatLogValue)
     }
   }
+
+  /**
+   * Gives the error with which the run rejects if this error has ended it after the test has failed. It is that of
+   * createError, with the given one among its later errors
+   */
+  createErrorAfter(error: unknown): unknown {
+    // The test itself has ended the run, and handleFailedTest has thrown its error
+    if (error instanceof TestVariantsError && error.args === this.args) {
+      return error
+    }
+    // Mostly, logError has got the error already. It has not if the log itself has thrown it, or if onModeChange has thrown it
+    // right before this test has failed in a parallel run
+    if (!this.laterErrors.some(o => o.error === error)) {
+      this.laterErrors.push({ text: 'error that has ended the run', error })
+    }
+    return this.createError()
+  }
 }

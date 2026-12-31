@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import {
   AbortControllerFast,
   AbortError,
@@ -9,6 +9,7 @@ import {
   clockReal,
   delay,
   type IClock,
+  type Obj,
   waitClockTimeMock,
   waitMicrotasks,
 } from '@flemist/simple-utils'
@@ -20,7 +21,9 @@ import type {
   LimitArgOnError,
   TestVariantsLogOptions,
   TestVariantsLogType,
+  TestVariantsRun,
   TestVariantsRunOptions,
+  TestVariantsRunOptionsBase,
 } from './types'
 
 // Checks what the comments of types.ts promise, by whole runs. The parts of a run have tests of their own, such as
@@ -129,9 +132,34 @@ describe('createTestVariants', () => {
 
       expect(templateArgs.length).toBeGreaterThan(1)
       for (const args of templateArgs) {
-        expect(args).toEqual({ a: expect.any(Number) as number })
+        expect(args).toStrictEqual({ a: expect.any(Number) as number })
       }
     }
+  })
+
+  it('dynamic templates: a read of a parameter that is not assigned before ends the run with an error that names both, in every mode', async () => {
+    let tests = 0
+    const testVariants = createTestVariants(
+      (_: { a: number; b: number; c: number }) => {
+        tests++
+      },
+    )
+
+    for (const mode of ['forward', 'backward', 'random'] as const) {
+      await expect(
+        testVariants(
+          {
+            a: [1, 2],
+            b: ({ a, c }) => (a < c ? [1] : [2]),
+            c: [3, 4],
+          },
+          { log: false, iterationModes: [{ mode }] },
+        ),
+      ).rejects.toThrow(
+        '[test-variants] the template of b reads the arg c, which does not stand before b in the templates, so it has no value yet',
+      )
+    }
+    expect(tests).toBe(0)
   })
 
   it('dynamic template returning empty array: skips that branch', async () => {
@@ -158,7 +186,7 @@ describe('createTestVariants', () => {
     type Args = { seed: number }
 
     async function getSeeds(
-      options: TestVariantsRunOptions<Args>,
+      options: TestVariantsRunOptionsBase<Args>,
     ): Promise<number[]> {
       const seeds: number[] = []
       const testVariants = createTestVariants(({ seed }: Args) => {
@@ -170,10 +198,10 @@ describe('createTestVariants', () => {
       await testVariants(
         {},
         {
+          ...options,
           log: false,
           getSeed: ({ tests }) => tests,
           findBestError: { dontThrowIfError: true },
-          ...options,
         },
       )
       return seeds
@@ -236,7 +264,7 @@ describe('createTestVariants', () => {
       {
         createSaveErrorVariantsStore: () => ({
           load: () => Promise.resolve([{ args: { a: 2 }, location: 'file' }]),
-          save: () => Promise.resolve('file'),
+          save: args => Promise.resolve({ args, location: 'file' }),
         }),
       },
     )
@@ -414,7 +442,7 @@ describe('createTestVariants', () => {
             load: () => [],
             save: args => {
               saved.push(args)
-              return 'file'
+              return { args, location: 'file' }
             },
           }),
         },
@@ -439,13 +467,133 @@ describe('createTestVariants', () => {
       ).catch((o: unknown) => o)
 
       expect(getTestError(variantError)).toBe(errorOfTest)
-      expect(variantError).toMatchObject({ laterErrors: [errorOfTemplate] })
+      // The function also throws when the run checks whether later runs can find the saved variant again
+      expect(variantError).toMatchObject({
+        laterErrors: [errorOfTemplate, errorOfTemplate],
+      })
       expect((variantError as TestVariantsError).message).toContain(
-        '\n[test-variants] error in findBestError: error of the template',
+        '\n[test-variants] error in findBestError: error of the template\n[test-variants] error in saveErrorVariants: error of the template',
       )
       expect(calls).toEqual([3])
       expect(saved).toEqual([{ a: 3, b: 1 }])
     }
+  })
+
+  it('error of a test: with findBestError, stays the error of the run also when a template function, getSeed, or onModeChange throws later', async () => {
+    const errorOfTest = new Error('error of the test')
+    const errorLater = new Error('later error')
+    let abortSignal!: IAbortSignalFast
+    const testVariants = createTestVariants<{ a: number }>(({ a }, options) => {
+      abortSignal = options.abortSignal
+      if (a === 2) {
+        throw errorOfTest
+      }
+    })
+
+    function fail(): never {
+      throw errorLater
+    }
+
+    async function checkRun(
+      b: ({ a }: { a: number }) => number[],
+      options: TestVariantsRunOptions<{ a: number }>,
+      textLater: string,
+    ): Promise<void> {
+      for (const parallel of [1, 2]) {
+        for (const dontThrowIfError of [false, true]) {
+          const messages: string[] = []
+          const variantError: unknown = await testVariants(
+            { a: [1, 2, 3], b },
+            {
+              parallel,
+              findBestError: { dontThrowIfError },
+              iterationModes: [{ mode: 'backward' }],
+              log: createErrorLog(messages),
+              ...options,
+            },
+          ).catch((o: unknown) => o)
+
+          expect(getTestError(variantError)).toBe(errorOfTest)
+          expect(variantError).toMatchObject({
+            args: { a: 2, b: 1 },
+            laterErrors: [errorLater],
+          })
+          expect((variantError as TestVariantsError).message).toMatch(
+            new RegExp(`\n\\[test-variants\\] ${textLater}: later error$`, 'u'),
+          )
+          expect(messages).toHaveLength(2)
+          expect(abortSignal.reason).toBe(errorLater)
+        }
+      }
+    }
+
+    await checkRun(
+      ({ a }) => (a === 1 ? fail() : [1]),
+      {},
+      'error at the next variant',
+    )
+    await checkRun(
+      () => [1],
+      { getSeed: ({ tests }) => (tests === 2 ? fail() : tests) },
+      'error at the next variant',
+    )
+    await checkRun(
+      () => [1],
+      {
+        iterationModes: [
+          { mode: 'backward', limitTests: 2 },
+          { mode: 'forward' },
+        ],
+        onModeChange: ({ modeIndex }) => {
+          if (modeIndex === 1) {
+            fail()
+          }
+        },
+      },
+      'error in onModeChange',
+    )
+  })
+
+  it('error of a test: with findBestError, stays the error of the run also when getSeed throws the error of another run, or aborts the run and throws another error than the reason', async () => {
+    async function checkRun(
+      errorOfSeed: Error,
+      abortController?: AbortControllerFast,
+    ): Promise<void> {
+      const errorOfTest = new Error('error of the test')
+      const variantError: unknown = await createTestVariants(
+        ({ a }: { a: number }) => {
+          if (a === 2) {
+            throw errorOfTest
+          }
+        },
+      )(
+        { a: [1, 2, 3] },
+        {
+          log: false,
+          findBestError: true,
+          iterationModes: [{ mode: 'backward' }],
+          abortSignal: abortController?.signal,
+          getSeed: ({ tests }) => {
+            // After the tests of a=3 and a=2
+            if (tests === 2) {
+              abortController?.abort(new Error('reason of the abort'))
+              throw errorOfSeed
+            }
+          },
+        },
+      ).catch((o: unknown) => o)
+
+      expect(getTestError(variantError)).toBe(errorOfTest)
+      const { laterErrors } = variantError as TestVariantsError
+      expect(laterErrors).toHaveLength(1)
+      expect(laterErrors[0]).toBe(errorOfSeed)
+    }
+
+    const errorOfOtherRun: unknown = await createTestVariants(() => {
+      throw new Error('error of the test of the other run')
+    })({}, { log: false }).catch((o: unknown) => o)
+    await checkRun(errorOfOtherRun as TestVariantsError)
+    await checkRun(new Error('error of getSeed'), new AbortControllerFast())
   })
 
   it('error of a test: the run saves the variant right after the message about it, before the callbacks and the repeats in the debugger', async () => {
@@ -465,11 +613,11 @@ describe('createTestVariants', () => {
         {
           createSaveErrorVariantsStore: () => ({
             load: () => [],
-            save: async () => {
+            save: async args => {
               events.push('save starts')
               await delay(1)
               events.push('save ends')
-              return 'file'
+              return { args, location: 'file' }
             },
           }),
         },
@@ -538,7 +686,7 @@ describe('createTestVariants', () => {
             load: () => saved.map(args => ({ args, location: 'place' })),
             save: args => {
               saved.unshift(args)
-              return 'place'
+              return { args, location: 'place' }
             },
           }
         },
@@ -865,7 +1013,7 @@ describe('createTestVariants', () => {
         {
           createSaveErrorVariantsStore: () => ({
             load: () => Promise.resolve([{ args: { a: 1 }, location: 'file' }]),
-            save: () => Promise.resolve('file'),
+            save: args => Promise.resolve({ args, location: 'file' }),
           }),
         },
       )
@@ -908,6 +1056,39 @@ describe('createTestVariants', () => {
         await getNamedTests(step, { saveErrorVariants: { dir: '' } }),
       ).toEqual(expected)
     }
+  })
+
+  it('log.progress: with findBestError, a failed test does not count as running any more while the next one runs', async () => {
+    const clockInternal = new ClockMock()
+    const messages: string[] = []
+    const testVariants = createTestVariants(async ({ a }: { a: number }) => {
+      if (a === 2) {
+        throw new Error('error of the test')
+      }
+      await delay(12_000, null, clockInternal)
+    })
+
+    const { caughtError } = await runWithClock(clockInternal, () =>
+      testVariants(
+        { a: [1, 2] },
+        {
+          iterationModes: [{ mode: 'backward' }],
+          findBestError: true,
+          log: {
+            func: (_type, message) => {
+              messages.push(message)
+            },
+            format: o => JSON.stringify(o),
+          },
+          yieldInterval: false,
+          clockInternal,
+        },
+      ),
+    )
+    expect(getTestError(caughtError)).toEqual(new Error('error of the test'))
+    expect(messages.filter(o => o.includes('still running'))).toEqual([
+      '[test-variants] still running after 5.0s, variant: {"a":1}\ntests: 1',
+    ])
   })
 
   it('log.progress: no timer of the messages is left after an error has ended the run', async () => {
@@ -956,6 +1137,52 @@ describe('createTestVariants', () => {
     await expect(promise).rejects.toBe(error)
     expect(calls).toEqual([1])
     expect(clockInternal.time.queueSize).toBe(0)
+  })
+
+  it('log.progress: with findBestError, an error of func in such a message after an error of a test ends the run, and stays beside that of the test, like an error of a subscriber at this abort', async () => {
+    const error = new Error('error of func')
+    const errorOfTest = new Error('error of the test')
+    const clockInternal = new ClockMock()
+    const testVariants = createTestVariants(
+      async ({ a }: { a: number }, { abortSignal }) => {
+        if (a === 2) {
+          throw errorOfTest
+        }
+        // Until the run aborts the signal
+        await new Promise<void>(resolve => {
+          abortSignal.subscribe(() => {
+            resolve()
+          })
+          subscribeWithError(abortSignal)
+        })
+      },
+    )
+
+    const { caughtError } = await runWithClock(clockInternal, () =>
+      testVariants(
+        { a: [1, 2] },
+        {
+          iterationModes: [{ mode: 'backward' }],
+          findBestError: true,
+          log: {
+            func: type => {
+              if (type === 'progress') {
+                throw error
+              }
+            },
+          },
+          clockInternal,
+        },
+      ),
+    )
+    expect(getTestError(caughtError)).toBe(errorOfTest)
+    expect(caughtError).toMatchObject({
+      args: { a: 2 },
+      laterErrors: [new Error('error of the subscriber'), error],
+    })
+    expect((caughtError as TestVariantsError).message).toContain(
+      '\n[test-variants] error that has ended the run: error of func',
+    )
   })
 
   it('log.error: an error of the test and an error of a callback are both logged', async () => {
@@ -1038,6 +1265,34 @@ describe('createTestVariants', () => {
     ])
   })
 
+  it('log.error: if func throws at the error of a callback after an abort, the run rejects with the error of func, because nothing else shows it', async () => {
+    const errorOfFunc = new Error('error of func')
+    const abortController = new AbortControllerFast()
+    const testVariants = createTestVariants((_: { a: number }) => {
+      abortController.abort(new Error('reason of the abort'))
+      throw new Error('error of the test')
+    })
+
+    await expect(
+      testVariants(
+        { a: [1] },
+        {
+          abortSignal: abortController.signal,
+          onEnd: () => {
+            throw new Error('error of onEnd')
+          },
+          log: {
+            func: type => {
+              if (type === 'error') {
+                throw errorOfFunc
+              }
+            },
+          },
+        },
+      ),
+    ).rejects.toBe(errorOfFunc)
+  })
+
   it('log.error: an error of a dynamic template or of getSeed is logged with the args that are known by then', async () => {
     const testVariants = createTestVariants((_: { a: number; b: number }) => {})
 
@@ -1088,8 +1343,8 @@ describe('createTestVariants', () => {
       ).rejects.toThrow('error of a')
 
       expect(messages).toEqual([
-        '[test-variants] cannot create the next variant, args: {"a":2}\n"error of b"',
-        '[test-variants] cannot create the next variant, args: {"a":2,"b":3}\n"error of getSeed"',
+        '[test-variants] error at the next variant: {"a":2}\n"error of b"',
+        '[test-variants] error at the next variant: {"a":2,"b":3}\n"error of getSeed"',
       ])
     }
   })
@@ -1248,7 +1503,7 @@ describe('createTestVariants', () => {
             Promise.resolve(
               [1, 2].map(a => ({ args: { a }, location: `${a}` })),
             ),
-          save: () => Promise.resolve('file'),
+          save: args => Promise.resolve({ args, location: 'file' }),
         }),
       },
     )
@@ -1356,7 +1611,7 @@ describe('createTestVariants', () => {
       {
         createSaveErrorVariantsStore: () => ({
           load: () => Promise.resolve([{ args: { a: 1 }, location: 'file' }]),
-          save: () => Promise.resolve('file'),
+          save: args => Promise.resolve({ args, location: 'file' }),
         }),
       },
     )
@@ -1458,7 +1713,7 @@ describe('createTestVariants', () => {
             save: async args => {
               await Promise.resolve()
               saved.push(args)
-              return 'file'
+              return { args, location: 'file' }
             },
           }),
         },
@@ -1497,7 +1752,7 @@ describe('createTestVariants', () => {
             Promise.resolve(
               [1, 2].map(a => ({ args: { a }, location: `${a}` })),
             ),
-          save: () => Promise.resolve('file'),
+          save: args => Promise.resolve({ args, location: 'file' }),
         }),
       },
     )
@@ -1961,7 +2216,7 @@ describe('createTestVariants', () => {
         {
           createSaveErrorVariantsStore: () => ({
             load: () => Promise.resolve([{ args: { a: 5 }, location: '5' }]),
-            save: () => Promise.resolve('file'),
+            save: args => Promise.resolve({ args, location: 'file' }),
           }),
         },
       )
@@ -2211,7 +2466,7 @@ describe('createTestVariants', () => {
       {
         createSaveErrorVariantsStore: () => ({
           load: () => [{ args: { a: 1 }, location: 'file' }],
-          save: () => 'file',
+          save: args => ({ args, location: 'file' }),
         }),
       },
     )
@@ -2240,7 +2495,7 @@ describe('createTestVariants', () => {
       {
         createSaveErrorVariantsStore: () => ({
           load: () => [{ args: { a: 1 }, location: 'file' }],
-          save: () => 'file',
+          save: args => ({ args, location: 'file' }),
         }),
       },
     )
@@ -2254,7 +2509,7 @@ describe('createTestVariants', () => {
       {
         iterationModes: [
           { mode: 'forward', attemptsPerVariant: 0 },
-          { mode: 'random' },
+          { mode: 'random', limitTests: 0 },
         ],
       },
     ]
@@ -2323,14 +2578,28 @@ describe('createTestVariants', () => {
     expect(resultWithoutError.bestError).toBeNull()
   })
 
-  it('findBestError.dontThrowIfError: has no effect beside findBestError, so that this mistake hides no error', async () => {
-    // TypeScript reports the mistake only in the call itself, not in a variable
-    const options = { log: false, findBestError: true, dontThrowIfError: true }
-    const run = createTestVariants((_: { a: number }) => {
-      throw new Error('test error')
+  it('findBestError: its options have no effect beside it, and those of the run none inside of it', async () => {
+    const calls: string[] = []
+    const run = createTestVariants(({ a, b }: { a: number; b: number }) => {
+      calls.push(`${a}-${b}`)
+      if (a === 2) {
+        throw new Error('test error')
+      }
     })
+    // TypeScript reports such a mistake only in the call itself, not in a variable
+    const options = {
+      log: false,
+      iterationModes: [{ mode: 'backward' as const }],
+      findBestError: { dontThrowIfError: false, limitTests: 1, cycles: 0 },
+      dontThrowIfError: true,
+      limitArgOnError: true,
+    }
 
-    await expect(run({ a: [1] }, options)).rejects.toThrow('test error')
+    await expect(run({ a: [1, 2], b: [1, 2] }, options)).rejects.toThrow(
+      'test error',
+    )
+    // With limitArgOnError, the error of a=2 b=1 would leave out a=1 b=2
+    expect(calls).toEqual(['2-2', '2-1', '1-2', '1-1'])
   })
 
   it('findBestError: with true or an object, the run looks for the best error, and otherwise the first error ends it', async () => {
@@ -2366,24 +2635,30 @@ describe('createTestVariants', () => {
   })
 
   it('findBestError: an error leaves only the variants before it, also when a template function creates new objects at each call', async () => {
-    type ObjArg = { id: number }
+    class Item {
+      readonly id: number
+      constructor(id: number) {
+        this.id = id
+      }
+    }
 
     async function getBestId(
-      equals?: (x: ObjArg, y: ObjArg) => boolean,
+      equals?: (x: Item, y: Item) => boolean,
     ): Promise<undefined | number> {
-      const testVariants = createTestVariants(({ a }: { a: ObjArg }) => {
+      const testVariants = createTestVariants(({ a }: { a: Item }) => {
         if (a.id > 1) {
           throw new Error('error')
         }
       })
       const { bestError } = await testVariants(
         {
-          a: () => [{ id: 1 }, { id: 2 }, { id: 3 }],
+          a: () => [new Item(1), new Item(2), new Item(3)],
         },
         {
           log: false,
           iterationModes: [{ mode: 'backward' }],
-          findBestError: { equals, dontThrowIfError: true },
+          findBestError: { dontThrowIfError: true },
+          equals,
         },
       )
       return bestError?.args.a.id
@@ -2756,6 +3031,40 @@ describe('createTestVariants', () => {
     expect(seeds).toEqual(['seed', 'seed', 'seed', 'seed', 'seed'])
   })
 
+  it('getSeed: the types ask for it if the test declares a seed that is not optional, and its seeds have the type of that arg', () => {
+    type OptionsCount<Args extends Obj> = Parameters<
+      TestVariantsRun<Args>
+    >['length']
+    type WithNumbers = { getSeed: () => number }
+    type WithTexts = { getSeed: () => string }
+
+    type Required = TestVariantsRunOptions<{ a: number; seed: number }>
+    expectTypeOf<WithNumbers>().toExtend<Required>()
+    expectTypeOf<WithTexts>().not.toExtend<Required>()
+    expectTypeOf<{ getSeed: null }>().not.toExtend<Required>()
+    expectTypeOf<{ cycles: 1 }>().not.toExtend<Required>()
+    expectTypeOf<OptionsCount<{ a: number; seed: number }>>().toEqualTypeOf<2>()
+
+    type Optional = TestVariantsRunOptions<{ a: number; seed?: number }>
+    expectTypeOf<WithNumbers>().toExtend<Optional>()
+    expectTypeOf<WithTexts>().not.toExtend<Optional>()
+    expectTypeOf<{ getSeed: null }>().toExtend<Optional>()
+    expectTypeOf<{ cycles: 1 }>().toExtend<Optional>()
+    expectTypeOf<OptionsCount<{ a: number; seed?: number }>>().toEqualTypeOf<
+      1 | 2
+    >()
+
+    // Without a seed among the args, and also with args of any type, getSeed can give anything
+    type Missing = TestVariantsRunOptions<{ a: number }>
+    expectTypeOf<WithTexts>().toExtend<Missing>()
+    expectTypeOf<{ cycles: 1 }>().toExtend<Missing>()
+    expectTypeOf<OptionsCount<{ a: number }>>().toEqualTypeOf<1 | 2>()
+    /* eslint-disable @typescript-eslint/no-explicit-any -- The args of a test without types are any */
+    expectTypeOf<WithTexts>().toExtend<TestVariantsRunOptions<any>>()
+    expectTypeOf<OptionsCount<any>>().toEqualTypeOf<1 | 2>()
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+  })
+
   // endregion
 
   // region onStart, onEnd callbacks
@@ -3004,7 +3313,7 @@ describe('createTestVariants', () => {
             load: () => Promise.resolve([]),
             save: args => {
               saved.push(args)
-              return Promise.resolve('file')
+              return Promise.resolve({ args, location: 'file' })
             },
           }),
         },
@@ -3986,7 +4295,11 @@ describe('createTestVariants', () => {
     )
 
     expect(getTestError(result.bestError)).toEqual(new Error('error in call 2'))
-    expect(result.bestError).toMatchObject({ args: { a: 2 }, tests: 1 })
+    expect(result.bestError).toMatchObject({
+      args: { a: 2 },
+      tests: 1,
+      laterErrors: [],
+    })
   })
 
   it('pauseDebuggerOnError: false never repeats the variant', async () => {

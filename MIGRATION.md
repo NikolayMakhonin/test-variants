@@ -25,11 +25,17 @@ If a test fails, the run now rejects with a `TestVariantsError`. Its message beg
 - If your code reads a property that your own error has, such as `error.code`, read it from `error.cause`.
 - If your code compares the whole message, compare the message of `error.cause`. A check that looks for a part of the message, such as `rejects.toThrow('not found')`, works as before.
 
-An error that `onStart` throws, or that `onEnd` throws after a test that has passed, comes in the same way, as the `cause` of a `TestVariantsError`. Every other error comes as it is: the reason of an abort, and an error of `onModeChange`, of `getSeed`, or of a function that returns the values of a parameter.
+An error that `onStart` throws, or that `onEnd` throws after a test that has passed, comes in the same way, as the `cause` of a `TestVariantsError`. Every other error comes as it is: the reason of an abort, and an error of `onModeChange`, of `getSeed`, or of a function that returns the values of a parameter, unless a test has failed before it in a run with `findBestError`.
 
-If a test fails, and then `onEnd` or `onError` throws an error too, the run now rejects with the error of the test. Version 5 rejected with the error of the function. So if your `onError` throws an error of its own to replace that of the test, the run no longer rejects with it. It is now in the list `laterErrors` of the `TestVariantsError`, and its message stands at the end of the message of this error.
+If a test fails, and then `onEnd` or `onError` throws an error too, the run now rejects with the error of the test. Version 5 rejected with the error of the function. So if your `onError` throws an error of its own to replace that of the test, the run no longer rejects with it. It is now in the list `laterErrors` of the `TestVariantsError`, and its message stands at the end of the message of this error. With `findBestError`, the run goes on after a test has failed. If `onModeChange`, `getSeed`, or a function that returns the values of a parameter throws then, its error comes in the same way.
 
 With `dontThrowIfError`, `bestError` is now this `TestVariantsError` too. In version 5 it was an object with the fields `error`, `args`, and `tests`. So a comparison of `bestError` with such an object now fails. Compare `bestError.cause`, `bestError.args`, and `bestError.tests` instead.
+
+With `dontThrowIfError`, the run also no longer rejects if the test fails for a variant that `saveErrorVariants` has saved. The error now comes as `bestError`, like every other error of a test. So check `bestError` after the run, for example by `expect(bestError).toBeNull()`. Otherwise nothing tells you that a saved variant still fails.
+
+### Functions that return the values of a parameter
+
+This entry concerns runs in which a function returns the values of a parameter, for example `index: ({ length }) => ...`. Such a function can use only the parameters that stand before its own one in the templates. If it reads another one, the run now rejects with an error that names both. In version 5 the function got `undefined` for it, or in the mode `random` its value in the variant before, so the run could test other variants than you wanted. Put the parameter that the function needs before its own one.
 
 ### Empty lists of values, `limitTime`
 
@@ -45,9 +51,13 @@ This entry concerns runs that have no `findBestError`, and `parallel` greater th
 
 ### `iterationModes`
 
-This entry concerns the mode `random` in runs where a function returns the values of a parameter, and sometimes returns an empty array. Version 5 could end this mode early by chance. A run then made, for example, 30 tests instead of 1000, and passed. Now the mode makes all tests that the limits allow. So check two things:
+If all modes of a run are `random` and you have set `cycles` in the options of the run, the run now ends when each mode has had so many turns. For example, `cycles: 1` with `iterationModes: [{ mode: 'random', limitTests: 1000 }]` makes 1000 tests. Version 5 ignored `cycles` then, and went on until `limitTests` or `limitTime` of the run. If your run should do so too, remove `cycles`.
 
-- If all modes of a run are `random`, set `limitTests` or `limitTime` in the options of the run, next to `iterationModes`. Without them, the run now never ends as long as the tests pass. The limits inside of a mode do not end the run, they only switch it to the next mode.
+A mode with a 0 in its options, such as `limitTests: 0`, makes no test. If this concerns all modes `forward` and `backward` of a run that also has a mode `random`, the run now tests by the mode `random` alone, as if it had only this one. Version 5 made no test at all then, and passed. So give such a run a limit, as the list below says.
+
+The rest of this entry concerns the mode `random` in runs where a function returns the values of a parameter, and sometimes returns an empty array. Version 5 could end this mode early by chance. A run then made, for example, 30 tests instead of 1000, and passed. Now the mode makes all tests that the limits allow. So check two things:
+
+- If all modes of a run are `random`, set `cycles`, `limitTests`, or `limitTime` in the options of the run, next to `iterationModes`. Without them, the run now never ends as long as the tests pass. The limits inside of a mode do not end the run, they only switch it to the next mode.
 - Such runs can take longer than in version 5. If yours takes too long, lower its limits.
 
 ### `limitArgOnError`
@@ -58,11 +68,29 @@ After an error, `limitArgOnError` leaves out the values of a parameter that come
 
 So if your function returns different lists, an error in one list no longer limits the others, and the search for the best error can take more tests. If it takes too many, set `nearBestError: true` in the mode `random`. Or use a parameter that has the same values in each variant, for example the position `level: [0, 1, 2]`, and compute the value from it in your test.
 
+### `equals`
+
+This entry concerns runs whose `findBestError` has the option `equals`.
+
+`equals` now stands in the options of the run, next to `findBestError`. Inside of `findBestError`, the run ignores it. TypeScript reports the old place only if you write it in the call itself, not if you keep your options in a variable. So move it. Without it, a run with `saveErrorVariants` skips the saved variants that hold objects of your classes, and only the log says so.
+
+If your parameters have only arrays and plain objects, you can remove `equals`, because the run now finds the saved ones by their content. Keep it if two of them should count as the same although their content differs.
+
 ### `saveErrorVariants`
 
 If a saved file has a parameter that your test no longer has, the run now rejects before its first test. The error names each such file and these parameters. Version 5 skipped such files, and only the log said so. Remove the parameters from the files, or delete the files. If the files belong to another test, give each test a folder of its own.
 
-If you use `getFilePath`, it now has to give a file directly in `dir`, not in a folder inside it, and the name has to end with `.json`. Otherwise the run rejects before its first test. Version 5 saved other files too, but no later run read them. So return a name such as `error.json`.
+If you use `getFilePath`, it now has to give a file directly in `dir`, not in a folder inside it, and the name has to end with `.json`. Otherwise the run rejects before its first test. Version 5 saved other files too, but no later run read them. So if yours gives another path, change it.
+
+With `findBestError`, each better error that a run finds now gets a file of its own. Version 5 kept one file for each run, that of the best error. If you want this again, let `getFilePath` make the name from the date of the run, because it is the same at each call in one run. With a fixed name, the file of each run would replace that of the run before:
+
+```ts
+getFilePath: ({ sessionDate }) => `${sessionDate.getTime()}.json`,
+```
+
+If you use `extendTemplates`, the run still tests the saved variants with values that you no longer list. But it no longer adds these values to your lists. Version 5 then also tested them together with the values of the other parameters. If you want this too, add the values to your lists.
+
+If you use `jsonToArgs`, it now gets values that JSON cannot hold, such as a `Date`, a `Map`, or `Infinity`, as they were before the save. Version 5 gave it what JSON makes of them, for example a text for a `Date` and `null` for `Infinity`. From files that version 5 has saved, it still gets this. So if your function turns the text into a `Date`, let it also take a `Date`, as `new Date(date)` does.
 
 ### `onStart`, `onEnd`, `onError`, `onModeChange`
 

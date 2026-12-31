@@ -47,6 +47,13 @@ export default defineConfig(({ command }) => {
         src: path.resolve('src'),
       },
     },
+    ssr: {
+      // Node.js itself picks the files of a package by this condition too, but vitest does not. Without it, a test gets
+      // two copies of simple-utils, each with a clock and classes of its own. The code here gets the CommonJS file, and the
+      // copy of this library that simple-utils imports gets the ES module file. Then `fallow mutation` loads no test that
+      // imports simple-utils
+      resolve: { conditions: ['module-sync'] },
+    },
     build: {
       // minify: mode === 'production',
       // minify: false,

@@ -56,6 +56,8 @@ export class RunLogger {
   /** The log has named all running tests with an index below this one */
   #namedTestsEnd = 0
   #isReplay = false
+  /** Whether the modes of the run have begun */
+  #hasStarted = false
   /** The index of the mode that the log has shown last */
   #modeIndexShown: number | null = null
 
@@ -122,6 +124,7 @@ export class RunLogger {
 
   /** Tells that the modes of the run begin. If there was a replay, also tells that it has ended */
   logStart(): void {
+    this.#hasStarted = true
     if (this.#isReplay) {
       this.#isReplay = false
       this.#write('replay', `replay end, ${this.#formatTotal()}`)
@@ -146,8 +149,9 @@ export class RunLogger {
     this.#clockTime.clearTimeout(this.#progressTimer)
   }
 
+  /** Tells that the run has come to its end. Without logStart before, an error in the replay has ended it, as the log says */
   logEnd(): void {
-    if (this.#options.completed) {
+    if (this.#options.completed && this.#hasStarted) {
       this.#write('completed', `end, ${this.#formatTotal()}`)
     }
   }

@@ -5,6 +5,6 @@ describe('template', () => {
   it('size', async () => {
     expect(
       await calcMinifiedSize([new URL('./template.ts', import.meta.url)]),
-    ).toBeLessThanOrEqual(474)
+    ).toBeLessThanOrEqual(754)
   })
 })

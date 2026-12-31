@@ -1,5 +1,12 @@
 import type { IClockTime, Obj } from '@flemist/simple-utils'
-import type { ArgsWithSeed, TestEndEvent, TestErrorEvent } from '../types'
+import { getArgNamesNotFoundAgain } from '../iterator/helpers/savedVariant'
+import type { TemplateVariant } from '../iterator/types'
+import type {
+  ArgsWithSeed,
+  SavedVariant,
+  TestEndEvent,
+  TestErrorEvent,
+} from '../types'
 import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
 import { FailedTest } from './FailedTest'
@@ -75,16 +82,16 @@ async function applyError<Args extends Obj>(
   indexes: readonly number[],
   savedLocation: null | undefined | string,
 ): Promise<ErrorEffect> {
-  const effect = getErrorEffect(runContext, failedTest, indexes, savedLocation)
+  const effect = getErrorEffect(runContext, failedTest, indexes)
   failedTest.log(() => {
     runContext.runLogger.logDebug(
       `error of the test ${failedTest.tests}, its effect on the run: ${effect}`,
     )
   })
-  // Without a wait before the save, so that the store gets the variants of parallel tests in the order of their effects. A
-  // later one replaces the one before
+  // Without a wait before the save, so that the store gets the variants of parallel tests in the order of their effects. If
+  // they share a file, by getFilePath, it then ends up with that of the best error
   if (effect !== 'none' && savedLocation == null) {
-    await saveVariant(runContext, failedTest)
+    await saveVariant(runContext, failedTest, indexes)
   }
   return effect
 }
@@ -97,49 +104,75 @@ function getErrorEffect<Args extends Obj>(
   { options, variantsIterator, state }: RunContext<Args>,
   failedTest: FailedTest<Args>,
   indexes: readonly number[],
-  savedLocation: null | undefined | string,
 ): ErrorEffect {
   const { args, tests } = failedTest
-  const { findBestError, replayOptions } = options
-  if (
-    !findBestError ||
-    (savedLocation != null && !replayOptions.useToFindBestError)
-  ) {
+  if (!options.findBestError) {
     // The run ends with the error of the test that has failed first, also if others fail while its callbacks last
     return state.firstFailedTestIndex === tests ? 'runEnd' : 'none'
   }
   try {
-    if (!variantsIterator.addError(indexes)) {
+    if (!variantsIterator.addError({ args, indexes })) {
       return 'none'
     }
     state.bestFailedTest = failedTest
     return 'bestError'
   } catch (error) {
     // It comes from a template function, from equals, or from limitArgOnError. So the run cannot tell which variants are
-    // better, and its search cannot go on
+    // better, its search cannot go on, and this test counts as the best one
     failedTest.logError('error in findBestError', { args, tests }, error)
+    state.bestFailedTest = failedTest
     return 'runEnd'
   }
 }
 
-/** Saves the args of the test if the run has a store, and tells in the log where they are */
+/**
+ * Saves the args of the test if the run has a store, and tells in the log where they are. If later runs cannot repeat the
+ * test by what the store has kept, this counts as an error of the save
+ */
 async function saveVariant<Args extends Obj>(
-  { runLogger, store }: RunContext<Args>,
+  runContext: RunContext<Args>,
   failedTest: FailedTest<Args>,
+  indexes: readonly number[],
 ): Promise<void> {
+  const { runLogger, store } = runContext
   if (!store) {
     return
   }
   const { args, tests } = failedTest
-  const location = await failedTest.catchLaterError(
+  await failedTest.catchLaterError(
     'error in saveErrorVariants',
     { args, tests },
-    () => store.save(args),
+    async () => {
+      const savedVariant = await store.save(args)
+      failedTest.log(() => {
+        runLogger.logVariantSaved(savedVariant.location)
+      })
+      checkSavedVariant(runContext, { args, indexes }, savedVariant)
+    },
   )
-  if (location != null) {
-    failedTest.log(() => {
-      runLogger.logVariantSaved(location)
-    })
+}
+
+/**
+ * Throws if a later run with the same templates and options would not test the failed variant again by what the store gives
+ * back for it. The error names the args whose values such a run would not find
+ */
+function checkSavedVariant<Args extends Obj>(
+  { options, variantsIterator }: RunContext<Args>,
+  failedVariant: TemplateVariant<Args>,
+  savedVariant: SavedVariant<Args>,
+): void {
+  const { equals, replayOptions } = options
+  const { extendTemplates } = replayOptions
+  const argNames = getArgNamesNotFoundAgain(
+    variantsIterator.templates,
+    failedVariant,
+    savedVariant.args,
+    { equals, extendTemplates },
+  )
+  if (argNames.length > 0) {
+    throw new Error(
+      `[saveErrorVariants] the variant is saved in ${savedVariant.location}, but later runs cannot repeat its test, because they will not find the values of these args again: ${argNames.join(', ')}. What can help: argsToJson with jsonToArgs, equals, or extendTemplates`,
+    )
   }
 }
 

@@ -1,5 +1,12 @@
-import { formatAny, type Random, randomBoolean } from '@flemist/simple-utils'
+import {
+  formatAny,
+  type Random,
+  randomBoolean,
+  randomItem,
+} from '@flemist/simple-utils'
+import { InstanceValue } from '../helpers/InstanceValue'
 import type {
+  ObjectValue,
   StressTestArgs,
   Template,
   TemplateArray,
@@ -37,6 +44,8 @@ export function generateTemplate(
   return Object.freeze(template)
 }
 
+const VALUE_TYPES = ['primitive', 'plain', 'instance'] as const
+
 /**
  * Generates the values of an arg: the numbers from 0 up, or the same numbers down to 0, each as it is or in an object.
  * No two of them are equal, so the args of a test show exactly which variant it runs, also the one that should fail
@@ -50,11 +59,21 @@ function generateArgValues(
   const values: TemplateValue[] = []
   for (let i = 0; i < count; i++) {
     const value = isReversed ? count - 1 - i : i
-    const valueType =
-      options.argValueType ?? (randomBoolean(rnd) ? 'primitive' : 'object')
-    values.push(valueType === 'primitive' ? value : Object.freeze({ value }))
+    const valueType = options.argValueType ?? randomItem(rnd, VALUE_TYPES)
+    values.push(
+      valueType === 'primitive' ? value : createObject(value, valueType),
+    )
   }
   return Object.freeze(values)
+}
+
+function createObject(
+  value: number,
+  valueType: 'plain' | 'instance',
+): ObjectValue {
+  return valueType === 'instance'
+    ? new InstanceValue(value)
+    : Object.freeze({ value })
 }
 
 // The probability that a template function has no values for an odd sum of the args before its own. Chosen by a
@@ -82,23 +101,30 @@ function generateDynamicArg(
     ? Object.freeze([])
     : generateArgValues(rnd, options)
   const withNewObjects = generateBoolean(rnd, options.withNewObjects)
-  return function dynamicArg(args: Partial<TestArgs>): TemplateArray {
+  return function dynamicArg(args: TestArgs): TemplateArray {
+    const entries: [string, TemplateValue | undefined][] = Object.entries(args)
+    const isExact =
+      entries.length === argIndex &&
+      entries.every(([key, value], i) => key === argKeys[i] && value != null)
+    if (!isExact) {
+      throw new Error(
+        `[test][dynamicArg] the template function of ${argKeys[argIndex]} got the args ${formatAny(args)}`,
+      )
+    }
     let sum = 0
-    for (let i = 0, len = argKeys.length; i < len; i++) {
-      const value = args[argKeys[i]]
-      const isBefore = i < argIndex
-      if ((value != null) !== isBefore) {
-        throw new Error(
-          `[test][dynamicArg] the template function of ${argKeys[argIndex]} got ${formatAny(value)} for ${argKeys[i]}`,
-        )
-      }
-      if (value != null) {
-        sum += typeof value === 'object' ? value.value : value
-      }
+    for (const value of Object.values(args)) {
+      sum += typeof value === 'object' ? value.value : value
     }
     const values = sum % 2 === 0 ? valuesOfEven : valuesOfOdd
     return withNewObjects
-      ? values.map(o => (typeof o === 'object' ? Object.freeze({ ...o }) : o))
+      ? values.map(o =>
+          typeof o === 'object'
+            ? createObject(
+                o.value,
+                o instanceof InstanceValue ? 'instance' : 'plain',
+              )
+            : o,
+        )
       : values
   }
 }

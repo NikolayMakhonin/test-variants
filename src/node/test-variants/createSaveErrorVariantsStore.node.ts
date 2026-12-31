@@ -40,23 +40,26 @@ describe('createSaveErrorVariantsStore', () => {
     await fs.promises.rm(DIR, { recursive: true, force: true })
   })
 
-  it('save: writes the args as JSON into a file with the date of the run in its name, and the next call replaces them', async () => {
+  it('save: writes the args as JSON into a file with the date of the run in its name, and each call into a new one', async () => {
     const store = createStore()
-    await store.save({ a: 1, seed: 2 })
-    await store.save({ a: undefined, b: ['x'] })
+    await store.save({ a: ['x'], b: undefined })
+    const [fileName] = await fs.promises.readdir(DIR)
+    expect(fileName).toMatch(FILE_NAME_DEFAULT)
+    expect(await readText(fileName)).toBe(
+      '{\n  "a": [\n    "x"\n  ],\n  "b": {\n    "$undefined": true\n  }\n}',
+    )
 
+    await store.save({ a: 2 })
+    // Another run that has begun at the same moment
+    await createStore().save({ a: 3 })
     const fileNames = await fs.promises.readdir(DIR)
-    expect(fileNames).toEqual([expect.stringMatching(FILE_NAME_DEFAULT)])
-    expect(await readText(fileNames[0])).toBe('{\n  "b": [\n    "x"\n  ]\n}')
+    expect(fileNames).toHaveLength(3)
+    for (const o of fileNames) {
+      expect(o).toMatch(FILE_NAME_DEFAULT)
+    }
   })
 
-  it('save: runs that begin at the same moment have files of their own', async () => {
-    await createStore().save({ a: 1 })
-    await createStore().save({ a: 2 })
-    expect(await fs.promises.readdir(DIR)).toHaveLength(2)
-  })
-
-  it('save: getFilePath gives a path relative to dir, an absolute one, or null for the default name, and save gives the absolute path', async () => {
+  it('save: getFilePath gives a path relative to dir, an absolute one, or null for the default name, and the location is the absolute path', async () => {
     const sessionDates: Date[] = []
     async function saveTo(filePath: string | null): Promise<string> {
       const store = createStore({
@@ -65,7 +68,8 @@ describe('createSaveErrorVariantsStore', () => {
           return filePath
         },
       })
-      return store.save({ a: 1 })
+      const { location } = await store.save({ a: 1 })
+      return location
     }
 
     const locations = [
@@ -100,6 +104,26 @@ describe('createSaveErrorVariantsStore', () => {
     test('')
   })
 
+  it('getFilePath: gives the path for the first save at once, and that for each further save only then', async () => {
+    const paths = ['1.json', '2.json', 'folder/3.json', '4.json']
+    const store = createStore({ getFilePath: () => paths.shift()! })
+    expect(paths).toHaveLength(3)
+    await store.save({ a: 1 })
+    expect(paths).toHaveLength(3)
+
+    await store.save({ a: 2 })
+    // A wrong path fails its own save alone
+    await expect(store.save({ a: 3 })).rejects.toThrow(
+      '[saveErrorVariants] the path from getFilePath',
+    )
+    await store.save({ a: 4 })
+    expect(await fs.promises.readdir(DIR)).toEqual([
+      '1.json',
+      '2.json',
+      '4.json',
+    ])
+  })
+
   it('save: argsToJson gives a value for the JSON, or the whole text of the file', async () => {
     async function saveBy(argsToJson: (args: Obj) => unknown): Promise<string> {
       const store = createStore({ argsToJson, getFilePath: () => 'a.json' })
@@ -111,8 +135,46 @@ describe('createSaveErrorVariantsStore', () => {
     expect(await saveBy(({ a }) => `{"b":${a}}`)).toBe('{"b":1}')
   })
 
-  it('save: the args of the last call stay, also when the call before takes longer', async () => {
-    const store = createStore()
+  it('save: gives the variant as load gives it later, with what JSON or jsonToArgs makes of the args', async () => {
+    async function test(
+      options: Partial<SaveErrorVariantsOptions<Obj, Obj>>,
+      args: Obj,
+      expected: Obj,
+    ): Promise<void> {
+      const store = createStore({ ...options, getFilePath: () => 'a.json' })
+      const savedVariant = await store.save(args)
+      expect(savedVariant).toStrictEqual({
+        args: expected,
+        location: path.resolve(DIR, 'a.json'),
+      })
+      expect(await store.load()).toStrictEqual([savedVariant])
+    }
+
+    await test({}, { a: [1], seed: 2 }, { a: [1], seed: 2 })
+    const values = {
+      a: NaN,
+      b: undefined,
+      c: [undefined, new Date(0)],
+      d: new Map([[1, -0]]),
+    }
+    await test({}, values, values)
+
+    class Item {
+      id = 1
+    }
+    await test({}, { a: new Item(), b: () => 1 }, { a: { id: 1 } })
+    await test(
+      {
+        argsToJson: ({ a }) => ({ id: (a as Item).id, limit: Infinity }),
+        jsonToArgs: ({ id, limit }) => ({ a: [id, limit] }),
+      },
+      { a: new Item() },
+      { a: [1, Infinity] },
+    )
+  })
+
+  it('save: if getFilePath gives the same path, the args of the last call stay, also when the call before takes longer', async () => {
+    const store = createStore({ getFilePath: () => 'a.json' })
     await Promise.all([
       store.save({ a: 'x'.repeat(2 ** 24) }),
       store.save({ a: 1 }),
@@ -122,7 +184,7 @@ describe('createSaveErrorVariantsStore', () => {
   })
 
   it('load: in the middle of a save, it gives the args from before, not a part of the new file', async () => {
-    const store = createStore()
+    const store = createStore({ getFilePath: () => 'a.json' })
     await store.save({ a: 1 })
 
     const savedVariants: SavedVariant<Obj>[] = []
@@ -204,29 +266,42 @@ describe('createSaveErrorVariantsStore', () => {
     expect(savedVariants.map(o => o.args)).toEqual([{ a: 43, seed: 0 }])
   })
 
-  it('load: for broken JSON and for an error of jsonToArgs, the error tells the path of the file', async () => {
+  it('load: for a value that is wrong for its type, such as after a change by hand, the error tells the path of the file', async () => {
+    await writeTexts({ 'a.json': '{"a": {"$number": "Infinty"}}' })
+    await expect(createStore().load()).rejects.toMatchObject({
+      message: `[saveErrorVariants] cannot load the variant from the file: ${path.resolve(DIR, 'a.json')}`,
+      cause: new Error(
+        '[converterTypedJson] $number (Infinty) should be NaN, Infinity, -Infinity, or -0',
+      ),
+    })
+  })
+
+  it('save and load: for broken JSON and for an error of jsonToArgs, the error tells the path of the file', async () => {
     const message = `[saveErrorVariants] cannot load the variant from the file: ${path.resolve(DIR, 'a.json')}`
     const cause = new Error('error of jsonToArgs')
-    await writeTexts({ 'a.json': '{}' })
     const store = createStore({
+      getFilePath: () => 'a.json',
       jsonToArgs: () => {
         throw cause
       },
     })
+    await expect(store.save({})).rejects.toMatchObject({ message, cause })
     await expect(store.load()).rejects.toMatchObject({ message, cause })
 
-    await writeTexts({ 'a.json': '{' })
-    await expect(createStore().load()).rejects.toMatchObject({
-      message,
-      cause: expect.any(SyntaxError) as SyntaxError,
+    const storeWithBrokenJson = createStore({
+      getFilePath: () => 'a.json',
+      argsToJson: () => '{',
     })
+    const error = { message, cause: expect.any(SyntaxError) as SyntaxError }
+    await expect(storeWithBrokenJson.save({})).rejects.toMatchObject(error)
+    await expect(storeWithBrokenJson.load()).rejects.toMatchObject(error)
   })
 
   it('an empty dir is the current folder, for the save and for the load', async () => {
     const dir = path.resolve(DIR)
     vi.spyOn(process, 'cwd').mockReturnValue(dir)
     const store = createStore({ dir: '', getFilePath: () => 'a.json' })
-    const location = await store.save({ a: 1 })
+    const { location } = await store.save({ a: 1 })
     expect(location).toBe(path.join(dir, 'a.json'))
     expect(await store.load()).toEqual([{ args: { a: 1 }, location }])
   })
@@ -242,6 +317,6 @@ describe('createSaveErrorVariantsStore', () => {
       await calcMinifiedSize([
         new URL('./createSaveErrorVariantsStore.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(1477)
+    ).toBeLessThanOrEqual(1642)
   })
 })

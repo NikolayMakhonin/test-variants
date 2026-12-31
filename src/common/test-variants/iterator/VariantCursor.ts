@@ -1,5 +1,4 @@
 import type { Obj } from '@flemist/simple-utils'
-import { getOwnValue } from '../helpers/getOwnValue'
 import { findValueIndex } from './helpers/findValueIndex'
 import type { ArgName, FailedVariant, TestVariantsTemplates } from './types'
 import { VariantLimit, type VariantLimitOptions } from './VariantLimit'
@@ -16,7 +15,7 @@ export type VariantCursorOptions<Args extends Obj> = VariantLimitOptions & {
  */
 export class VariantCursor<Args extends Obj> {
   /** The args of the variant. Without one, each is undefined. A move changes this object, so copy it to keep them */
-  readonly args: Args
+  readonly args = {} as Args
   readonly #options: VariantCursorOptions<Args>
   readonly #argNames: readonly ArgName<Args>[]
   /** The values that the template of each arg has given for the values of the args before it */
@@ -36,11 +35,6 @@ export class VariantCursor<Args extends Obj> {
     this.#options = options
     this.#argNames = Object.keys(options.templates) as ArgName<Args>[]
     this.#limit = new VariantLimit(options, this.#argNames)
-    this.args = {} as Args
-    // A template function gets this object, and should see the same names at each call
-    for (let i = 0, len = this.#argNames.length; i < len; i++) {
-      this.args[this.#argNames[i]] = undefined as ArgValue<Args>
-    }
   }
 
   /**
@@ -49,11 +43,6 @@ export class VariantCursor<Args extends Obj> {
    */
   get indexes(): readonly number[] {
     return this.#indexes
-  }
-
-  /** For each arg, all values that its template has given for the variant at the cursor. Each move changes this list */
-  get argValues(): readonly (readonly ArgValue<Args>[])[] {
-    return this.#argValues
   }
 
   /**
@@ -113,53 +102,18 @@ export class VariantCursor<Args extends Obj> {
   }
 
   /**
-   * Moves to the variant with the given args. If one of them is missing or undefined, the variant has undefined there if the
-   * template gives it, and otherwise the first value. Returns false if the templates do not give one of the other values, or
-   * if the limit excludes the variant. The cursor then stands at no variant
-   */
-  moveTo(args: Args): boolean {
-    return this.#moveWith(argIndex => {
-      const values = this.#argValues[argIndex]
-      const value = getOwnValue(args, this.#argNames[argIndex])
-      if (value !== undefined) {
-        return findValueIndex(values, value, this.#options.equals)
-      }
-      // Without equals, which can throw for undefined, because it expects the values of the templates
-      return Math.max(0, findValueIndex(values, undefined))
-    })
-  }
-
-  /** Like moveTo, but takes the indexes of the values */
-  moveToIndexes(indexes: readonly number[]): boolean {
-    return this.#moveWith(argIndex => indexes[argIndex])
-  }
-
-  /**
-   * Like moveToIndexes, but the indexes are those in the lists of the failed variant of setLimit. If a template function
-   * gives another list for the args before, the arg gets the same value there, at its first place. If that list lacks the
-   * value, the arg gets the one with the same index, or the last one of a shorter list
+   * Moves to the variant whose values have these indexes in the lists of the failed variant of setLimit. If a template
+   * function gives another list for the args before, the arg gets the same value there, at its first place. If the list lacks
+   * the value, the arg gets the one with the same index, or the last one of a shorter list. Returns false if there is no
+   * such variant, or if the limit excludes it. The cursor then stands at no variant
    */
   moveToNear(indexes: readonly number[]): boolean {
-    const { failedVariant } = this.#limit
-    return this.#moveWith(argIndex => {
-      const values: readonly unknown[] = this.#argValues[argIndex]
-      const index = indexes[argIndex]
-      const failedValues = failedVariant?.argValues[argIndex] ?? values
-      const valueIndex =
-        failedValues === values
-          ? index
-          : findValueIndex(values, failedValues[index], this.#options.equals)
-      return valueIndex < 0 ? Math.min(index, values.length - 1) : valueIndex
-    })
-  }
-
-  /** Moves to the variant whose values have the indexes that getIndex gives. Returns false like moveTo */
-  #moveWith(getIndex: (argIndex: number) => number): boolean {
     const argsCount = this.#argNames.length
     this.#cut(0)
     for (let i = 0; i < argsCount; i++) {
       this.#calcNextArgValues()
-      const index = getIndex(i)
+      const index = this.#findNearIndex(i, indexes[i])
+      // For an empty list, the index is -1
       if (index < 0 || index > this.#maxIndexes[i]) {
         break
       }
@@ -171,6 +125,23 @@ export class VariantCursor<Args extends Obj> {
       this.#isAtVariant = false
     }
     return this.#isAtVariant
+  }
+
+  /** Finds the index in the present list of the arg for one in its list of the failed variant, as moveToNear says */
+  #findNearIndex(argIndex: number, failedIndex: number): number {
+    const values: readonly unknown[] = this.#argValues[argIndex]
+    const failedValues =
+      this.#limit.failedVariant?.argValues[argIndex] ?? values
+    // An index after those of the failed list is that of a value that only a saved variant has, so no list has it
+    const index =
+      failedValues === values || failedIndex >= failedValues.length
+        ? failedIndex
+        : findValueIndex(
+            values,
+            failedValues[failedIndex],
+            this.#options.equals,
+          )
+    return Math.min(index < 0 ? failedIndex : index, values.length - 1)
   }
 
   /** Moves to the nearest allowed variant, forward with the step 1, and backward with -1 */
@@ -273,7 +244,7 @@ export class VariantCursor<Args extends Obj> {
     const argIndex = this.#indexes.length - 1
     const index = this.#indexes[argIndex]
     this.#indexes.pop()
-    // A template function should get only the values of the args before its own, not one of another variant
+    // If a template function throws, the log shows this object, so it should not hold a value of the variant before
     this.args[this.#argNames[argIndex]] = undefined as ArgValue<Args>
     return index
   }

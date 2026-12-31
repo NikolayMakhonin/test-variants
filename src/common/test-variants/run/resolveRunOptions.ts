@@ -3,7 +3,7 @@ import type {
   FindBestErrorOptions,
   ParallelOptions,
   SaveErrorVariantsOptions,
-  TestVariantsRunOptions,
+  TestVariantsRunOptionsBase,
 } from '../types'
 
 const YIELD_INTERVAL_DEFAULT = 1000
@@ -20,7 +20,7 @@ type ReplayOptions = Pick<
  * only RunLogger reads it
  */
 export type RunOptionsResolved<Args extends Obj> = Omit<
-  TestVariantsRunOptions<Args>,
+  TestVariantsRunOptionsBase<Args>,
   | 'log'
   | 'saveErrorVariants'
   | 'parallel'
@@ -40,7 +40,7 @@ export type RunOptionsResolved<Args extends Obj> = Omit<
   }
 
 export function resolveRunOptions<Args extends Obj, SavedArgs>(
-  options: TestVariantsRunOptions<Args, SavedArgs>,
+  options: TestVariantsRunOptionsBase<Args, SavedArgs>,
 ): RunOptionsResolved<Args> {
   const { findBestError, yieldInterval } = options
   return {

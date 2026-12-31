@@ -1,9 +1,10 @@
 import type { Obj } from '@flemist/simple-utils'
 import type { Equals, LimitArgOnError } from '../types'
+import { isSameValue } from './helpers/isSameValue'
 import type { ArgName, FailedVariant } from './types'
 
 export type VariantLimitOptions = {
-  /** Tells whether two values of an arg are the same. Default: Object.is */
+  /** Tells whether two objects of an arg are the same, if they differ in their content */
   equals?: null | Equals
   /** Whether the limit also limits each arg by itself, or a function that decides this for each arg */
   limitArgOnError?: null | boolean | LimitArgOnError
@@ -97,7 +98,7 @@ export class VariantLimit<Args extends Obj> {
     )
   }
 
-  /** Whether both lists hold the same values in the same order, by `equals` or without it by Object.is */
+  /** Whether both lists hold the same values in the same order */
   #isSameList(a: readonly unknown[], b: readonly unknown[]): boolean {
     if (a === b) {
       return true
@@ -107,7 +108,7 @@ export class VariantLimit<Args extends Obj> {
     }
     const { equals } = this.#options
     for (let i = 0, len = a.length; i < len; i++) {
-      if (!(equals ? equals(a[i], b[i]) : Object.is(a[i], b[i]))) {
+      if (!isSameValue(a[i], b[i], equals)) {
         return false
       }
     }

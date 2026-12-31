@@ -9,6 +9,9 @@ export default defineConfig(env => {
     resolve: { conditions: ['node'] },
     test: {
       exclude: ['**/*.{slow,long,stress,perf,manual}.*', 'src/browser/**'],
+      // Without the tests named `size`. They build their file from the disk, where it has no mutant, so they would only
+      // cost a build for each mutant
+      testNamePattern: /^(?!.* size$)/u,
     },
   })
   return {

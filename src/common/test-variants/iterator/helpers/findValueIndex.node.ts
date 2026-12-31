@@ -5,6 +5,6 @@ describe('findValueIndex', () => {
   it('size', async () => {
     expect(
       await calcMinifiedSize([new URL('./findValueIndex.ts', import.meta.url)]),
-    ).toBeLessThanOrEqual(128)
+    ).toBeLessThanOrEqual(148)
   })
 })

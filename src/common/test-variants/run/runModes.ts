@@ -8,6 +8,7 @@ import type { ArgsWithSeed, TestIterations } from '../types'
 import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
 import { FailedTest } from './FailedTest'
+import { getErrorLogger } from './getErrorLogger'
 import { handleFailedTest } from './handleFailedTest'
 import { handleModeChange } from './handleModeChange'
 
@@ -18,12 +19,12 @@ import { handleModeChange } from './handleModeChange'
 export async function runModes<Args extends Obj>(
   runContext: RunContext<Args>,
 ): Promise<void> {
-  const { options, abortController, pool, runLogger } = runContext
+  const { options, abortController, pool } = runContext
   const errors: unknown[] = []
 
   function endRun(error: unknown): void {
     errors.push(error)
-    abortWithErrorLog(abortController, error, runLogger)
+    abortWithErrorLog(abortController, error, getErrorLogger(runContext))
   }
 
   await runSteps(runContext, endRun).catch(endRun)
@@ -100,12 +101,12 @@ function getNeededSlots<Args extends Obj>({
 function getNextVariant<Args extends Obj>(
   runContext: RunContext<Args>,
 ): ArgsWithSeed<Args> | null {
-  const { variantsIterator, runLogger } = runContext
+  const { variantsIterator } = runContext
   try {
     return variantsIterator.next()
   } catch (error) {
-    runLogger.logError(
-      'cannot create the next variant, args',
+    getErrorLogger(runContext).logError(
+      'error at the next variant',
       variantsIterator.args,
       error,
     )

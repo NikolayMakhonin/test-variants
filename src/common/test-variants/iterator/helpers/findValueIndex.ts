@@ -1,16 +1,18 @@
+import type { Equals } from '../../types'
+import { isSameValue } from './isSameValue'
+
 /**
- * Like Array.prototype.indexOf, but compares by `equals(item, value)`, or by Object.is when `equals` is missing.
- * So without `equals` it finds NaN and tells 0 from -0
+ * Like Array.prototype.indexOf, but finds the first of the values that is the same as the given one by isSameValue. It asks
+ * `equals` only if none of them has the same content, because a function that is written for the objects of one arg can take
+ * any two of another arg for the same
  */
-export function findValueIndex<T>(
-  values: readonly T[],
-  value: T,
-  equals?: null | ((a: T, b: T) => boolean),
+export function findValueIndex(
+  values: readonly unknown[],
+  value: unknown,
+  equals?: null | Equals,
 ): number {
-  for (let i = 0, len = values.length; i < len; i++) {
-    if (equals ? equals(values[i], value) : Object.is(values[i], value)) {
-      return i
-    }
-  }
-  return -1
+  const index = values.findIndex(o => isSameValue(o, value))
+  return index < 0 && equals
+    ? values.findIndex(o => isSameValue(o, value, equals))
+    : index
 }

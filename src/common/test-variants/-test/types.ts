@@ -21,8 +21,8 @@ export type ObjectValue = {
 export type TemplateValue = number | ObjectValue
 export type TemplateArray = readonly TemplateValue[]
 export type TestArgs = Record<string, TemplateValue>
-/** Gets the args before its own. The other args are missing or undefined */
-export type TemplateFunc = (args: Partial<TestArgs>) => TemplateArray
+/** Gets the args before its own alone */
+export type TemplateFunc = (args: TestArgs) => TemplateArray
 export type Template = Record<string, TemplateArray | TemplateFunc>
 export type SavedVariantIndexed = SavedVariant<TestArgs> & {
   /** The index of the variant among those of the run. It is -1 if the templates do not give it, and then the run skips it */
@@ -45,7 +45,8 @@ export type RunningTest = {
 }
 export type StressTestArgs = {
   argType: 'static' | 'dynamic' | null
-  argValueType: 'primitive' | 'object' | null
+  /** Whether the values are numbers, plain objects, or objects of a class. With null, each of them is one of these */
+  argValueType: 'primitive' | 'plain' | 'instance' | null
   /** Whether a template function makes its objects anew at each call. With null, some of them do */
   withNewObjects: boolean | null
   argsCountMax: number
@@ -60,6 +61,8 @@ export type StressTestArgs = {
   savedAttemptsMax: number
   useToFindBestError: boolean | null
   extendTemplates: boolean | null
+  /** Whether the store can give back other args than the run saves. With null, that of some runs can */
+  withSavedArgsChange: boolean | null
   withOnStart: boolean | null
   withOnEnd: boolean | null
   /** Whether the callbacks of a run return promises. With null, some of them do */

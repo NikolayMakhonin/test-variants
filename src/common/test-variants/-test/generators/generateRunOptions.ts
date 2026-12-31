@@ -5,6 +5,7 @@ import type {
   ModeType,
   ParallelOptions,
 } from '../../types'
+import { canModeTest } from '../helpers/canModeTest'
 import { deepFreezeJsonLike } from '../helpers/deepFreezeJsonLike'
 import { getParallelLimit } from '../helpers/getParallelLimit'
 import type { RunOptions, StressTestArgs, TestArgs } from '../types'
@@ -38,7 +39,10 @@ export function generateRunOptions(
   rnd: Random,
   options: StressTestArgs,
   variantsCount: number,
-  variantsOptions: Pick<RunOptions, 'findBestError' | 'saveErrorVariants'>,
+  variantsOptions: Pick<
+    RunOptions,
+    'equals' | 'findBestError' | 'saveErrorVariants'
+  >,
 ): RunOptions {
   const withTimeLimits = generateBoolean(rnd, options.withTimeLimits)
   let limitTests = randomBoolean(rnd) ? generateLimit(rnd, variantsCount) : null
@@ -123,8 +127,10 @@ function getNeededLimit(
   variantsCount: number,
   cycles: number,
 ): number | null {
-  // Random modes alone end only by a limit. Without any mode, the run takes the mode forward, which ends by itself
-  if (modes.length > 0 && modes.every(o => o.mode === 'random')) {
+  // Random modes alone end only by a limit, or by the option `cycles`, which the run can lack. They are alone also if a 0
+  // turns off each other mode. Without any mode, the run takes the mode forward, which ends by itself
+  const isRandomOnly = modes.every(o => o.mode === 'random' || !canModeTest(o))
+  if (modes.length > 0 && isRandomOnly) {
     return LIMIT_RANDOM_MODE_DEFAULT
   }
   return getTestsMax(modes, variantsCount, cycles) > TESTS_MAX

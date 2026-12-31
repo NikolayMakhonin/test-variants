@@ -1,23 +1,24 @@
-import type { IClock, IClockTime, Obj } from '@flemist/simple-utils'
+import {
+  compareJsonLike,
+  type IClock,
+  type IClockTime,
+  type Obj,
+} from '@flemist/simple-utils'
 import type {
   ArgsWithSeed,
   BaseModeConfig,
   ModeConfig,
-  TestVariantsRunOptions,
+  TestVariantsRunOptionsBase,
 } from '../types'
-import { extendTemplates, getArgNamesWithoutTemplate } from './helpers/template'
+import { getArgValues, restrictTemplateArgs } from './helpers/template'
 import { ModeCursor } from './ModeCursor'
-import type {
-  FailedVariant,
-  TemplateVariant,
-  TestVariantsTemplates,
-} from './types'
-import { VariantCursor, type VariantCursorOptions } from './VariantCursor'
+import type { TemplateVariant, TestVariantsTemplates } from './types'
+import type { VariantCursorOptions } from './VariantCursor'
 
 export type VariantsIteratorOptions<Args extends Obj> =
   VariantCursorOptions<Args> &
     Pick<
-      TestVariantsRunOptions<Args>,
+      TestVariantsRunOptionsBase<Args>,
       'iterationModes' | 'cycles' | 'limitTests' | 'limitTime' | 'getSeed'
     > & {
       clockInternal: IClock
@@ -30,21 +31,24 @@ const MODES_DEFAULT: readonly ModeConfig[] = [{ mode: 'forward' }]
  * After an error, only the variants come that can give a better one
  */
 export class VariantsIterator<Args extends Obj> {
+  /** Those of the options, but each function gets only the args before its own one, and a read of any other arg throws */
+  readonly templates: Readonly<TestVariantsTemplates<Args>>
   readonly #options: VariantsIteratorOptions<Args>
   readonly #clockTime: IClockTime
   readonly #timeStart: number
-  readonly #templates: TestVariantsTemplates<Args>
-  /** Finds the variants of findByArgs and of addError, so that the cursors of the modes keep their places */
-  readonly #searchCursor: VariantCursor<Args>
   readonly #modes: readonly ModeCursor<Args>[]
+  /** Whether the run has a mode `forward` or `backward` that a 0 of its options does not turn off */
+  readonly #hasSequentialModes: boolean
   /** The modes whose cycles decide when the run ends */
   readonly #countedModes: readonly ModeCursor<Args>[]
-  /** How often each of these modes has to make its cycles */
+  /** How often each of these modes has to make its cycles. With random modes alone, how many turns each of them has */
   readonly #cycles: number
+  /** How often the last mode of the list has ended its turn */
+  #roundsCount = 0
   /** Whether the modes can make a test at all. With a 0 as a limit or as the cycles of the run, they make none */
   readonly #canTest: boolean
-  /** Whether addError has got an error */
-  #hasError = false
+  /** The indexes of the variant with the best error, or null if addError has got none */
+  #bestErrorIndexes: readonly number[] | null = null
   /** The mode that has searched a variant last */
   #modeLast: ModeCursor<Args>
   /** How many tests have begun */
@@ -62,28 +66,23 @@ export class VariantsIterator<Args extends Obj> {
     this.#clockTime = options.clockInternal.time
     this.#timeStart = this.#clockTime.value()
 
-    // A copy, because extendTemplates changes it, and the object of the user should stay as it is
-    this.#templates = { ...options.templates }
-    const cursorOptions = { ...options, templates: this.#templates }
-    // The best error is that of the variant that comes first. limitArgOnError only leaves variants out of the next tests,
-    // while a test of such a variant can still run at the time of an error in a parallel run, and fail later
-    this.#searchCursor = new VariantCursor({
-      ...cursorOptions,
-      limitArgOnError: false,
-    })
+    this.templates = restrictTemplateArgs(options.templates)
+    const cursorOptions = { ...options, templates: this.templates }
     const { iterationModes } = options
     this.#modes = (iterationModes?.length ? iterationModes : MODES_DEFAULT).map(
       config => new ModeCursor(config, cursorOptions),
     )
     this.#modeLast = this.#modes[0]
 
-    // Random modes have no cycles. Beside other modes they do not count, and alone they go on until a limit of the run
-    const modesWithCycles = this.#modes.filter(o => o.config.mode !== 'random')
-    const hasCycles = modesWithCycles.length > 0
-    this.#countedModes = (hasCycles ? modesWithCycles : this.#modes).filter(
-      o => o.canTest,
-    )
-    this.#cycles = hasCycles ? (options.cycles ?? 1) : Infinity
+    // A mode that a 0 turns off counts as missing. A random mode has no cycles, so beside other modes, it does not count
+    // either. Random modes alone go on until a limit of the run, and the option `cycles` is such a limit only if it is given
+    const testingModes = this.#modes.filter(o => o.canTest)
+    const sequentialModes = testingModes.filter(o => o.config.mode !== 'random')
+    this.#hasSequentialModes = sequentialModes.length > 0
+    this.#countedModes = this.#hasSequentialModes
+      ? sequentialModes
+      : testingModes
+    this.#cycles = options.cycles ?? (this.#hasSequentialModes ? 1 : Infinity)
     this.#canTest =
       this.#countedModes.length > 0 &&
       [this.#cycles, options.limitTests, options.limitTime].every(
@@ -158,7 +157,7 @@ export class VariantsIterator<Args extends Obj> {
    * is right if a 0 of the options turns its modes off, or if no variant is left that is better than one with an error
    */
   throwIfNoTests(): void {
-    if (this.#tests > 0 || this.#hasError || !this.#canTest) {
+    if (this.#tests > 0 || this.#bestErrorIndexes || !this.#canTest) {
       return
     }
     // A cycle ends only after its tests, so without one, the search has found no variant
@@ -170,57 +169,25 @@ export class VariantsIterator<Args extends Obj> {
   }
 
   /**
-   * Adds the error of a failed test, and returns whether it is the best one now. It is so if its variant comes before
+   * Adds the error of a failed variant, and returns whether it is the best one now. It is so if the variant comes before
    * that of the best error until now, or if there was none. The iterator then gives only variants that can give a better
-   * one. The argument holds the indexes of the variant: a copy of `indexes` from right after next has given its args, or
-   * those that findByArgs has given. The iterator keeps this list
+   * one. For a variant that next has given, `indexes` is a copy of those of the iterator from right after that
    */
-  addError(indexes: readonly number[]): boolean {
-    if (this.#searchCursor.moveToIndexes(indexes)) {
-      const failedVariant: FailedVariant = {
-        // The cursor stands at the failed variant now, so it has the lists of this variant. A copy of the list of these
-        // lists, because the next move of the cursor puts the lists of another variant into it
-        argValues: [...this.#searchCursor.argValues],
-        indexes,
-      }
-      this.#searchCursor.setLimit(failedVariant)
-      for (const mode of this.#modes) {
-        mode.setLimit(failedVariant)
-      }
-    } else if (this.#hasError) {
+  addError({ args, indexes }: TemplateVariant<Args>): boolean {
+    // The option limitArgOnError has no say in this. It only leaves variants out of the next tests, while in a parallel run,
+    // a test of such a variant can still run at the time of the error, and fail later
+    if (
+      this.#bestErrorIndexes &&
+      compareJsonLike(indexes, this.#bestErrorIndexes) >= 0
+    ) {
       return false
     }
-    // Without an error before, no limit has excluded the variant, so a template function no longer gives the values that it
-    // has given for this test. Such an error limits nothing, but it should not be lost
-    this.#hasError = true
-    return true
-  }
-
-  /** Gives the names of these args that have no template. The seed needs none, because it comes from getSeed */
-  getArgNamesWithoutTemplate(args: ArgsWithSeed<Args>): string[] {
-    return getArgNamesWithoutTemplate(this.#templates, args)
-  }
-
-  /**
-   * Finds the variant with these args, all of which need a template, except the seed. If an arg of the templates is missing
-   * or undefined, the variant has undefined there if the template gives it, and otherwise the first value. Returns null if
-   * the templates do not give one of the other values, or if the error of the variant could not be the best one
-   */
-  findByArgs(args: ArgsWithSeed<Args>): TemplateVariant<Args> | null {
-    const cursor = this.#searchCursor
-    if (!cursor.moveTo(args)) {
-      return null
+    this.#bestErrorIndexes = indexes
+    const argValues = getArgValues(this.templates, args)
+    for (const mode of this.#modes) {
+      mode.setLimit({ argValues, indexes })
     }
-    // Only the seed stays from the given args, because each other arg has a template
-    return { args: { ...args, ...cursor.args }, indexes: [...cursor.indexes] }
-  }
-
-  /**
-   * Adds the values of the variants to the templates that do not have them. Call this before the first test, because a cycle
-   * that has begun can go on without the new values
-   */
-  extendTemplates(variants: readonly Args[]): void {
-    extendTemplates(this.#templates, variants, this.#options.equals)
+    return true
   }
 
   /** Finds the variant of the next test of the mode. If none is left, the run is over */
@@ -246,13 +213,20 @@ export class VariantsIterator<Args extends Obj> {
     return args
   }
 
-  /** After the turn of the last mode, ends the run if each mode that counts has made its cycles as often as needed */
+  /**
+   * After the turn of the last mode, ends the run if each mode that counts has made its cycles as often as needed. With
+   * random modes alone, each round is one turn of each mode, which a limit of this mode has ended
+   */
   #endRound(): void {
+    this.#roundsCount++
     for (const mode of this.#countedModes) {
       // An error in the turn of another mode can have excluded all variants that this mode had left in its cycle
       this.#findVariant(mode)
     }
-    if (this.#countedModes.every(o => o.completedCount >= this.#cycles)) {
+    const isCompleted = this.#hasSequentialModes
+      ? this.#countedModes.every(o => o.completedCount >= this.#cycles)
+      : this.#roundsCount >= this.#cycles
+    if (isCompleted) {
       this.#hasEnded = true
     }
   }

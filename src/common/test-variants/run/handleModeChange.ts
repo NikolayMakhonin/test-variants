@@ -7,6 +7,7 @@ import {
 } from '@flemist/simple-utils'
 import type { ModeChangeEvent } from '../types'
 import type { RunContext } from './createRunContext'
+import { getErrorLogger } from './getErrorLogger'
 
 /**
  * Calls onModeChange with the mode that has the turn. If this gives a promise, the run should wait for it. An error of the
@@ -15,8 +16,7 @@ import type { RunContext } from './createRunContext'
 export function handleModeChange<Args extends Obj>(
   runContext: RunContext<Args>,
 ): PromiseOrValue<void> {
-  const { options, variantsIterator, abortController, state, runLogger } =
-    runContext
+  const { options, variantsIterator, abortController, state } = runContext
   const { onModeChange } = options
   if (!onModeChange) {
     return undefined
@@ -29,7 +29,7 @@ export function handleModeChange<Args extends Obj>(
   }
 
   function onFail(error: unknown): void {
-    runLogger.logError('error in onModeChange', event, error)
+    getErrorLogger(runContext).logError('error in onModeChange', event, error)
     if (!abortController.signal.aborted) {
       throw error
     }

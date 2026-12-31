@@ -16,7 +16,7 @@ export function createTestVariants<Args extends Obj>(
   test: TestVariantsTest<Args>,
   options?: null | CreateTestVariantsOptions<Args>,
 ): TestVariantsRun<Args> {
-  return async function testVariants(templates, runOptions) {
+  return async function testVariants(templates, ...[runOptions]) {
     const runContext = createRunContext(
       test,
       // The templates can have more args than the test function declares

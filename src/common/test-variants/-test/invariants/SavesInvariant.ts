@@ -30,12 +30,12 @@ export class SavesInvariant {
   }
 
   /** Call when a variant has failed, after the model has got its error. `tests` is the index of the failed test */
-  getExpectation(variantIndex: number, tests: number): SaveExpectation {
+  getExpectation(tests: number): SaveExpectation {
     const runModel = this.#runModel
     if (
       !this.#runOptions.saveErrorVariants ||
       runModel.isReplay ||
-      !runModel.canErrorCount(variantIndex, tests)
+      !runModel.canErrorCount(tests)
     ) {
       return 'no'
     }

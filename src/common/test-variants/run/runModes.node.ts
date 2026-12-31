@@ -7,7 +7,8 @@ describe('runModes', () => {
       await calcMinifiedSize([
         new URL('./runModes.ts', import.meta.url),
         new URL('./handleModeChange.ts', import.meta.url),
+        new URL('./getErrorLogger.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(1936)
+    ).toBeLessThanOrEqual(2057)
   })
 })

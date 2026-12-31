@@ -12,6 +12,7 @@ import {
   type FindBestErrorOptions,
   type SaveErrorVariantsStore,
   TestVariantsError,
+  type TestVariantsResult,
   type TestVariantsRunOptions,
 } from '../index'
 import { createSaveErrorVariantsStore } from './createSaveErrorVariantsStore'
@@ -79,7 +80,7 @@ describe('createTestVariants', () => {
           load: () => [],
           save: args => {
             saved.push(args)
-            return ''
+            return { args, location: '' }
           },
         }
       }
@@ -229,7 +230,88 @@ describe('createTestVariants', () => {
       await test(2, { dontThrowIfError: true })
     })
 
-    it('with findBestError, saves a better variant that has undefined in place of null', async () => {
+    it('tells as an error of the save which args later runs will not find again, and leaves the file', async () => {
+      type AnyArgs = { a: unknown; b: unknown; seed?: unknown }
+
+      class Item {
+        readonly id: number
+        constructor(id: number) {
+          this.id = id
+        }
+      }
+
+      /** Checks the run whose last variant fails first, and that a later run repeats its test only without an error of the save */
+      async function test(
+        templates: { a: unknown[] | (() => unknown[]); b: unknown[] },
+        argNames: string,
+        options?: TestVariantsRunOptions<AnyArgs>,
+      ): Promise<void> {
+        const tested: unknown[][] = []
+        const run = createTestVariants(({ a, b, seed }: AnyArgs) => {
+          tested.push([a, b, seed])
+          throw new Error('test error')
+        })
+        const runOptions: TestVariantsRunOptions<AnyArgs> = {
+          iterationModes: [{ mode: 'backward' }],
+          saveErrorVariants: { dir: TEST_DIR, getFilePath: () => 'a.json' },
+          log: false,
+          ...options,
+        }
+        const variantError: unknown = await run(templates, runOptions).catch(
+          (o: unknown) => o,
+        )
+        const { laterErrors } = variantError as TestVariantsError
+        const message = `[saveErrorVariants] the variant is saved in ${path.join(TEST_DIR, 'a.json')}, but later runs cannot repeat its test, because they will not find the values of these args again: ${argNames}. What can help: argsToJson with jsonToArgs, equals, or extendTemplates`
+        expect(laterErrors).toEqual(argNames ? [new Error(message)] : [])
+
+        // The modes make no test now, so only the replay does
+        await run(templates, { ...runOptions, limitTests: 0 }).catch(() => {})
+        const isRepeated =
+          tested.length > 1 &&
+          tested[1].every((o, i) => Object.is(o, tested[0][i]))
+        expect(isRepeated).toBe(argNames === '')
+        await cleanTestDir()
+      }
+
+      await test({ a: [1, null], b: ['x', undefined] }, '')
+      await test({ a: [{ id: 1 }, { id: 2 }], b: [[1], [2, [3]]] }, '')
+      // Values that JSON cannot hold
+      await test({ a: [null, Infinity], b: [[null], [undefined]] }, '')
+      await test({ a: [0, -0], b: [new Set([1]), new Set([2])] }, '')
+
+      // JSON leaves functions out, and a missing arg gets the first value
+      await test({ a: [() => 1], b: [1] }, '')
+      await test({ a: [() => 1, () => 2], b: [1] }, 'a')
+
+      const items = [new Item(1), new Item(2)]
+      await test({ a: items, b: items }, 'a, b')
+      await test({ a: items, b: [1] }, '', {
+        equals: (x: Item, y: Item) => x.id === y.id,
+      })
+      await test({ a: items, b: [1] }, '', {
+        saveErrorVariants: {
+          dir: TEST_DIR,
+          argsToJson: args => ({ ...args, a: (args.a as Item).id }),
+          jsonToArgs: args => ({ ...args, a: items[Number(args.a) - 1] }),
+        },
+      })
+
+      // It never gives a value again
+      let count = 0
+      function getNewValues(): unknown[] {
+        count++
+        return [count]
+      }
+      await test({ a: getNewValues, b: [1] }, 'a')
+      await test({ a: getNewValues, b: [1] }, '', {
+        saveErrorVariants: { dir: TEST_DIR, extendTemplates: true },
+      })
+
+      await test({ a: [1], b: [1] }, '', { getSeed: () => NaN })
+      await test({ a: [1], b: [1] }, 'seed', { getSeed: () => new Item(1) })
+    })
+
+    it('with findBestError, saves the variant of each better error into a file of its own, also one with undefined in place of null', async () => {
       const testFunc = createTestVariants((_: { a: undefined | null }) => {
         throw new Error('test error')
       })
@@ -245,8 +327,12 @@ describe('createTestVariants', () => {
       )
       expect(result.bestError?.args).toStrictEqual({ a: undefined })
 
-      // JSON leaves undefined out
-      expect(await loadSavedArgs()).toStrictEqual([{}])
+      const savedArgs = await loadSavedArgs()
+      expect(savedArgs).toHaveLength(2)
+      // The names of the files differ only by a random text, so their order is random too
+      expect(new Set(savedArgs.map(o => o.a as null | undefined))).toEqual(
+        new Set([null, undefined]),
+      )
     })
 
     it('does not save a variant that abortSignal interrupts', async () => {
@@ -327,7 +413,7 @@ describe('createTestVariants', () => {
       expect(replayedSeeds).toStrictEqual([2, 3, 1])
     })
 
-    it('replays a saved variant with undefined, which JSON leaves out', async () => {
+    it('replays a saved variant with undefined, also from an older file, which lacks the arg', async () => {
       const calls: (undefined | number)[] = []
       const run = createTestVariants(({ a }: { a: undefined | number }) => {
         calls.push(a)
@@ -348,7 +434,14 @@ describe('createTestVariants', () => {
       await expect(run({ a: [1, undefined, 2] }, options)).rejects.toThrow(
         'test error',
       )
-      expect(calls).toStrictEqual([1, undefined, undefined])
+      expect(calls.splice(0)).toStrictEqual([1, undefined, undefined])
+
+      await cleanTestDir()
+      await writeSavedVariants({})
+      await expect(run({ a: [1, undefined, 2] }, options)).rejects.toThrow(
+        'test error',
+      )
+      expect(calls).toStrictEqual([undefined])
     })
 
     it('replays a saved variant of templates without args, which has only a seed', async () => {
@@ -373,7 +466,7 @@ describe('createTestVariants', () => {
       expect(seeds).toStrictEqual([1])
     })
 
-    it('an arg that a file lacks gets the first value of its template, the log tells so, and equals gets no undefined', async () => {
+    it('an arg that a file lacks gets the first value of its template, and the log tells so', async () => {
       type ObjArg = { id: number }
 
       await writeSavedVariants({ a: { id: 2 } })
@@ -393,9 +486,6 @@ describe('createTestVariants', () => {
         },
         {
           saveErrorVariants: { dir: TEST_DIR },
-          findBestError: {
-            equals: (x: ObjArg, y: ObjArg) => x.id === y.id,
-          },
           limitTests: 0, // The replay is not counted
           log: {
             func: (_type, message) => {
@@ -481,48 +571,54 @@ describe('createTestVariants', () => {
       expect(testsBefore).toStrictEqual([0, 0, 0])
     })
 
-    it('finds an object of a saved variant in the templates only by jsonToArgs or equals, and tests that of the templates', async () => {
+    it('finds a plain object of a saved variant by its content, and one of a class only by jsonToArgs or equals, and tests that of the templates', async () => {
       type ObjArg = { id: number }
+
+      class Item {
+        readonly id: number
+        constructor(id: number) {
+          this.id = id
+        }
+      }
 
       await writeSavedVariants({ a: { id: 2 } })
 
-      const values: ObjArg[] = [{ id: 1 }, { id: 2 }]
-      const calls: number[] = []
-      const run = createTestVariants(({ a }: { a: ObjArg }) => {
-        // For an object that is not in the list, such as a copy from the file, it is 0
-        calls.push(values.indexOf(a) + 1)
-      })
+      /** Gives the place of the object of each test in the list, or 0 if it is not there, such as a copy from the file */
+      async function getPlaces(
+        values: ObjArg[],
+        options?: TestVariantsRunOptions<{ a: ObjArg }>,
+      ): Promise<number[]> {
+        const places: number[] = []
+        const run = createTestVariants(({ a }: { a: ObjArg }) => {
+          places.push(values.indexOf(a) + 1)
+        })
+        await run(
+          { a: values },
+          { saveErrorVariants: { dir: TEST_DIR }, log: false, ...options },
+        )
+        return places
+      }
 
-      await run(
-        { a: values },
-        { saveErrorVariants: { dir: TEST_DIR }, log: false },
-      )
-      expect(calls.splice(0)).toStrictEqual([1, 2])
+      expect(await getPlaces([{ id: 1 }, { id: 2 }])).toStrictEqual([2, 1, 2])
 
-      await run(
-        { a: values },
-        {
+      const items = [new Item(1), new Item(2)]
+      expect(await getPlaces(items)).toStrictEqual([1, 2])
+      expect(
+        await getPlaces(items, {
           saveErrorVariants: {
             dir: TEST_DIR,
-            jsonToArgs: ({ a }) => ({ a: values[a.id - 1] }),
+            jsonToArgs: ({ a }) => ({ a: items[a.id - 1] }),
           },
-          log: false,
-        },
-      )
-      expect(calls.splice(0)).toStrictEqual([2, 1, 2])
-
-      await run(
-        { a: values },
-        {
-          saveErrorVariants: { dir: TEST_DIR },
-          findBestError: { equals: (x: ObjArg, y: ObjArg) => x.id === y.id },
-          log: false,
-        },
-      )
-      expect(calls).toStrictEqual([2, 1, 2])
+        }),
+      ).toStrictEqual([2, 1, 2])
+      expect(
+        await getPlaces(items, {
+          equals: (x: ObjArg, y: ObjArg) => x.id === y.id,
+        }),
+      ).toStrictEqual([2, 1, 2])
     })
 
-    it('with extendTemplates, runs a saved value that the template lacks, and leaves the given array unchanged', async () => {
+    it('with extendTemplates, only the replay tests a saved value that the template lacks', async () => {
       await writeSavedVariants({ a: 3 })
 
       const calls: number[] = []
@@ -536,9 +632,55 @@ describe('createTestVariants', () => {
         log: false,
       })
 
-      // The replay runs a=3, then the iteration runs the extended template
-      expect(calls).toStrictEqual([3, 1, 2, 3])
+      expect(calls).toStrictEqual([3, 1, 2])
       expect(templates).toStrictEqual({ a: [1, 2] })
+    })
+
+    it('with extendTemplates and useToFindBestError, the error of a saved variant limits the modes as if its value came after those of the template', async () => {
+      type ThreeArgs = { a: number; b: number; c: number }
+
+      async function test(
+        findBestError: FindBestErrorOptions,
+        expected: string,
+      ): Promise<void> {
+        await writeSavedVariants({ a: 2, b: 5, c: 2 })
+        const calls: string[] = []
+        const run = createTestVariants(({ a, b, c }: ThreeArgs) => {
+          calls.push(`${a}-${b}-${c}`)
+          if (b === 5) {
+            throw new Error('error of the saved variant')
+          }
+        })
+        const { bestError } = await run(
+          {
+            a: [1, 2, 3],
+            b: ({ a }) => (a === 1 ? [1] : [1, 2]),
+            // The same list for each a, but a new one at each call
+            c: () => [1, 2, 3],
+          },
+          {
+            saveErrorVariants: {
+              dir: TEST_DIR,
+              extendTemplates: true,
+              useToFindBestError: true,
+            },
+            findBestError: { ...findBestError, dontThrowIfError: true },
+            log: false,
+          },
+        )
+        expect(calls.join(' ')).toBe(expected)
+        expect(bestError?.args).toStrictEqual({ a: 2, b: 5, c: 2 })
+        await cleanTestDir()
+      }
+
+      await test(
+        {},
+        '2-5-2 1-1-1 1-1-2 1-1-3 2-1-1 2-1-2 2-1-3 2-2-1 2-2-2 2-2-3',
+      )
+      await test(
+        { limitArgOnError: true },
+        '2-5-2 1-1-1 1-1-2 2-1-1 2-1-2 2-2-1 2-2-2',
+      )
     })
 
     it('lets other events run between the replayed tests', async () => {
@@ -1029,18 +1171,21 @@ describe('createTestVariants', () => {
       expect(await loadSavedArgs()).toStrictEqual([{ a: 1 }, { a: 3 }])
     })
 
-    it('the first error of a saved variant ends the run, if only one of findBestError and useToFindBestError is on', async () => {
+    it('the first error of a saved variant ends the run, if only one of findBestError and useToFindBestError is on, and dontThrowIfError gives it as bestError', async () => {
       await writeSavedVariants({ a: 2 })
 
       const calls: number[] = []
-      const run = createTestVariants(({ a }: { a: number }) => {
+      const messageTypes: string[] = []
+      const testVariants = createTestVariants(({ a }: { a: number }) => {
         calls.push(a)
         throw new Error(`error of variant ${a}`)
       })
 
-      for (const findBestError of [null, { dontThrowIfError: true }]) {
-        await expect(
-          run(
+      async function run(
+        findBestError: TestVariantsRunOptions['findBestError'],
+      ): Promise<TestVariantsResult<{ a: number }>> {
+        try {
+          return await testVariants(
             { a: [1, 2] },
             {
               saveErrorVariants: {
@@ -1048,13 +1193,30 @@ describe('createTestVariants', () => {
                 useToFindBestError: !findBestError,
               },
               findBestError,
-              log: false,
+              log: {
+                func: type => {
+                  messageTypes.push(type)
+                },
+              },
             },
-          ),
-        ).rejects.toThrow('error of variant 2')
-        // If the run went on, it would test the variant a=1 too, whose error would be better
-        expect(calls.splice(0)).toStrictEqual([2])
+          )
+        } finally {
+          // If the run went on, it would test the variant a=1 too, whose error would be better
+          expect(calls.splice(0)).toStrictEqual([2])
+          // The files of the replay, the error, and its file, but neither a start nor an end
+          expect(messageTypes.splice(0)).toStrictEqual([
+            'replay',
+            'error',
+            'error',
+          ])
+        }
       }
+
+      await expect(run(null)).rejects.toThrow('error of variant 2')
+      await expect(run(true)).rejects.toThrow('error of variant 2')
+      const { iterations, bestError } = await run({ dontThrowIfError: true })
+      expect(iterations).toBe(0)
+      expect(bestError?.message).toContain('error of variant 2')
     })
 
     it('throws on replay failure without saving file', async () => {

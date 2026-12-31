@@ -67,6 +67,7 @@ import type {
 import type { AbortMoment } from './generators/generateAbortMoment'
 import { generateTestCase } from './generators/generateTestCase'
 import { CallController } from './helpers/CallController'
+import { changeSavedArgs } from './helpers/changeSavedArgs'
 import { ClockWithStays } from './helpers/ClockWithStays'
 import { ErrorController } from './helpers/ErrorController'
 import { isLogEnabled, logProperties, runWithLogs } from './helpers/log'
@@ -80,6 +81,7 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     template,
     savedVariants,
     saveDuration,
+    savedArgsChange,
     abortMoment,
     isDebugged,
     runOptions,
@@ -150,11 +152,15 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
         await delay(saveDuration, null, clock)
         abortAtMoment(tests, 'save')
         const error = errorController.createError('save', tests)
-        runChecker.onSaveEnd(tests, location, error)
+        const savedVariant = {
+          args: changeSavedArgs(args, savedArgsChange),
+          location,
+        }
+        runChecker.onSaveEnd({ args, tests }, savedVariant, error)
         if (error) {
           throw error
         }
-        return location
+        return savedVariant
       },
     }
   }
