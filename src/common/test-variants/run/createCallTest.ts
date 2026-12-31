@@ -64,12 +64,21 @@ function normalizeTestResult(
   if (typeof value === 'number') {
     return { iterationsAsync: 0, iterationsSync: value }
   }
-  if (value != null && typeof value === 'object') {
+  if (isTestIterations(value)) {
     return value
   }
   return isAsync
     ? { iterationsAsync: 1, iterationsSync: 0 }
     : { iterationsAsync: 0, iterationsSync: 1 }
+}
+
+/** Whether both counts are there. A test can return an object of any other form too, if its result has the type any */
+function isTestIterations(value: unknown): value is TestIterations {
+  const iterations = value as null | undefined | Partial<TestIterations>
+  return (
+    typeof iterations?.iterationsAsync === 'number' &&
+    typeof iterations.iterationsSync === 'number'
+  )
 }
 
 /** Creates the function that runs each test of a run */
@@ -180,6 +189,11 @@ export function createCallTest<Args extends Obj>(
         typeof options.timeout === 'function'
           ? options.timeout(args)
           : options.timeout
+      if (isRepeat) {
+        // The time goes on while the user stays at a breakpoint of the test, so a timeout would abort the test there. The
+        // function options.timeout is called all the same, because the variant can have failed by its error
+        timeout = null
+      }
       promiseOrValue = timeout
         ? callWithTimeout(
             abortSignalOfTest =>

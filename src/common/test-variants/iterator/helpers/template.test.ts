@@ -1,26 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import type { Equals } from '../../types'
 import type { TestVariantsTemplates } from '../types'
-import { extendTemplates, hasTemplates } from './template'
+import { extendTemplates, getArgNamesWithoutTemplate } from './template'
 
 type Args = Record<string, unknown>
 
-describe('hasTemplates', () => {
+describe('getArgNamesWithoutTemplate', () => {
   it('base', () => {
-    function test(names: string[], args: Args, expected: boolean): void {
+    function test(names: string[], args: Args, expected: string[]): void {
       const templates = Object.fromEntries(names.map(o => [o, []]))
-      expect(hasTemplates(templates, args)).toBe(expected)
+      expect(getArgNamesWithoutTemplate(templates, args)).toEqual(expected)
     }
 
-    test([], {}, true)
-    test([], { a: 1 }, false)
-    test(['a'], {}, true)
-    test(['a'], { a: undefined }, true)
-    test(['a', 'b'], { a: 1, b: 2 }, true)
-    test(['a', 'b'], { b: 2, c: 3 }, false)
+    test([], {}, [])
+    test([], { a: 1 }, ['a'])
+    test(['a'], {}, [])
+    test(['a'], { a: undefined }, [])
+    test(['a', 'b'], { a: 1, b: 2 }, [])
+    test(['a', 'b'], { d: 4, b: 2, c: 3 }, ['d', 'c'])
     // The seed comes from getSeed, so it never has a template
-    test([], { seed: 1 }, true)
-    test(['a'], { a: 1, seed: 1 }, true)
+    test([], { seed: 1 }, [])
+    test(['a'], { a: 1, seed: 1 }, [])
+    // Each object inherits this name from Object.prototype
+    test(['a'], { constructor: 1 }, ['constructor'])
+    test(['constructor'], { constructor: 1 }, [])
   })
 })
 
@@ -69,11 +72,15 @@ describe('extendTemplates', () => {
     expect(b({ a: 2, b: 0 })).toEqual([2, 3, 4])
   })
 
-  it('a variant adds nothing for an arg that it lacks, and nothing at all with an arg that has no template', () => {
+  it('a variant adds nothing for an arg that it lacks, and its seed has no template', () => {
     test({ a: [1], b: [1] }, [{ a: 2 }], { a: [1, 2], b: [1] })
-    test({ a: [1] }, [{ a: 2, b: 2 }], { a: [1] })
+    test({ a: [1] }, [{ a: undefined }], { a: [1] })
+    // Each object inherits this name from Object.prototype
+    test({ a: [1], constructor: [1] }, [{ a: 2 }], {
+      a: [1, 2],
+      constructor: [1],
+    })
     test({ a: [1] }, [{ a: 2, seed: 2 }], { a: [1, 2] })
-    test({ a: [1] }, [{ a: undefined }], { a: [1, undefined] })
   })
 
   it('equals', () => {

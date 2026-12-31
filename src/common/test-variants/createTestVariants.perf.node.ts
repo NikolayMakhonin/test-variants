@@ -17,9 +17,12 @@ describe('createTestVariants perf', () => {
     test: TestVariantsTest<Args>,
     options: TestVariantsRunOptions<Args>,
   ) {
-    const run = createTestVariants(test)({ a: VALUES, b: VALUES, c: VALUES })
+    const run = createTestVariants(test)
     return async () => {
-      const { iterations } = await run(options)
+      const { iterations } = await run(
+        { a: VALUES, b: VALUES, c: VALUES },
+        options,
+      )
       return iterations
     }
   }
@@ -44,8 +47,9 @@ describe('createTestVariants perf', () => {
       '[test][createTestVariants] measured whole runs' +
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
-    // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [766133 +/- 92923, 748767 +/- 71736, 1275693 +/- 64399, 1307583 +/- 48734]
-    // gc.allocatedBytes.absoluteDiff: [458613 +/- 83, 457187 +/- 132, 1066848 +/- 69, 1165920 +/- 87]
+    // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval. The
+    // intervals of the bytes are wide, because some processes allocate about 56 bytes more for each test than others:
+    // cycles.absoluteDiff: [813847 +/- 106897, 789686 +/- 112693, 1399838 +/- 21836, 1521886 +/- 54325]
+    // gc.allocatedBytes.absoluteDiff: [486261 +/- 80278, 484659 +/- 80439, 1190925 +/- 79659, 1361760 +/- 80083]
   })
 })

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModeConfig } from '../types'
 import { ModeCursor } from './ModeCursor'
+import type { FailedVariant } from './types'
 
 type Args = { a: number }
 
@@ -8,8 +9,20 @@ function createCursor(
   variantsCount: number,
   config: ModeConfig,
 ): ModeCursor<Args> {
-  const a = Array.from({ length: variantsCount }, (_, i) => i + 1)
-  return new ModeCursor(config, { templates: { a } })
+  return new ModeCursor(config, { templates: { a: getValues(variantsCount) } })
+}
+
+/** Gives the values of `a` in the templates of a cursor of createCursor */
+function getValues(variantsCount: number): number[] {
+  return Array.from({ length: variantsCount }, (_, i) => i + 1)
+}
+
+/**
+ * Gives the variant of a cursor of createCursor with so many variants whose value has this index, as setLimit takes the
+ * failed one
+ */
+function getVariant(variantsCount: number, index: number): FailedVariant {
+  return { argValues: [getValues(variantsCount)], indexes: [index] }
 }
 
 /**
@@ -69,6 +82,7 @@ describe('ModeCursor', () => {
       }
       expect(cursor.beginTest()).toEqual({ a })
       expect(cursor.args).toEqual({ a })
+      expect(cursor.indexes).toEqual([a - 1])
     }
     expect(cursor.completedCount).toBe(1)
   })
@@ -86,12 +100,12 @@ describe('ModeCursor', () => {
     const cursor = createCursor(4, { mode: 'forward', attemptsPerVariant: 2 })
     expect(getTests(cursor, 5)).toBe('11223')
     // The error of 3, which has an attempt left
-    cursor.setLimit([2])
+    cursor.setLimit(getVariant(4, 2))
     expect(getTests(cursor, 5)).toBe('|1122|1')
     // An error of 2, while the cursor stands at 1
-    cursor.setLimit([1])
+    cursor.setLimit(getVariant(4, 1))
     expect(getTests(cursor, 3)).toBe('1|11')
-    cursor.setLimit([0])
+    cursor.setLimit(getVariant(4, 0))
     expect(getTests(cursor, 3)).toBe('-')
     expect(getTests(cursor, 3)).toBe('-')
   })
@@ -109,10 +123,10 @@ describe('ModeCursor', () => {
       const cursor = createCursor(9, { mode: 'random', nearBestError })
       expect(getTests(cursor, beforeError.length)).toBe(beforeError)
       // Near a=6 are a=1, a=4, and a=5
-      cursor.setLimit([5])
+      cursor.setLimit(getVariant(9, 5))
       expect(getTests(cursor, afterError.length)).toBe(afterError)
       // Near a=4 are a=1 and a=3
-      cursor.setLimit([3])
+      cursor.setLimit(getVariant(9, 3))
       expect(getTests(cursor, afterNextError.length)).toBe(afterNextError)
     }
 
@@ -132,10 +146,89 @@ describe('ModeCursor', () => {
       { templates: { a: [1, 2, 3], b: ({ a }) => (a === 1 ? [] : [a]) } },
     )
     // Near a=3 are a=1, for which the template gives no value of b, and a=2
-    cursor.setLimit([2, 0])
+    cursor.setLimit({ argValues: [[1, 2, 3], [3]], indexes: [2, 0] })
     for (let i = 0; i < 4; i++) {
       expect(cursor.findVariant()).toBe(true)
       expect(cursor.beginTest()).toEqual({ a: 2, b: 2 })
+    }
+  })
+
+  it('nearBestError: in a near variant, an arg that has not moved keeps its value, also at another place of its list', () => {
+    type TwoArgs = { a: number; b: number }
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+
+    // `expected` are the first tests after the error of this variant, such as 1-2 for a=1 b=2
+    function test(
+      templateB: (args: TwoArgs) => number[],
+      failedVariant: FailedVariant,
+      expected: string,
+    ): void {
+      const cursor = new ModeCursor<TwoArgs>(
+        { mode: 'random', nearBestError: true },
+        { templates: { a: [0, 1, 2], b: templateB } },
+      )
+      cursor.setLimit(failedVariant)
+      const tests: string[] = []
+      for (let i = 0, len = expected.split(' ').length; i < len; i++) {
+        expect(cursor.findVariant()).toBe(true)
+        tests.push(Object.values(cursor.beginTest()).join('-'))
+      }
+      expect(tests.join(' ')).toBe(expected)
+    }
+
+    // The list of b begins at the value of a, so b=3 has another index for each a
+    test(
+      ({ a }) => [0, 1, 2, 3].slice(a),
+      {
+        argValues: [
+          [0, 1, 2],
+          [2, 3],
+        ],
+        indexes: [2, 1],
+      },
+      '0-3 2-2 1-3',
+    )
+    // The value b=3 is the first one of the other lists, and the last one of the list of a=2
+    test(
+      ({ a }) => (a === 2 ? [7, 3] : [3, 9]),
+      {
+        argValues: [
+          [0, 1, 2],
+          [7, 3],
+        ],
+        indexes: [2, 1],
+      },
+      '0-3 2-7 1-3',
+    )
+    // The other lists of b lack its value 9, so b gets the value with the same index there, or the last one
+    test(
+      ({ a }) => (a === 2 ? [7, 8, 9] : [0, 1]),
+      {
+        argValues: [
+          [0, 1, 2],
+          [7, 8, 9],
+        ],
+        indexes: [2, 2],
+      },
+      '0-1 2-7 1-1 2-8',
+    )
+  })
+
+  it('nearBestError: equals gets only the values of a template function', () => {
+    const values = getValues(3)
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    for (const [a, isEqualsCalled] of [
+      [values, false],
+      [() => [...values], true],
+    ] as const) {
+      const equals = vi.fn((x: number, y: number) => x === y)
+      const cursor = new ModeCursor<Args>(
+        { mode: 'random', nearBestError: true },
+        { templates: { a }, equals },
+      )
+      cursor.setLimit({ argValues: [values], indexes: [2] })
+      expect(getTests(cursor, 2)).toBe('12')
+      expect(equals.mock.calls.length > 0).toBe(isEqualsCalled)
     }
   })
 

@@ -3,6 +3,7 @@ import {
   type Obj,
   TIMEOUT_MAXIMUM,
 } from '@flemist/simple-utils'
+import { getOwnValue } from '../helpers/getOwnValue'
 import type { VariantsIterator } from '../iterator/VariantsIterator'
 import type { RunState } from '../run/createRunState'
 import type {
@@ -12,6 +13,7 @@ import type {
 } from '../types'
 import {
   formatErrorVariant,
+  formatLongTest,
   formatMemory,
   formatModeConfig,
   formatTestStats,
@@ -21,7 +23,10 @@ import { getMemoryUsage } from './getMemoryUsage'
 import { type LogOptionsResolved, resolveLogOptions } from './resolveLogOptions'
 
 /** What the messages show about the tests that have run. The run changes these values while it goes on */
-type TestStats = Pick<RunState, 'tests' | 'maxTestDuration' | 'iterationsAsync'>
+type TestStats = Pick<
+  RunState,
+  'tests' | 'maxTestDuration' | 'iterationsAsync' | 'runningTests'
+>
 
 /** Gives the mode that has the turn */
 type ModeSource = Pick<VariantsIterator<Obj>, 'mode' | 'modeIndex'>
@@ -38,12 +43,18 @@ export class RunLogger {
   readonly #clockTime: IClockTime
   readonly #stats: TestStats
   readonly #modeSource: ModeSource
+  /** Ends the run with this error */
+  readonly #abortRun: (error: unknown) => void
   readonly #timeStart: number
   readonly #memoryStart: number | null
   /** Ends the interval until the next progress message */
   #progressTimer: ProgressTimer | null = null
   /** The memory at the start of this interval */
   #memoryIntervalStart: number | null
+  /** How many tests have started before this interval */
+  #testsIntervalStart = 0
+  /** The log has named all running tests with an index below this one */
+  #namedTestsEnd = 0
   #isReplay = false
   /** The index of the mode that the log has shown last */
   #modeIndexShown: number | null = null
@@ -53,11 +64,13 @@ export class RunLogger {
     clockTime: IClockTime,
     stats: TestStats,
     modeSource: ModeSource,
+    abortRun: (error: unknown) => void,
   ) {
     this.#options = resolveLogOptions(log)
     this.#clockTime = clockTime
     this.#stats = stats
     this.#modeSource = modeSource
+    this.#abortRun = abortRun
     this.#timeStart = clockTime.value()
     this.#memoryStart = getMemoryUsage()
     this.#memoryIntervalStart = this.#memoryStart
@@ -74,6 +87,24 @@ export class RunLogger {
         'replay',
         `replay skipped, args not in template; file: ${file}`,
       )
+    }
+  }
+
+  /** Tells which args of its variant the file lacks, if there are any, and which values they have got */
+  logReplayMissingArgs(file: string, savedArgs: Obj, args: Obj): void {
+    if (this.#options.replay) {
+      const missingArgs = Object.entries(args).filter(
+        // An arg with the value undefined is no missing one, because JSON leaves it out of the file
+        ([name, value]) =>
+          value !== undefined && getOwnValue(savedArgs, name) === undefined,
+      )
+      if (missingArgs.length > 0) {
+        const text = this.#options.format(Object.fromEntries(missingArgs))
+        this.#write(
+          'replay',
+          `replay, missing args get the first values of their templates; file: ${file}; args: ${text}`,
+        )
+      }
     }
   }
 
@@ -132,6 +163,20 @@ export class RunLogger {
     }
   }
 
+  /** Tells into which file the run has saved the variant of a failed test */
+  logVariantSaved(file: string): void {
+    if (this.#options.error) {
+      this.#write('error', `error variant saved; file: ${file}`)
+    }
+  }
+
+  /** Tells which file holds the saved variant whose test has failed */
+  logSavedVariantFailed(file: string): void {
+    if (this.#options.error) {
+      this.#write('error', `error variant is a saved one; file: ${file}`)
+    }
+  }
+
   /** Writes any other error, after a text that says where it comes from, and a value that helps to find its cause */
   logError(text: string, value: unknown, error: unknown): void {
     if (this.#options.error) {
@@ -150,23 +195,30 @@ export class RunLogger {
   #beginInterval(): void {
     this.stopProgress()
     this.#memoryIntervalStart = getMemoryUsage()
+    this.#testsIntervalStart = this.#stats.tests
     const { progress } = this.#options
     if (progress) {
-      const timer = this.#clockTime.setTimeout(
-        () => {
-          this.#logProgress()
-        },
-        // The option can be Infinity
-        Math.min(progress, TIMEOUT_MAXIMUM),
-      ) as ProgressTimer
+      // The option can be Infinity
+      const interval = Math.min(progress, TIMEOUT_MAXIMUM)
+      const timer = this.#clockTime.setTimeout(() => {
+        try {
+          this.#logProgress(interval)
+        } catch (error) {
+          // The options func and format are functions of the user, so they can throw. The callback of a timer has no caller
+          // that would catch their error, and the run would go on without it
+          this.#abortRun(error)
+        }
+      }, interval) as ProgressTimer
       // A test framework can give up a test that never ends. In Node.js, the timer would then keep the process running
       timer.unref?.()
       this.#progressTimer = timer
     }
   }
 
-  #logProgress(): void {
+  /** Call at the end of an interval of this many milliseconds */
+  #logProgress(interval: number): void {
     const memoryPrev = this.#memoryIntervalStart
+    const testsPrev = this.#testsIntervalStart
     this.#beginInterval()
     const stats = this.#formatStats(this.#memoryIntervalStart, memoryPrev)
     if (this.#isReplay) {
@@ -174,6 +226,23 @@ export class RunLogger {
     } else {
       this.logMode()
       this.#write('progress', stats)
+    }
+    this.#logLongTest(testsPrev, interval)
+  }
+
+  /**
+   * Names the test that has started first among the running ones, if it has run for the whole interval, so that the log
+   * tells which test hangs. testsPrev is the count of the tests that have started before the interval. Each test is named
+   * only once, and at most one after each interval, because otherwise a run of many slow tests would fill the log with them
+   */
+  #logLongTest(testsPrev: number, interval: number): void {
+    const longTest = this.#stats.runningTests.findFirst(this.#namedTestsEnd)
+    if (longTest && longTest.index < testsPrev) {
+      this.#namedTestsEnd = longTest.index + 1
+      this.#write(
+        'progress',
+        formatLongTest(longTest, interval, this.#options.format),
+      )
     }
   }
 

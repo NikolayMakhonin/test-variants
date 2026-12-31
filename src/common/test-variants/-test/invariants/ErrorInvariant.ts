@@ -1,6 +1,11 @@
-import { type ClockMock, formatAny } from '@flemist/simple-utils'
+import {
+  type ClockMock,
+  deepEqualJsonLike,
+  formatAny,
+} from '@flemist/simple-utils'
 import { TestVariantsError } from '../../TestVariantsError'
 import type { TestErrorEvent, TestVariantsResult } from '../../types'
+import type { TestCase } from '../generators/generateTestCase'
 import { getParallelLimit } from '../helpers/getParallelLimit'
 import type { RunModel } from '../RunModel'
 import type { RunOptions, TestArgs } from '../types'
@@ -30,6 +35,8 @@ type ErrorsToThrow = {
 
 /** Checks that a run with errors throws a TestVariantsError of the best of them, or returns it with dontThrowIfError */
 export class ErrorInvariant {
+  /** What the error of the run should name, because no template gives these args. Mostly, the list is empty */
+  readonly #argsWithoutTemplate: TestCase['argsWithoutTemplate']
   readonly #runOptions: RunOptions
   readonly #runModel: RunModel
   readonly #clock: ClockMock
@@ -41,7 +48,9 @@ export class ErrorInvariant {
   /** The error of onModeChange that has ended the run, or null */
   #modeChangeError: ModeChangeError | null = null
 
-  constructor(runOptions: RunOptions, runModel: RunModel, clock: ClockMock) {
+  constructor(testCase: TestCase, runModel: RunModel, clock: ClockMock) {
+    const { runOptions, argsWithoutTemplate } = testCase
+    this.#argsWithoutTemplate = argsWithoutTemplate
     this.#runOptions = runOptions
     this.#runModel = runModel
     this.#clock = clock
@@ -77,6 +86,10 @@ export class ErrorInvariant {
     caughtError: unknown,
     abortReason: unknown,
   ): void {
+    if (this.#argsWithoutTemplate.length > 0) {
+      this.#checkErrorAboutArgs(caughtError)
+      return
+    }
     const bestErrors = this.#getBestErrors()
     const bestError = result?.bestError
     const { events, others } = this.#getErrorsToThrow(bestErrors, abortReason)
@@ -90,6 +103,17 @@ export class ErrorInvariant {
     if (!isExpected) {
       throw new Error(
         `[test][ErrorInvariant] the run throws ${formatAny(caughtError)} and returns ${formatAny(bestError)}; expected to throw a TestVariantsError of one of ${formatAny(events)}, or one of ${formatAny(others)}, or to return a TestVariantsError of one of ${formatAny(bestErrors)}`,
+      )
+    }
+  }
+
+  /** Checks the error of a run that has saved variants with args without a template. Below its first line, it names them */
+  #checkErrorAboutArgs(caughtError: unknown): void {
+    const message = caughtError instanceof Error ? caughtError.message : ''
+    const lines = message.split('\n').slice(1)
+    if (!deepEqualJsonLike(lines, this.#argsWithoutTemplate)) {
+      throw new Error(
+        `[test][ErrorInvariant] the run throws ${formatAny(caughtError)}; expected: an error that names the args without a template: ${formatAny(this.#argsWithoutTemplate)}`,
       )
     }
   }

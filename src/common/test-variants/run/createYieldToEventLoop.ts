@@ -28,8 +28,8 @@ export function createYieldToEventLoop(
   let timeLastWait = clockTime.value()
 
   async function wait(): Promise<void> {
-    // Node.js before 20.15.0 keeps each promise that rejects before it gets a handler, until no microtasks are left. So
-    // this wait also frees the memory of failed async tests there
+    // Node.js 20 before 20.15.0, 21, and 22 before 22.2.0 keep each promise that rejects before it gets a handler, until no
+    // microtasks are left. So this wait also frees the memory of failed async tests there
     // see: https://github.com/nodejs/node/pull/52108
     for (let i = 0; i < WAIT_TURNS; i++) {
       // eslint-disable-next-line no-await-in-loop -- Each turn comes after the one before it

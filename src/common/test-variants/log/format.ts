@@ -1,3 +1,4 @@
+import type { RunningTest } from '../run/RunningTests'
 import type { ModeConfig, TestVariantsLogFormat } from '../types'
 
 /**
@@ -62,6 +63,15 @@ export function formatErrorVariant(
   format: TestVariantsLogFormat,
 ): string {
   return `error variant: ${format(args)}\ntests: ${tests}`
+}
+
+/** The same for a test that still runs, with the time in milliseconds that it has taken at least */
+export function formatLongTest(
+  { index, args }: RunningTest,
+  time: number,
+  format: TestVariantsLogFormat,
+): string {
+  return `still running after ${formatDuration(time)}, variant: ${format(args)}\ntests: ${index}`
 }
 
 /* eslint-disable @typescript-eslint/no-magic-numbers -- The numbers are those of the units, such as 60 seconds of a minute,

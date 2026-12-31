@@ -2,6 +2,7 @@ import { Random, randomInt } from '@flemist/simple-utils'
 import { TEST_DURATION_MAX } from '../constants'
 import { extendTemplate } from '../helpers/extendTemplate'
 import { findSavedVariantIndex } from '../helpers/findSavedVariantIndex'
+import { getArgsWithoutTemplate } from '../helpers/getArgsWithoutTemplate'
 import { getVariants, type Variant } from '../helpers/getVariants'
 import { isLogEnabled } from '../helpers/log'
 import type {
@@ -47,6 +48,11 @@ export type TestCase = {
   template: Template
   /** What the store of the run holds, the newest variant first. A run without the option saveErrorVariants has no store */
   savedVariants: readonly SavedVariantIndexed[]
+  /**
+   * What the error of the run should name: each saved variant that has args without a template, and these args, such as
+   * `the place 1: c, d`. If there is one, this error ends the run before its first test
+   */
+  argsWithoutTemplate: readonly string[]
   /** How long each save into the store takes, in milliseconds of the clock */
   saveDuration: number
   /**
@@ -107,6 +113,7 @@ export function generateTestCase(options: StressTestArgs): TestCase {
         findBestError?.equals,
       ),
     })),
+    argsWithoutTemplate: getArgsWithoutTemplate(template, savedVariants),
     saveDuration: generateBoolean(rnd, options.withDelay)
       ? randomInt(rnd, 0, TEST_DURATION_MAX + 1)
       : 0,

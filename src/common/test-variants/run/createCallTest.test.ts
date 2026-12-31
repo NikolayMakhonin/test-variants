@@ -42,9 +42,20 @@ describe('createCallTest', () => {
     return { clock, state, abortController, runLogger, call }
   }
 
-  it('a test that returns null, a text, or a boolean counts as one iteration', async () => {
-    // The type of the test allows none of these values, but a test whose result has the type any can return them
-    for (const value of [undefined, null, 'text', true]) {
+  it('a test that returns anything but a number or TestIterations counts as one iteration', async () => {
+    // Of these values, the type of the test allows only undefined, but a test whose result has the type any can return them
+    const VALUES: unknown[] = [
+      undefined,
+      null,
+      'text',
+      true,
+      [],
+      {},
+      { iterationsSync: 2 },
+      { iterationsAsync: '2', iterationsSync: 2 },
+      { iterationsAsync: 2, iterationsSync: null },
+    ]
+    for (const value of VALUES) {
       expect(create(() => value as TestVariantsTestResult).call()).toEqual({
         iterationsAsync: 0,
         iterationsSync: 1,
@@ -203,5 +214,60 @@ describe('createCallTest', () => {
         errorOfOnEnd,
       ]),
     )
+  })
+
+  it('a repeat in the debugger has no timeout, so the user can stay at a breakpoint for any time', async () => {
+    async function test(isAsync: boolean): Promise<void> {
+      const error = new Error('error of the test')
+      const errorsOfEnds: unknown[] = []
+      const { clock, call } = create(
+        (_, { abortSignal }) => {
+          function run(): void {
+            if (errorsOfEnds.length === 0) {
+              // The user stays at the `debugger` statement after this failure
+              clock.time.isStalled = true
+              throw error
+            }
+            // In the repeat, the user stays at a breakpoint for longer than the timeout
+            clock.time.addValue(1000)
+            expect(abortSignal.aborted).toBe(false)
+          }
+          if (isAsync) {
+            return Promise.resolve().then(run)
+          }
+          run()
+          return undefined
+        },
+        {
+          timeout: 10,
+          onStart() {
+            clock.time.isStalled = false
+          },
+          onEnd(event) {
+            errorsOfEnds.push(event.error)
+          },
+        },
+      )
+      await expect(call()).rejects.toBe(error)
+      expect(errorsOfEnds).toEqual([error, undefined])
+    }
+
+    await test(true)
+    await test(false)
+  })
+
+  it('a repeat in the debugger calls the function timeout too, because its error can be that of the variant', async () => {
+    const error = new Error('error of timeout')
+    let calls = 0
+    const { clock, call } = create(() => {}, {
+      timeout() {
+        calls++
+        // The user stays in the debugger after the first failure
+        clock.time.isStalled = calls === 1
+        throw error
+      },
+    })
+    await expect(call()).rejects.toBe(error)
+    expect(calls).toBe(2)
   })
 })

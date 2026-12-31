@@ -44,14 +44,33 @@ export type TestIterations = {
   iterationsSync: number
 }
 
+/** The options of createTestVariants. They hold for each run of the test */
+export type CreateTestVariantsOptions<Args extends Obj> = {
+  /**
+   * Creates the store in which each run with the option saveErrorVariants keeps its variants. By default, or with null, they
+   * are in files in Node.js, while a browser has no files, so this option of a run does nothing there without a store
+   */
+  createSaveErrorVariantsStore?: null | CreateSaveErrorVariantsStore<Args>
+}
+
 /**
- * Takes the templates. The template of an arg is an array of its values, or a function that gives this array. The
- * function gets the args that stand before its own one in the templates. If it gives an empty array, no variant has
- * these args. For a test that takes only a seed, or no args at all, the templates are `{}`, which give one variant
+ * Runs the test with the variants that the templates give, as the options say. The promise rejects with the error that ends
+ * the run. The error of a failed test comes as a TestVariantsError, which names its variant. With findBestError, an error
+ * of a test does not end the run, and the promise rejects at the end with the best error.
+ * The template of an arg is an array of its values, or a function that gives this array. The function gets the args that
+ * stand before its own one in the templates, and can give any values for them, also other ones at each call. But with
+ * findBestError, it should always give the same values for the same args, because the run then knows a failed variant by the
+ * indexes of its values. If it gives an empty array, no variant has these args. The run keeps every array that it gets, so
+ * none of them should change before the run ends. For a test that takes only a seed, or no args at all, the templates are
+ * `{}`, which give one variant
  */
-export type TestVariantsSetArgs<Args extends Obj> = <ArgsExtra extends Obj>(
-  args: TestVariantsTemplatesExt<Omit<Args, 'seed'>, ArgsExtra>,
-) => TestVariantsCall<Args>
+export type TestVariantsRun<Args extends Obj> = <
+  ArgsExtra extends Obj,
+  SavedArgs = Args,
+>(
+  templates: TestVariantsTemplatesExt<Omit<Args, 'seed'>, ArgsExtra>,
+  options?: null | TestVariantsRunOptions<Args, SavedArgs>,
+) => Promise<TestVariantsResult<Args>>
 
 /** The template of each arg that the test function declares, and of any further args, which the test gets too */
 export type TestVariantsTemplatesExt<
@@ -67,15 +86,6 @@ export type TestVariantsTemplatesExt<
   /** The seed has no template. Set the option getSeed instead */
   seed?: never
 }
-
-/**
- * Runs the tests. The promise rejects with the error that ends the run. The error of a failed test comes as a
- * TestVariantsError, which names its variant. With findBestError, an error of a test does not end the run, and the promise
- * rejects at the end with the best error
- */
-export type TestVariantsCall<Args extends Obj> = <SavedArgs = Args>(
-  options?: null | TestVariantsRunOptions<Args, SavedArgs>,
-) => Promise<TestVariantsResult<Args>>
 
 export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   /**
@@ -104,7 +114,8 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   limitTime?: null | number
   /**
    * Gives a seed for each test, such as a random number. The test gets it as `seed` among its args. If the test makes
-   * all its random values from the seed, a test that has failed can be repeated with the same values
+   * all its random values from the seed, a test that has failed can be repeated with the same values. The tests of a saved
+   * variant get the seed of its file, and seeds of this function only if the file has none
    */
   getSeed?: null | ((params: GetSeedParams) => unknown)
   /**
@@ -136,13 +147,18 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
    */
   findBestError?: null | boolean | FindBestErrorOptions
   /**
-   * Saves the variant of an error into a file, and tests all saved variants at the start of each later run. Works only
-   * in Node.js. In a browser, this option does nothing
+   * Saves the variant of an error into a file, and tests all saved variants at the start of each later run. A browser has no
+   * files. There, this option does nothing unless you pass createSaveErrorVariantsStore to createTestVariants.
+   * The templates can change after a save. If a file lacks an arg of the templates, the arg gets the first value of its
+   * template. But if the template lists undefined, the arg is undefined, because JSON leaves such an arg out of the file. If
+   * a file has a value that is not in the templates, the run skips it. If a file has an arg without a template, no run can
+   * ever test its variant, so the run rejects before its first test, with an error that names all such files and args
    */
   saveErrorVariants?: null | false | SaveErrorVariantsOptions<Args, SavedArgs>
   /**
    * Runs a `debugger` statement after an error, at which an attached debugger stops. If you stay there for more than 50
-   * ms, the run repeats the variant, up to 5 times, so that you can step through its test. Default: true
+   * ms, the run repeats the variant without its timeout, up to 5 times, so that you can step through its test at any pace.
+   * Default: true
    */
   pauseDebuggerOnError?: null | boolean
   /**
@@ -204,10 +220,13 @@ export type BackwardModeConfig = SequentialModeConfig & {
 export type RandomModeConfig = BaseModeConfig & {
   mode: 'random'
   /**
-   * With true, the mode looks for a better error near the best one first. This mostly takes far fewer tests than a search by
-   * random variants alone. After each new best error of findBestError, it takes the failed variant with one arg moved closer
-   * to the first value of its template. The longer this brings no better error, the more random variants come between such
-   * variants. Until the first error, and without findBestError, this option changes nothing
+   * With true, the mode looks for a better error near the best one first. If the args alone decide whether your test fails,
+   * this mostly takes far fewer tests than a search by random variants alone. If it also depends on the seed, this can take
+   * as many, because each test gets a new seed. After each new best error of findBestError, the mode takes the failed
+   * variant with one arg moved closer to the first value of its template. If a template function then gives a later arg a
+   * list without its value, this arg gets the value at the same index of that list, or its last one. The longer this brings
+   * no better error, the more random variants come between such variants. Until the first error, and without findBestError,
+   * this option changes nothing
    */
   nearBestError?: null | boolean
 }
@@ -238,7 +257,7 @@ export type ModeType = ModeConfig['mode']
 export type GetSeedParams = {
   /**
    * How many tests have started before this one. The tests of saved variants do not count, so the seeds do not depend
-   * on them
+   * on them. For each test of a saved variant, the number is 0
    */
   tests: number
 }
@@ -252,15 +271,19 @@ export type ParallelOptions = {
 
 export type FindBestErrorOptions = {
   /**
-   * Tells whether two values of an arg are the same. By it, the run finds the variant of an error, and each saved
-   * variant, among the variants of the templates. Set it if a template function makes new objects at each call, or if a
-   * saved variant has objects. An error whose variant is not found does not narrow the search. Default: Object.is
+   * Tells whether two values of an arg are the same. The run uses it to find each saved variant among the variants of
+   * the templates. With limitArgOnError, it also uses it to see whether a template function has given the same list as
+   * for the failed variant, and with nearBestError, to find the value of the failed variant in another list. Set it if a
+   * saved variant has objects, or if a template function makes new objects at each call. Default: Object.is
    */
   equals?: null | Equals
   /**
    * With true, an error also limits each arg by itself. The run then leaves out the variants in which an arg has a
-   * value that comes later in its template than its value in the failed variant. For example, after an error of a=2
-   * b=1, it leaves out a=1 b=2, although this variant comes before the failed one. A function decides this for each arg
+   * value that comes later in its template than its value in the best failed variant. For example, after an error of
+   * a=2 b=1, it leaves out a=1 b=2, although this variant comes before the failed one. If a template function gives
+   * the values of the arg, this holds only for a list with the same values in the same order as the list of the
+   * failed variant. Every other list keeps all its values, because the order of one list tells nothing about another.
+   * With a function in place of true, this function decides for each arg whether it has this limit
    */
   limitArgOnError?: null | boolean | LimitArgOnError
   /** With true, the run can test the best failed variant again. This serves only to test this library */
@@ -274,21 +297,19 @@ export type Equals = (a: any, b: any) => boolean
 
 /**
  * Decides whether the run leaves out the values of an arg that come after the one at maxValueIndex. The run asks it anew
- * for each variant, so it should be fast, and always give the same answer for the same options. The run does not ask when
- * the order of the variants leaves these values out anyway, as it always does for the first arg
+ * for each variant, so it should be fast, and always give the same answer for the same options. The run does not ask it
+ * if there are no such values, if the order of the variants leaves them out anyway, as it always does for the first arg,
+ * or if a template function has given another list than for the failed variant
  */
 export type LimitArgOnError = (options: LimitArgOnErrorOptions) => boolean
 
 export type LimitArgOnErrorOptions = {
   /** The name of the arg */
   name: string
-  /**
-   * All values of the arg. If a template function gives them, they depend on the args before it, and can be fewer than in
-   * the failed variant
-   */
+  /** All values of the arg. If a template function gives them, it has given the same ones for the failed variant */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- An arg can have values of any type, and the function compares them without a cast
   values: readonly any[]
-  /** The index of the value that the arg has in the best failed variant */
+  /** The index that the value of the arg in the best failed variant has among `values` */
   maxValueIndex: number
 }
 
@@ -303,8 +324,10 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
   /** How many times to test each saved variant, for errors that do not come every time. Default: 1 */
   attemptsPerVariant?: null | number
   /**
-   * Gives the path of the file into which the run saves, absolute or relative to `dir`. By default, or with null, the
-   * file is in `dir`, with the date and a random text as its name, such as `2025-12-30_12-34-37_vw3h626wg7m.json`
+   * Gives the path of the file into which the run saves, absolute or relative to `dir`. It has to be a `.json` file in `dir`,
+   * but not in a folder inside it, because later runs read no other files. Otherwise the run rejects before its first test.
+   * By default, or with null, the name of the file holds the UTC time when the run has begun and a random text, such as
+   * `2025-12-30_12-34-37_vw3h626wg7m.json`
    */
   getFilePath?:
     null | ((options: GenerateErrorVariantFilePathOptions) => string | null)
@@ -316,7 +339,8 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
   /**
    * Gets the parsed content of a file and returns the args. The run skips a saved variant whose values are not in the
    * templates. Objects from a file are never there, because JSON makes new ones. So return the objects of the templates
-   * in place of them, or let `equals` of findBestError find them
+   * in place of them, or let `equals` of findBestError find them. An arg that is undefined in the result counts as one that
+   * the file lacks
    */
   jsonToArgs?: null | ((json: SavedArgs) => ArgsWithSeed<Args>)
   /**
@@ -326,7 +350,7 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
   useToFindBestError?: null | boolean
   /**
    * With true, the run adds the values of the saved variants to the templates that do not have them, so it does not
-   * skip these variants. It still skips a saved variant with an arg that has no template
+   * skip these variants
    */
   extendTemplates?: null | boolean
 }
@@ -334,6 +358,34 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
 export type GenerateErrorVariantFilePathOptions = {
   /** When the run has begun */
   sessionDate: Date
+}
+
+/** Creates the store for a run that has the option saveErrorVariants */
+export type CreateSaveErrorVariantsStore<Args extends Obj> = <SavedArgs>(
+  /**
+   * This option of the run. The store decides what `dir`, `getFilePath`, `argsToJson`, and `jsonToArgs` mean for it, while
+   * the run follows the other options itself
+   */
+  options: SaveErrorVariantsOptions<Args, SavedArgs>,
+  /** When the run has begun */
+  sessionDate: Date,
+) => SaveErrorVariantsStore<Args>
+
+/** Keeps the variants of errors from one run to the next ones */
+export type SaveErrorVariantsStore<Args extends Obj> = {
+  /**
+   * Saves the variant in place of the one that the run has saved before, and gives its location, as `load` gives it. A call
+   * can come before the last one has ended. Then the variant of the later call has to stay
+   */
+  save: (args: ArgsWithSeed<Args>) => PromiseLikeOrValue<string>
+  /** Gives the variants that all runs have saved, the newest one first. The run calls it once, before its first test */
+  load: () => PromiseLikeOrValue<readonly SavedVariant<Args>[]>
+}
+
+export type SavedVariant<Args extends Obj> = {
+  args: ArgsWithSeed<Args>
+  /** Where the store has the variant, such as the path of its file. The log and the errors of the run show it */
+  location: string
 }
 
 /** If it returns a promise, the test waits for it */
@@ -392,8 +444,8 @@ export type ModeChangeEvent = {
 /** Which messages the run writes into the log, and how */
 export type TestVariantsLogOptions = {
   /**
-   * The start and the end of the tests of saved variants, and each file whose variant is skipped. With false, `progress`
-   * writes nothing during these tests either. Default: true
+   * The start and the end of the tests of saved variants, each file whose variant is skipped, and each file that lacks args,
+   * with the values that these args get. With false, `progress` writes nothing during these tests either. Default: true
    */
   replay?: null | boolean
   /** The start of the run. Default: true */
@@ -401,15 +453,19 @@ export type TestVariantsLogOptions = {
   /**
    * How many tests have started, and how long the run has taken, each time after this many milliseconds, also while an
    * async test runs. Sync tests block this message until the run waits as `yieldInterval` says, so it can come later.
-   * true means 5000, and false and 0 turn these messages off. Default: 5000
+   * If an async test has lasted for the whole time since the last of these messages, another message shows its args, so
+   * that you see which test hangs. Each test is shown once. If there are several, one of them comes after each of these
+   * messages, in the order in which they have started. true means 5000, and false and 0 turn all of this off.
+   * Default: 5000
    */
   progress?: null | boolean | number
   /** The end of the run, unless an error or an abort has ended it. Default: true */
   completed?: null | boolean
   /**
    * An error of a template, getSeed, timeout, or a test, with the args, but not if the test has failed after an abort of
-   * the run. An error of a callback, with its event. An error of a subscriber of the signal of a test, with the reason of
-   * the abort, unless the run rejects with this error. Default: true
+   * the run. The path of the file into which the run has saved the variant of a failed test, and that of the file with a
+   * saved variant that has failed. An error of a callback, with its event. An error of a subscriber of the signal of a
+   * test, with the reason of the abort, unless the run rejects with this error. Default: true
    */
   error?: null | boolean
   /**

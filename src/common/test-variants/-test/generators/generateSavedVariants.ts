@@ -4,7 +4,7 @@ import {
   randomInt,
   randomItem,
 } from '@flemist/simple-utils'
-import type { SavedVariant } from '../../run/types'
+import type { SavedVariant } from '../../types'
 import { deepFreezeJsonLike } from '../helpers/deepFreezeJsonLike'
 import { getVariants, type Variant } from '../helpers/getVariants'
 import type {
@@ -21,10 +21,15 @@ const UNKNOWN_VALUES: readonly TemplateValue[] = [
   Object.freeze({ value: 11 }),
 ]
 
+// How often a saved variant has an arg without a template. The error about it ends the run at its start, and such a run shows
+// hardly any other defect. A count of 0 leaves a run without a test too, so this is the probability that generateCount has for
+// it, which comes from a measurement
+const WITHOUT_TEMPLATE_PROBABILITY = 0.05
+
 /**
- * Generates what the store of a run holds, the newest variant first. About half of them are variants of the template, and
- * the others differ from these by one arg. Their objects are those of the template, or copies of them, as a file would give
- * them
+ * Generates what the store of a run holds, the newest variant first. About half of them are variants of the template. In the
+ * others, one arg is missing, or has a value that is not in its template. Rarely, a saved variant also has an arg without a
+ * template. The objects are those of the template, or copies of them, as a file would give them
  */
 export function generateSavedVariants(
   rnd: Random,
@@ -38,6 +43,10 @@ export function generateSavedVariants(
     if (randomBoolean(rnd)) {
       // Another seed than any that the function getSeed of the randomized test gives
       args.seed = -1 - index
+    }
+    if (randomBoolean(rnd, WITHOUT_TEMPLATE_PROBABILITY)) {
+      // As if the arg had lost its template after the save
+      args.argWithoutTemplate = randomInt(rnd, 0, 2)
     }
     const savedVariant = {
       args: randomBoolean(rnd)
@@ -70,7 +79,5 @@ function generateSavedArgs(
     { ...args, [argKey]: randomItem(rnd, UNKNOWN_VALUES) },
     // As if the arg had got its template only after the save
     Object.fromEntries(Object.entries(args).filter(([key]) => key !== argKey)),
-    // As if the arg had lost its template after the save
-    { ...args, argWithoutTemplate: randomInt(rnd, 0, 2) },
   ])
 }

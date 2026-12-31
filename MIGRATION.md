@@ -6,7 +6,7 @@ This guide lists only the changes after which your code still compiles and passe
 
 ### Parameter templates
 
-This entry concerns the parameters whose values you list in an array, for example `items: [[3, 1, 2], []]`. If a function returns the values of a parameter, nothing has changed for it.
+This entry concerns the parameters whose values you list in an array, for example `items: [[3, 1, 2], []]`. If a function returns the values of a parameter, this entry does not concern it.
 
 Your test now gets exactly the values that you list. In version 5 it got copies of the plain objects and arrays among them, which were made once for each run. So check two things:
 
@@ -39,6 +39,20 @@ This entry concerns the mode `random` in runs where a function returns the value
 
 - If all modes of a run are `random`, set `limitTests` or `limitTime` in the options of the run, next to `iterationModes`. Without them, the run now never ends as long as the tests pass. The limits inside of a mode do not end the run, they only switch it to the next mode.
 - Such runs can take longer than in version 5. If yours takes too long, lower its limits.
+
+### `limitArgOnError`
+
+This entry concerns runs with `findBestError` and `limitArgOnError` in which a function returns the values of a parameter.
+
+After an error, `limitArgOnError` leaves out the values of a parameter that come after its value in the failed variant. Version 5 did this by the position of the failed value, also if the function returned another list. For example, if the test failed with the first value of one list, the run then tested only the first value of each other list, whatever it was. Now the run does this only in a list that has the same values in the same order as the list of the failed variant. In every other list it tests all values, also if `limitArgOnError` is a function.
+
+So if your function returns different lists, an error in one list no longer limits the others, and the search for the best error can take more tests. If it takes too many, set `nearBestError: true` in the mode `random`. Or use a parameter that has the same values in each variant, for example the position `level: [0, 1, 2]`, and compute the value from it in your test.
+
+### `saveErrorVariants`
+
+If a saved file has a parameter that your test no longer has, the run now rejects before its first test. The error names each such file and these parameters. Version 5 skipped such files, and only the log said so. Remove the parameters from the files, or delete the files. If the files belong to another test, give each test a folder of its own.
+
+If you use `getFilePath`, it now has to give a file directly in `dir`, not in a folder inside it, and the name has to end with `.json`. Otherwise the run rejects before its first test. Version 5 saved other files too, but no later run read them. So return a name such as `error.json`.
 
 ### `onStart`, `onEnd`, `onError`, `onModeChange`
 

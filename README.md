@@ -17,7 +17,7 @@ npm install --save-dev @flemist/test-variants
 
 ## Usage
 
-`createTestVariants` takes your test. The function that it returns takes the values of each arg, and the next one takes the [options](#options), runs the tests, and returns a promise:
+`createTestVariants` takes your test. The function that it returns takes the values of each arg and the [options](#options) of the run, runs the tests, and returns a promise:
 
 ```ts
 import { createTestVariants } from '@flemist/test-variants'
@@ -36,7 +36,7 @@ it('removeAt', async () => {
     length: [0, 1, 2, 3, 10],
     // The values can depend on the args before them. Here they are all indexes of the array
     index: ({ length }) => Array.from({ length }, (_, i) => i),
-  })()
+  })
 })
 ```
 
@@ -73,14 +73,17 @@ const testSort = createTestVariants(
 )
 
 it('sortNumbers', async () => {
-  await testSort({
-    length: [0, 1, 2, 3, 10, 100],
-    max: [1, 10, 1000],
-  })({
-    getSeed: () => getRandomSeed(),
-    // Goes through all variants 100 times, each time with other seeds
-    cycles: 100,
-  })
+  await testSort(
+    {
+      length: [0, 1, 2, 3, 10, 100],
+      max: [1, 10, 1000],
+    },
+    {
+      getSeed: () => getRandomSeed(),
+      // Goes through all variants 100 times, each time with other seeds
+      cycles: 100,
+    },
+  )
 })
 ```
 
@@ -94,17 +97,20 @@ With `findBestError`, the run goes on after an error, but only with the variants
 
 ```ts
 it('sortNumbers', { timeout: 20_000 }, async () => {
-  await testSort({
-    length: [0, 1, 2, 3, 10, 100],
-    max: [1, 10, 1000],
-  })({
-    getSeed: () => getRandomSeed(),
-    findBestError: true,
-    // Takes random variants, and after an error first those near the failed one
-    iterationModes: [{ mode: 'random', nearBestError: true }],
-    // This mode goes on until a limit, here 10 seconds, so the timeout of the test has to be longer
-    limitTime: 10_000,
-  })
+  await testSort(
+    {
+      length: [0, 1, 2, 3, 10, 100],
+      max: [1, 10, 1000],
+    },
+    {
+      getSeed: () => getRandomSeed(),
+      findBestError: true,
+      // Takes random variants, and after an error first those near the failed one
+      iterationModes: [{ mode: 'random', nearBestError: true }],
+      // This mode goes on until a limit, here 10 seconds, so the timeout of the test has to be longer
+      limitTime: 10_000,
+    },
+  )
 })
 ```
 
@@ -131,7 +137,15 @@ The next run gets other seeds, so it may not find the same error again. To keep 
 saveErrorVariants: { dir: 'tmp/errors/sortNumbers' },
 ```
 
-The run then saves the args of its error as a JSON file in this folder. Each later run first tests the variants of all files there, so after a fix, you see at once whether it works. Give each test function a folder of its own, because a run does not know for which function a file was saved. The files stay until you delete them. If you no longer list a saved value, the run skips its variant and says so in the log. This option works only in Node.js.
+The run then saves the args of its error as a JSON file in this folder, and the log shows the path of the file. Each later run first tests the variants of all files there, so after a fix, you see at once whether it works. Give each test function a folder of its own, because a run does not know for which function a file was saved. The files stay until you delete them.
+
+A browser has no files, so this option does nothing there by itself. To save errors in a browser too, pass a store of your own to `createTestVariants`, in its second argument: `createTestVariants(test, { createSaveErrorVariantsStore })`. This is a function that returns `save` and `load`, and its comments in [types.ts](src/common/test-variants/types.ts) say what the two have to do.
+
+Your test can change after a save:
+
+- If you add an arg, the variants of the older files get its first value.
+- If you remove an arg, the run rejects before its first test. Its error names the files that still have this arg. Remove the arg from them, or delete them.
+- If you no longer list a saved value, the run skips its variant and says so in the log.
 
 If the values of an arg are objects or arrays, the run cannot find the saved ones among yours by itself. Then set `equals` of `findBestError`, or `jsonToArgs` of `saveErrorVariants`.
 
@@ -160,14 +174,17 @@ const testLoadUser = createTestVariants(
 )
 
 it('loadUser', async () => {
-  await testLoadUser({
-    id: [1, 2, 3],
-  })({
-    // How many tests can run at the same time
-    parallel: 10,
-    // How many milliseconds a test can take
-    timeout: 1000,
-  })
+  await testLoadUser(
+    {
+      id: [1, 2, 3],
+    },
+    {
+      // How many tests can run at the same time
+      parallel: 10,
+      // How many milliseconds a test can take
+      timeout: 1000,
+    },
+  )
 })
 ```
 
@@ -175,7 +192,7 @@ The signal aborts after the timeout of the test, and also when another test fail
 
 ## Debugging
 
-If a debugger is attached, it stops after an error at a `debugger` statement of the library. Then set a breakpoint in your test, and go on. The run repeats the failed variant, so that you can step through its test. It does this up to 5 times. If the debugger does not stop, check whether your IDE skips the code of libraries.
+If a debugger is attached, it stops after an error at a `debugger` statement of the library. Then set a breakpoint in your test, and go on. The run repeats the failed variant without its `timeout`, so that you can step through its test at any pace. It does this up to 5 times. If your run has `parallel`, turn it off while you debug, because the time that you stay at a breakpoint counts for the `timeout` of the other running tests. If the debugger does not stop, check whether your IDE skips the code of libraries.
 
 ## The log
 
@@ -189,7 +206,16 @@ Besides the errors, a run writes into the console when it starts, every 5 second
 [test-variants] end, tests: 587534 (11s), maxTime: 0.007s, async: 0, memory: 94MB (+0.2MB)
 ```
 
-`tests` is the count of the tests so far, with the time since the start. `maxTime` is the time of the longest test, and `async` counts the async ones. The number in parentheses after the memory is its change since the last line that shows it, and in the line `end` its change since the start.
+`tests` is the count of the tests so far, with the time since the start. `maxTime` is the time of the longest test that has ended, and `async` counts the async ones. The number in parentheses after the memory is its change since the last line that shows it, and in the line `end` its change since the start.
+
+If your async test hangs, the log tells for which variant. A test that has lasted for the whole time between two of these lines gets a message of its own, once:
+
+```
+[test-variants] still running after 5.0s, variant: {
+  id: 2
+}
+tests: 1
+```
 
 With `log: false`, the run writes nothing. With an object, you choose which messages it writes, and can pass them to a function of yours. For example, `log: { progress: 60_000, func: (_type, message) => logger.info(message) }` passes them to your own logger, with the line of `tests` every minute instead of every 5 seconds.
 
@@ -198,40 +224,43 @@ With `log: false`, the run writes nothing. With an object, you choose which mess
 These are the options of a run with their defaults, except `clockInternal`, which serves only to test this library. `null` always means the default. The comments of [types.ts](src/common/test-variants/types.ts), which your editor shows, describe each option in full, also those that stand inside of another option, such as `dir` in `saveErrorVariants`.
 
 ```ts
-await testRemoveAt({ length: [1, 2, 3], index: [0] })({
-  // The order of the variants: one or more of the modes forward, backward, and random
-  iterationModes: [{ mode: 'forward' }],
-  // How many times to go through all variants
-  cycles: 1,
-  // How many tests to make at most, and for how many milliseconds
-  limitTests: null,
-  limitTime: null,
-  // Gives the seed of each test
-  getSeed: null,
-  // How many async tests can run at the same time. true means any number of them
-  parallel: 1,
-  // How many milliseconds a test can take, or a function that gives this number for its args
-  timeout: null,
-  // A signal of @flemist/abort-controller-fast, which ends the run when it aborts
-  abortSignal: null,
-  // The clock in the second argument of the tests, for example a ClockMock of @flemist/simple-utils
-  clock: null,
-  // Looks for the simplest error. true, or an object with options
-  findBestError: false,
-  // Saves failed variants, and tests them first in later runs. An object with the folder
-  saveErrorVariants: false,
-  // Stops in an attached debugger after an error
-  pauseDebuggerOnError: true,
-  // Called before and after each test, after an error, and when a mode has its turn
-  onStart: null,
-  onEnd: null,
-  onError: null,
-  onModeChange: null,
-  // What to write into the console. false for nothing, or an object with options
-  log: true,
-  // How often to let timers and other events have their turn, in milliseconds
-  yieldInterval: 1000,
-})
+await testRemoveAt(
+  { length: [1, 2, 3], index: [0] },
+  {
+    // The order of the variants: one or more of the modes forward, backward, and random
+    iterationModes: [{ mode: 'forward' }],
+    // How many times to go through all variants
+    cycles: 1,
+    // How many tests to make at most, and for how many milliseconds
+    limitTests: null,
+    limitTime: null,
+    // Gives the seed of each test
+    getSeed: null,
+    // How many async tests can run at the same time. true means any number of them
+    parallel: 1,
+    // How many milliseconds a test can take, or a function that gives this number for its args
+    timeout: null,
+    // A signal of @flemist/abort-controller-fast, which ends the run when it aborts
+    abortSignal: null,
+    // The clock in the second argument of the tests, for example a ClockMock of @flemist/simple-utils
+    clock: null,
+    // Looks for the simplest error. true, or an object with options
+    findBestError: false,
+    // Saves failed variants, and tests them first in later runs. An object with the folder
+    saveErrorVariants: false,
+    // Stops in an attached debugger after an error
+    pauseDebuggerOnError: true,
+    // Called before and after each test, after an error, and when a mode has its turn
+    onStart: null,
+    onEnd: null,
+    onError: null,
+    onModeChange: null,
+    // What to write into the console. false for nothing, or an object with options
+    log: true,
+    // How often to let timers and other events have their turn, in milliseconds
+    yieldInterval: 1000,
+  },
+)
 ```
 
 The run resolves with `{ iterations, bestError }`. `iterations` is the count of the tests that have passed. A test that makes many checks in a loop of its own can return their number to have them counted instead. With `findBestError: { dontThrowIfError: true }`, the run does not reject with the `TestVariantsError` that it has found, but gives it as `bestError`. Without such an error, `bestError` is null.

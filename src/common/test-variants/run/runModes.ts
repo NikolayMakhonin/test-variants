@@ -131,27 +131,49 @@ function startTest<Args extends Obj>(
   return undefined
 }
 
-/** Runs the test with these args, and counts it. Throws only an error that ends the run */
+/**
+ * Runs the test with these args, which the iterator has given as its last variant, and counts it. Throws only an error
+ * that ends the run
+ */
 function testVariant<Args extends Obj>(
   runContext: RunContext<Args>,
   args: ArgsWithSeed<Args>,
 ): PromiseOrValue<void> {
-  const { callTest, state } = runContext
+  const { options, variantsIterator, callTest, state } = runContext
   const { tests } = state
   state.tests++
 
   try {
     const promiseOrResult = callTest(args, tests)
     if (isPromiseLike(promiseOrResult)) {
+      // If the test fails, the search for the best error needs the indexes of its variant. The iterator has them until it
+      // gives the next variant, which only a parallel run takes before the end of this test. Every other run needs no copy
+      // for a test that passes
+      const indexes =
+        options.parallel > 1 ? [...variantsIterator.indexes] : null
+      const runningTest = state.runningTests.add(tests, args)
       return promiseOrResult.then(
-        result => countIterations(state, result),
-        (error: unknown) => handleTestError(runContext, args, error, tests),
+        result => {
+          state.runningTests.delete(runningTest)
+          countIterations(state, result)
+        },
+        (error: unknown) => {
+          state.runningTests.delete(runningTest)
+          return handleTestError(
+            runContext,
+            args,
+            indexes ?? [...variantsIterator.indexes],
+            error,
+            tests,
+          )
+        },
       )
     }
     countIterations(state, promiseOrResult)
     return undefined
   } catch (error) {
-    return handleTestError(runContext, args, error, tests)
+    const indexes = [...variantsIterator.indexes]
+    return handleTestError(runContext, args, indexes, error, tests)
   }
 }
 

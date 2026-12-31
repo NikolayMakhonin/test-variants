@@ -7,6 +7,7 @@ import {
   ClockMock,
   type ClockTimeMock,
   type PromiseLikeOrValue,
+  TIMEOUT_MAXIMUM,
   TimeoutError,
 } from '@flemist/simple-utils'
 import { callWithTimeout } from './callWithTimeout'
@@ -99,10 +100,13 @@ describe('callWithTimeout', () => {
     await expect(result).rejects.toThrow(TimeoutError)
   })
 
-  it('Infinity means no timeout', () => {
-    const { clockTime, signal } = createCall(waitForever, Infinity)
-    clockTime.addValue(1e9)
+  it('a timeout of Infinity ends the wait after the longest time that a timer can take, 24.8 days', async () => {
+    // A platform runs a timer with a longer time at once, and this clock throws for it
+    const { clockTime, signal, result } = createCall(waitForever, Infinity)
+    clockTime.addValue(TIMEOUT_MAXIMUM - 1)
     expect(signal.aborted).toBe(false)
+    clockTime.addValue(1)
+    await expect(result).rejects.toThrow(TimeoutError)
   })
 
   it('an error that a subscriber of the signal throws at the timeout goes into the log, and not out of the timer', async () => {

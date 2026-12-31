@@ -1,6 +1,7 @@
 import type { Obj, PromiseOrValue } from '@flemist/simple-utils'
+import type { RunLogger } from '../log/RunLogger'
 import { TestVariantsError } from '../TestVariantsError'
-import type { ArgsWithSeed } from '../types'
+import type { ArgsWithSeed, SaveErrorVariantsStore } from '../types'
 import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
 
@@ -12,6 +13,8 @@ import type { RunContext } from './createRunContext'
 export function handleTestError<Args extends Obj>(
   runContext: RunContext<Args>,
   args: ArgsWithSeed<Args>,
+  /** The indexes of the values of these args, which the iterator has for their variant */
+  indexes: readonly number[],
   error: unknown,
   tests: number,
 ): PromiseOrValue<void> {
@@ -28,11 +31,16 @@ export function handleTestError<Args extends Obj>(
   state.failedTests.delete(tests)
 
   if (options.findBestError) {
-    const isBestError = variantsIterator.addError({ error, args, tests })
+    const isBestError = variantsIterator.addError(
+      { error, args, tests },
+      indexes,
+    )
     runLogger.logDebug(
       `error of the test ${tests}, the best one now: ${isBestError}`,
     )
-    return isBestError ? store?.save(args) : undefined
+    return isBestError && store
+      ? saveVariant(store, args, runLogger)
+      : undefined
   }
 
   // The run ends with the error of the test that has failed first, even if the callbacks of this test have ended sooner
@@ -48,7 +56,17 @@ export function handleTestError<Args extends Obj>(
   if (!store) {
     throw variantError
   }
-  return store.save(args).then(() => {
+  return saveVariant(store, args, runLogger).then(() => {
     throw variantError
   })
+}
+
+/** Saves the args of a failed test, and tells in the log where they are */
+async function saveVariant<Args extends Obj>(
+  store: SaveErrorVariantsStore<Args>,
+  args: ArgsWithSeed<Args>,
+  runLogger: RunLogger,
+): Promise<void> {
+  const location = await store.save(args)
+  runLogger.logVariantSaved(location)
 }

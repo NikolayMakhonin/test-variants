@@ -2,9 +2,9 @@ import { inspect } from 'util'
 import { describe, it } from 'vitest'
 import { calcPerformance } from 'rdtsc/node'
 import { clockReal } from '@flemist/simple-utils'
-import type { LimitArgOnError, ModeType } from '../types'
+import type { ModeType } from '../types'
 import { VariantsIterator } from './VariantsIterator'
-import type { TestVariantsTemplates } from './types'
+import type { TemplateVariant, TestVariantsTemplates } from './types'
 
 type Args = Record<string, number>
 
@@ -24,16 +24,24 @@ describe('VariantsIterator perf', () => {
     b: ({ a }) => (a % 2 === 0 ? VALUES : VALUES_ODD),
     c: ({ a, b }) => (a === b ? VALUES_ODD : VALUES),
   }
+  // The functions make their lists anew at each call, always with the same values
+  const FUNCS_NEW_LISTS: TestVariantsTemplates<Args> = {
+    a: VALUES,
+    b: () => [...VALUES],
+    c: () => [...VALUES],
+  }
   const ARGS_10 = Object.fromEntries(
     Array.from({ length: 10 }, (_, i) => [`arg${i}`, [0, 1]]),
   )
 
-  // Goes on without an end: after a cycle of the mode, its next turn begins
+  // Goes on without an end: after a cycle of the mode, its next turn begins. limitArgOnError is no function here, because
+  // a function gets a new object at each call, and how often the variants ask it differs from run to run, while
+  // calcPerformance needs the same allocations in each run
   function createRepeatedNext(
     mode: ModeType,
     templates: TestVariantsTemplates<Args>,
-    limitArgs?: Args,
-    limitArgOnError?: LimitArgOnError,
+    failedVariant?: TemplateVariant<Args>,
+    limitArgOnError?: boolean,
   ) {
     const iterator = new VariantsIterator({
       templates,
@@ -42,8 +50,9 @@ describe('VariantsIterator perf', () => {
       limitArgOnError,
       clockInternal: clockReal,
     })
-    if (limitArgs) {
-      iterator.addError({ args: limitArgs, error: null, tests: 0 })
+    if (failedVariant) {
+      const { args, indexes } = failedVariant
+      iterator.addError({ args, error: null, tests: 0 }, indexes)
     }
     const argName = Object.keys(templates)[0]
     return () => {
@@ -61,7 +70,12 @@ describe('VariantsIterator perf', () => {
   }
 
   it('next in every mode, with arrays, template functions, a limit, and many args', () => {
-    const limitArgs = { a: 8, b: 8, c: 8 }
+    const failedVariant = { args: { a: 8, b: 8, c: 8 }, indexes: [8, 8, 8] }
+    // With these values, b and c come from VALUES
+    const failedVariantOfFuncs = {
+      args: { a: 8, b: 7, c: 7 },
+      indexes: [8, 7, 7],
+    }
     const result = calcPerformance({
       time: 5000,
       timeGc: 1000,
@@ -74,11 +88,18 @@ describe('VariantsIterator perf', () => {
         createRepeatedNext('backward', FUNCS),
         createRepeatedNext('random', FUNCS),
         // After an error that findBestError has found
-        createRepeatedNext('forward', ARRAYS, limitArgs),
-        createRepeatedNext('backward', ARRAYS, limitArgs),
-        createRepeatedNext('random', ARRAYS, limitArgs, () => true),
+        createRepeatedNext('forward', ARRAYS, failedVariant),
+        createRepeatedNext('backward', ARRAYS, failedVariant),
+        createRepeatedNext('random', ARRAYS, failedVariant, true),
         createRepeatedNext('forward', ARGS_10),
         createRepeatedNext('random', ARGS_10),
+        // After an error, in lists of template functions. VALUES is the list of the failed variant itself, and VALUES_ODD has
+        // another length, so the limit compares no values
+        createRepeatedNext('forward', FUNCS, failedVariantOfFuncs, true),
+        createRepeatedNext('random', FUNCS, failedVariantOfFuncs, true),
+        // The limit compares each new list with that of the failed variant, but not without limitArgOnError
+        createRepeatedNext('random', FUNCS_NEW_LISTS, failedVariant, true),
+        createRepeatedNext('random', FUNCS_NEW_LISTS, failedVariant),
       ],
     })
     console.log(
@@ -86,9 +107,10 @@ describe('VariantsIterator perf', () => {
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [21779 +/- 450, 22031 +/- 341, 61346 +/- 1251, 22391 +/- 1311, 22670 +/- 1068,
-    // 66719 +/- 6190, 27998 +/- 311, 28340 +/- 9005, 80111 +/- 31309, 41718 +/- 204, 204654 +/- 5184]
+    // cycles.absoluteDiff: [17106 +/- 440, 17106 +/- 234, 49864 +/- 4294, 17574 +/- 604, 17592 +/- 341, 53752 +/- 4910,
+    // 18195 +/- 1006, 17727 +/- 190, 57676 +/- 4880, 31179 +/- 2012, 163507 +/- 3900, 19284 +/- 1363, 60385 +/- 6869,
+    // 72640 +/- 7521, 63406 +/- 4528]
     // gc.allocatedBytes.absoluteDiff: [5600 +/- 0, 5600 +/- 0, 10400 +/- 0, 5600 +/- 0, 5600 +/- 0, 10400 +/- 0,
-    // 5600 +/- 0, 5600 +/- 0, 10400 +/- 0, 12000 +/- 0, 28000 +/- 0]
+    // 5600 +/- 0, 5600 +/- 0, 10400 +/- 0, 12000 +/- 0, 28000 +/- 0, 5600 +/- 0, 10400 +/- 0, 16800 +/- 0, 16800 +/- 0]
   })
 })

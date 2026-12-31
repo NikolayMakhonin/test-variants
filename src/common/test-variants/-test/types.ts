@@ -1,6 +1,6 @@
-import type { SavedVariant } from '../run/types'
 import type {
   FindBestErrorOptions,
+  SavedVariant,
   TestVariantsLogOptions,
   TestVariantsRunOptions,
 } from '../types'

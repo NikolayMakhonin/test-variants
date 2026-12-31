@@ -1,6 +1,7 @@
 import type { Obj } from '@flemist/simple-utils'
 import type { ModeConfig, ModeType, SequentialModeConfig } from '../types'
 import { getNearIndexes } from './helpers/getNearIndexes'
+import type { FailedVariant } from './types'
 import { VariantCursor, type VariantCursorOptions } from './VariantCursor'
 
 const MODE_TYPES: readonly ModeType[] = ['forward', 'backward', 'random']
@@ -53,11 +54,19 @@ export class ModeCursor<Args extends Obj> {
     return this.#cursor.args
   }
 
-  /** Leaves only the variants before the failed one with these indexes */
-  setLimit(indexes: readonly number[]): void {
-    this.#cursor.setLimit(indexes)
+  /**
+   * The indexes of the values of the variant that findVariant has found last. Each move changes this list, so copy it to
+   * keep them
+   */
+  get indexes(): readonly number[] {
+    return this.#cursor.indexes
+  }
+
+  /** Leaves only the variants before this failed one */
+  setLimit(failedVariant: FailedVariant): void {
+    this.#cursor.setLimit(failedVariant)
     if (this.config.mode === 'random' && this.config.nearBestError) {
-      this.#nearIndexes = getNearIndexes(indexes)
+      this.#nearIndexes = getNearIndexes(failedVariant.indexes)
       this.#nearMovesCount = 0
     }
   }
@@ -121,6 +130,6 @@ export class ModeCursor<Args extends Obj> {
     }
     const indexes = this.#nearIndexes[this.#nearMovesCount % variantsCount]
     this.#nearMovesCount++
-    return this.#cursor.moveToIndexes(indexes)
+    return this.#cursor.moveToNear(indexes)
   }
 }

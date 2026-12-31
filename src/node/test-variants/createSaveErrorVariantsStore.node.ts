@@ -1,13 +1,13 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import type { Obj } from '@flemist/simple-utils'
-import { calcMinifiedSize } from '@flemist/simple-utils/node'
+import { calcMinifiedSize, poolFs } from '@flemist/simple-utils/node'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   SavedVariant,
+  SaveErrorVariantsOptions,
   SaveErrorVariantsStore,
-} from '../../common/test-variants/run/types'
-import type { SaveErrorVariantsOptions } from '../../common/test-variants/types'
+} from '../../common/test-variants/types'
 import { createSaveErrorVariantsStore } from './createSaveErrorVariantsStore'
 
 const DIR = `-tmp/-test/createSaveErrorVariantsStore/${process.pid}`
@@ -56,30 +56,48 @@ describe('createSaveErrorVariantsStore', () => {
     expect(await fs.promises.readdir(DIR)).toHaveLength(2)
   })
 
-  it('save: getFilePath gives a path relative to dir, an absolute one, or null for the default name', async () => {
+  it('save: getFilePath gives a path relative to dir, an absolute one, or null for the default name, and save gives the absolute path', async () => {
     const sessionDates: Date[] = []
-    async function saveTo(filePath: string | null): Promise<void> {
+    async function saveTo(filePath: string | null): Promise<string> {
       const store = createStore({
         getFilePath: ({ sessionDate }) => {
           sessionDates.push(sessionDate)
           return filePath
         },
       })
-      await store.save({ a: 1 })
+      return store.save({ a: 1 })
     }
 
-    await saveTo('folder/1.json')
-    await saveTo(path.resolve(DIR, 'folder/2.json'))
-    await saveTo(null)
+    const locations = [
+      await saveTo('1.json'),
+      await saveTo(path.resolve(DIR, '2.json')),
+      await saveTo(null),
+    ]
     expect(sessionDates.map(Number)).toEqual([DATE, DATE, DATE])
-    expect(await fs.promises.readdir(DIR)).toEqual([
-      expect.stringMatching(FILE_NAME_DEFAULT),
-      'folder',
-    ])
-    expect(await fs.promises.readdir(path.join(DIR, 'folder'))).toEqual([
+    const fileNames = await fs.promises.readdir(DIR)
+    expect(fileNames).toEqual([
       '1.json',
       '2.json',
+      expect.stringMatching(FILE_NAME_DEFAULT),
     ])
+    expect(locations).toEqual(fileNames.map(o => path.resolve(DIR, o)))
+  })
+
+  it('getFilePath: a path that no later run reads throws at once', () => {
+    function test(filePath: string): void {
+      expect(() => createStore({ getFilePath: () => filePath })).toThrow(
+        new Error(
+          `[saveErrorVariants] the path from getFilePath (${path.resolve(DIR, filePath)}) should be that of a .json file in the folder ${path.resolve(DIR)}, but not in a folder inside it, because later runs read no other files`,
+        ),
+      )
+    }
+
+    test('folder/a.json')
+    test('../a.json')
+    test(path.resolve('a.json'))
+    test('a.txt')
+    test('a')
+    test('')
   })
 
   it('save: argsToJson gives a value for the JSON, or the whole text of the file', async () => {
@@ -129,14 +147,45 @@ describe('createSaveErrorVariantsStore', () => {
       '2024-01-03_10-00-00.txt': '{"a": 4}',
       'folder/2024-01-04_10-00-00.json': '{"a": 5}',
     })
+    // The locations are absolute paths, although DIR is a relative one
     expect(await createStore().load()).toEqual([
       {
         args: { a: 2, seed: 3 },
-        location: path.join(DIR, '2024-01-02_10-00-00.json'),
+        location: path.resolve(DIR, '2024-01-02_10-00-00.json'),
       },
-      { args: {}, location: path.join(DIR, '2024-01-01_11-00-00.json') },
-      { args: { a: 1 }, location: path.join(DIR, '2024-01-01_10-00-00.json') },
+      { args: {}, location: path.resolve(DIR, '2024-01-01_11-00-00.json') },
+      {
+        args: { a: 1 },
+        location: path.resolve(DIR, '2024-01-01_10-00-00.json'),
+      },
     ])
+  })
+
+  it('load: reads as many files at the same time as poolFs has slots, and keeps their order', async () => {
+    const indexes = Array.from({ length: poolFs.heldCountMax * 2 }, (_, i) => i)
+    await writeTexts(
+      Object.fromEntries(indexes.map(i => [`${10 + i}.json`, `{"a": ${i}}`])),
+    )
+    const { readFile } = fs.promises
+    let current = 0
+    let max = 0
+    vi.spyOn(fs.promises, 'readFile').mockImplementation(
+      async (file, options) => {
+        current++
+        max = Math.max(max, current)
+        try {
+          return await readFile(file, options)
+        } finally {
+          current--
+        }
+      },
+    )
+
+    const savedVariants = await createStore().load()
+    expect(savedVariants.map(o => o.args.a as number)).toEqual(
+      [...indexes].reverse(),
+    )
+    expect(max).toBe(poolFs.heldCountMax)
   })
 
   it('load: gives no variants if dir is missing or has no JSON file', async () => {
@@ -156,7 +205,7 @@ describe('createSaveErrorVariantsStore', () => {
   })
 
   it('load: for broken JSON and for an error of jsonToArgs, the error tells the path of the file', async () => {
-    const message = `[saveErrorVariants] cannot load the variant from the file: ${path.join(DIR, 'a.json')}`
+    const message = `[saveErrorVariants] cannot load the variant from the file: ${path.resolve(DIR, 'a.json')}`
     const cause = new Error('error of jsonToArgs')
     await writeTexts({ 'a.json': '{}' })
     const store = createStore({
@@ -173,6 +222,15 @@ describe('createSaveErrorVariantsStore', () => {
     })
   })
 
+  it('an empty dir is the current folder, for the save and for the load', async () => {
+    const dir = path.resolve(DIR)
+    vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    const store = createStore({ dir: '', getFilePath: () => 'a.json' })
+    const location = await store.save({ a: 1 })
+    expect(location).toBe(path.join(dir, 'a.json'))
+    expect(await store.load()).toEqual([{ args: { a: 1 }, location }])
+  })
+
   it('load: throws if dir cannot be read for another reason than its absence', async () => {
     await writeTexts({ file: '' })
     const store = createStore({ dir: path.join(DIR, 'file') })
@@ -184,6 +242,6 @@ describe('createSaveErrorVariantsStore', () => {
       await calcMinifiedSize([
         new URL('./createSaveErrorVariantsStore.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(1093)
+    ).toBeLessThanOrEqual(1477)
   })
 })

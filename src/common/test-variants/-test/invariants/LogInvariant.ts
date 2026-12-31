@@ -1,5 +1,5 @@
 import { type ClockMock, formatAny } from '@flemist/simple-utils'
-import { formatTestStats } from '../../log/format'
+import { formatLongTest, formatTestStats } from '../../log/format'
 import type {
   TestErrorEvent,
   ModeChangeEvent,
@@ -18,6 +18,8 @@ export type TestStats = {
   time: number
   /** The sum of the async iterations of the passed tests */
   iterationsAsync: number
+  /** The indexes of the tests that run now, in the order of their starts */
+  runningTests: readonly number[]
 }
 
 type CallbackError = {
@@ -40,6 +42,8 @@ const REPLAY_END = 'replay end, '
  * and errors. The replay is what a run does before its first mode: it tests the saved variants
  */
 export class LogInvariant {
+  /** Whether no message should come, because an error about args without a template ends the run at its start */
+  readonly #isSilent: boolean
   readonly #options: LogOptions
   readonly #clock: ClockMock
   /** The types of the messages that have come, in their order */
@@ -48,6 +52,8 @@ export class LogInvariant {
   readonly #errorMessages: ErrorMessage[] = []
   /** The errors of callbacks that no message has shown yet */
   readonly #callbackErrors: CallbackError[] = []
+  /** What the messages about the files of failed variants should say. A message that has come is removed */
+  readonly #fileTexts: string[] = []
   /** The last mode that has begun, as long as the log has shown another one last */
   #modeNotShown: ModeChangeEvent | null = null
   #modeIndexShown: number | null = null
@@ -62,23 +68,21 @@ export class LogInvariant {
    * with the first mode. It is null while no interval runs, as in a replay whose messages are off
    */
   #timeLastProgress: number | null = null
+  /** The count of the tests that have started before this interval */
+  #testsIntervalStart = 0
+  /** The index of the test that the next message should name, because it has run for a whole interval, or null */
+  #longTest: number | null = null
+  /** Messages have named all running tests with an index below this one */
+  #namedTestsEnd = 0
 
-  constructor({ logOptions, savedVariants }: TestCase, clock: ClockMock) {
+  constructor(testCase: TestCase, clock: ClockMock) {
+    const { logOptions, argsWithoutTemplate } = testCase
     this.#options = logOptions
     this.#clock = clock
     this.#progressInterval = logOptions.progress ?? LOG_OPTIONS_DEFAULT.progress
+    this.#isSilent = argsWithoutTemplate.length > 0
     if (this.#isEnabled('replay')) {
-      const skipped = savedVariants.filter(o => o.variantIndex < 0)
-      this.#replayTexts = skipped.map(
-        o => `replay skipped, args not in template; file: ${o.location}`,
-      )
-      const testedCount = savedVariants.length - skipped.length
-      if (testedCount > 0) {
-        this.#replayTexts.push(
-          `replay, files: ${testedCount}/${savedVariants.length}`,
-          REPLAY_END,
-        )
-      }
+      this.#replayTexts = getReplayTexts(testCase)
     }
   }
 
@@ -89,6 +93,7 @@ export class LogInvariant {
       this.#checkProgress()
       this.#isReplay = false
       this.#timeLastProgress = this.#clock.time.value()
+      this.#testsIntervalStart = event.tests
     }
     this.#checkFirstMode()
     this.#modeNotShown = event.modeIndex === this.#modeIndexShown ? null : event
@@ -144,6 +149,16 @@ export class LogInvariant {
     this.#hasModeChangeError = doesEndRun
   }
 
+  /** Call when the save of a failed variant ends, with the location that the store gives */
+  onSaveEnd(location: string): void {
+    this.#expectFile(`error variant saved; file: ${location}`)
+  }
+
+  /** Call when the run gets the error of a saved variant, with the place of this variant in the store */
+  onSavedVariantError(location: string): void {
+    this.#expectFile(`error variant is a saved one; file: ${location}`)
+  }
+
   /** Call for each message, with what it should say of the tests if it shows them */
   onLog(type: TestVariantsLogType, message: string, stats: TestStats): void {
     if (!this.#isExpected(type)) {
@@ -159,7 +174,11 @@ export class LogInvariant {
         this.#onModeShown(message)
         break
       case 'progress':
-        this.#onProgressShown(message, stats)
+        if (this.#longTest == null) {
+          this.#onProgressShown(message, stats)
+        } else {
+          this.#onLongTestShown(message, this.#longTest)
+        }
         break
       case 'completed':
         checkTestStats(message, stats)
@@ -188,9 +207,14 @@ export class LogInvariant {
     const isErrorMissing =
       this.#isEnabled('error') && this.#callbackErrors.length > 0
     const errorMessages = this.#errorMessages.filter(o => o.isOnErrorNeeded)
-    if (isCompletedWrong || isErrorMissing || errorMessages.length > 0) {
+    if (
+      isCompletedWrong ||
+      isErrorMissing ||
+      errorMessages.length > 0 ||
+      this.#fileTexts.length > 0
+    ) {
       throw new Error(
-        `[test][LogInvariant] at the end of the run, the types of the messages are: ${types.join(', ')}; whether the message about the end should be missing: ${isCompletedSkipped}; errors of callbacks that no message has shown: ${formatAny(this.#callbackErrors)}; messages about errors that onError has not got: ${formatAny(errorMessages)}; options of the log: ${formatAny(this.#options)}`,
+        `[test][LogInvariant] at the end of the run, the types of the messages are: ${types.join(', ')}; whether the message about the end should be missing: ${isCompletedSkipped}; errors of callbacks that no message has shown: ${formatAny(this.#callbackErrors)}; messages about errors that onError has not got: ${formatAny(errorMessages)}; messages about files that have not come: ${formatAny(this.#fileTexts)}; options of the log: ${formatAny(this.#options)}`,
       )
     }
   }
@@ -202,12 +226,18 @@ export class LogInvariant {
 
   /** Whether the log shows messages of this type. An option that is left out has its default */
   #isEnabled(type: TestVariantsLogType): boolean {
-    return !!(this.#options[type] ?? LOG_OPTIONS_DEFAULT[type])
+    return (
+      !this.#isSilent && !!(this.#options[type] ?? LOG_OPTIONS_DEFAULT[type])
+    )
   }
 
   /** Whether a message of this type can come after the messages that have come */
   #isExpected(type: TestVariantsLogType): boolean {
-    if (!this.#isEnabled(type) || this.#types.includes('completed')) {
+    if (
+      !this.#isEnabled(type) ||
+      this.#types.includes('completed') ||
+      (this.#longTest != null && type !== 'progress')
+    ) {
       return false
     }
     if (!this.#isReplay) {
@@ -237,8 +267,19 @@ export class LogInvariant {
     }
   }
 
-  /** Sorts a message about an error: it shows the error of a callback, or tells of a failed test */
+  #expectFile(text: string): void {
+    if (this.#isEnabled('error')) {
+      this.#fileTexts.push(text)
+    }
+  }
+
+  /** Sorts a message about an error: it tells the file of a failed variant, shows the error of a callback, or tells of a failed test */
   #onErrorShown(message: string): void {
+    const fileIndex = this.#fileTexts.findIndex(o => message.endsWith(o))
+    if (fileIndex >= 0) {
+      this.#fileTexts.splice(fileIndex, 1)
+      return
+    }
     const errors = this.#callbackErrors
     const index = errors.findIndex(
       ({ name, error }) =>
@@ -286,6 +327,27 @@ export class LogInvariant {
     }
     checkTestStats(message, stats)
     this.#timeLastProgress = this.#clock.time.value()
+    this.#longTest =
+      stats.runningTests.find(
+        o => o >= this.#namedTestsEnd && o < this.#testsIntervalStart,
+      ) ?? null
+    this.#testsIntervalStart = stats.tests
+  }
+
+  /** Checks the message that names a long test. It comes right after a progress message */
+  #onLongTestShown(message: string, longTest: number): void {
+    const [start, end] = formatLongTest(
+      { index: longTest, args: null, place: 0 },
+      Number(this.#progressInterval),
+      () => '',
+    ).split('variant: ')
+    if (!message.includes(start) || !message.endsWith(end)) {
+      throw new Error(
+        `[test][LogInvariant] a message after the one about the progress says: ${message}; expected in it: ${start} and ${end}`,
+      )
+    }
+    this.#namedTestsEnd = longTest + 1
+    this.#longTest = null
   }
 
   /**
@@ -322,9 +384,15 @@ export class LogInvariant {
    * Checks that no progress message is missing. Each comes at the moment when its interval ends, also while a test runs.
    * At this very moment it can still be to come: a timer of the same moment that was set before the timer of the message
    * runs first, and if it ends a test, the run picks the next test before the message. So a message is missing only once
-   * more than the interval has passed
+   * more than the interval has passed. The message that names a long test comes right after a progress message, so it is
+   * missing at once
    */
   #checkProgress(): void {
+    if (this.#longTest != null) {
+      throw new Error(
+        `[test][LogInvariant] no message has named the test ${this.#longTest}, which has run for a whole interval of the progress messages`,
+      )
+    }
     const time = this.#getTimeSinceProgress()
     if (
       this.#progressInterval &&
@@ -351,6 +419,34 @@ export class LogInvariant {
       ? null
       : this.#clock.time.value() - this.#timeLastProgress
   }
+}
+
+/**
+ * Gives what the messages about the replay should say, in their order: those about single files, and then the first and the
+ * last one of the replay
+ */
+function getReplayTexts({ variants, savedVariants }: TestCase): string[] {
+  const texts: string[] = []
+  let testedCount = 0
+  for (const { args, location, variantIndex } of savedVariants) {
+    if (variantIndex < 0) {
+      texts.push(`replay skipped, args not in template; file: ${location}`)
+      continue
+    }
+    testedCount++
+    if (Object.keys(variants[variantIndex].args).some(o => !(o in args))) {
+      texts.push(
+        `replay, missing args get the first values of their templates; file: ${location}; args: `,
+      )
+    }
+  }
+  if (testedCount > 0) {
+    texts.push(
+      `replay, files: ${testedCount}/${savedVariants.length}`,
+      REPLAY_END,
+    )
+  }
+  return texts
 }
 
 /** Checks what a message about the progress or the end of the run says of its tests */

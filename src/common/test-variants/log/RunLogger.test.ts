@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ClockMock, type IClockTime } from '@flemist/simple-utils'
+import { type RunningTest, RunningTests } from '../run/RunningTests'
 import type { ModeConfig, TestVariantsLogOptions } from '../types'
 import { RunLogger } from './RunLogger'
 
@@ -10,12 +11,23 @@ describe('RunLogger', () => {
     vi.unstubAllGlobals()
   })
 
+  /** The logger calls it with an error of func or format. In these tests, neither of them throws */
+  function abortRun(error: unknown): void {
+    throw error
+  }
+
   /** Creates the logger of a run that has made no test yet */
   function createLogger(
     options?: null | TestVariantsLogOptions,
     modeSource = { mode: MODES[0], modeIndex: 0 },
   ) {
     const clock = new ClockMock()
+    const stats = {
+      tests: 0,
+      maxTestDuration: 0,
+      iterationsAsync: 0,
+      runningTests: new RunningTests(),
+    }
     const messages: string[] = []
     const logger = new RunLogger(
       {
@@ -27,10 +39,11 @@ describe('RunLogger', () => {
           obj instanceof Error ? obj.message : JSON.stringify(obj),
       },
       clock.time,
-      { tests: 0, maxTestDuration: 0, iterationsAsync: 0 },
+      stats,
       modeSource,
+      abortRun,
     )
-    return { clock, messages, logger }
+    return { clock, stats, messages, logger }
   }
 
   /**
@@ -41,7 +54,12 @@ describe('RunLogger', () => {
   function getLog(options?: TestVariantsLogOptions): string[] {
     const clockTime = new ClockMock().time
     clockTime.addValue(100_000)
-    const stats = { tests: 0, maxTestDuration: 3000, iterationsAsync: 0 }
+    const stats = {
+      tests: 0,
+      maxTestDuration: 3000,
+      iterationsAsync: 0,
+      runningTests: new RunningTests(),
+    }
     const modeSource = { mode: MODES[0], modeIndex: 0 }
     const messages: string[] = []
 
@@ -67,10 +85,12 @@ describe('RunLogger', () => {
       clockTime,
       stats,
       modeSource,
+      abortRun,
     )
 
     clockTime.addValue(1000)
     logger.logReplaySkipped('a.json')
+    logger.logReplayMissingArgs('b.json', {}, { a: 1 })
     logger.logReplayStart(3, 4)
     for (let i = 0; i < 3; i++) {
       runTest(3000)
@@ -97,6 +117,7 @@ describe('RunLogger', () => {
   it('the log of a run', () => {
     expect(getLog()).toEqual([
       'replay: [test-variants] replay skipped, args not in template; file: a.json',
+      'replay: [test-variants] replay, missing args get the first values of their templates; file: b.json; args: {\n  a: 1\n}',
       'replay: [test-variants] replay, files: 3/4, memory: 101MB',
       'progress: [test-variants] replay, tests: 2 (7.0s), maxTime: 3.0s, async: 2, memory: 107MB (+6.0MB)',
       'replay: [test-variants] replay end, tests: 3 (10s), maxTime: 3.0s, async: 6, memory: 110MB (+10MB)',
@@ -148,6 +169,21 @@ describe('RunLogger', () => {
     expect(getErrorLog({ debug: true, error: false })).toEqual([debug])
   })
 
+  it('logReplayMissingArgs names only the args that the file lacks, and is silent without them', () => {
+    const { messages, logger } = createLogger()
+
+    // JSON leaves an arg with undefined out of the file
+    const args = { a: 1, b: undefined, seed: 2 }
+    logger.logReplayMissingArgs('a.json', { a: 1, seed: 2 }, args)
+    expect(messages).toEqual([])
+
+    const savedArgs = { a: 1, b: undefined }
+    logger.logReplayMissingArgs('b.json', savedArgs, { a: 1, b: 2, c: 'd' })
+    expect(messages).toEqual([
+      'replay: [test-variants] replay, missing args get the first values of their templates; file: b.json; args: {"b":2,"c":"d"}',
+    ])
+  })
+
   it('format gives the text of a value as the messages show it', () => {
     const { logger } = createLogger()
     expect(logger.format({ a: 1 })).toBe('{"a":1}')
@@ -171,6 +207,48 @@ describe('RunLogger', () => {
       'modeChange: [test-variants] mode[1]: backward',
       'modeChange: [test-variants] mode[0]: forward',
     ])
+  })
+
+  it('after each progress message, the log names the first started test that has run for the whole interval, and each test only once', () => {
+    const { clock, stats, messages, logger } = createLogger({
+      start: false,
+      modeChange: false,
+      progress: 1000,
+    })
+
+    function startTest(): RunningTest {
+      const index = stats.tests
+      stats.tests++
+      return stats.runningTests.add(index, { a: index })
+    }
+
+    function getMessage(index: number): string {
+      return `progress: [test-variants] still running after 1.0s, variant: {"a":${index}}\ntests: ${index}`
+    }
+
+    /** Lets an interval pass, and checks the messages that come after the progress message */
+    function test(...expected: string[]): void {
+      clock.time.addValue(1000)
+      expect(messages.splice(0).slice(1)).toEqual(expected)
+    }
+
+    logger.logStart()
+    const test0 = startTest()
+    startTest()
+    // These two have started after the interval has begun
+    test()
+    test(getMessage(0))
+    test(getMessage(1))
+    test()
+
+    stats.runningTests.delete(test0)
+    const test2 = startTest()
+    startTest()
+    test()
+    stats.runningTests.delete(test2)
+    test(getMessage(3))
+    test()
+    logger.stopProgress()
   })
 
   it('the timer of the progress messages does not keep the process of Node.js running', () => {

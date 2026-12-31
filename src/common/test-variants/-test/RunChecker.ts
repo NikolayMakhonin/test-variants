@@ -51,6 +51,8 @@ export class RunChecker {
    * variant share one, but the next attempt begins after the end of the last one
    */
   readonly #testIndexes = new Map<TestArgs, number>()
+  /** The index of the sync test that runs now, or null */
+  #syncTest: number | null = null
   /** How many calls of async callbacks have begun */
   #asyncCallbackCalls = 0
   readonly #timeStart: number
@@ -73,6 +75,7 @@ export class RunChecker {
     const {
       variants,
       savedVariants,
+      argsWithoutTemplate,
       runOptions,
       testDurations,
       callbackDurations,
@@ -85,12 +88,13 @@ export class RunChecker {
     this.#runModel = new RunModel({
       variants,
       savedVariants,
+      hasArgsWithoutTemplate: argsWithoutTemplate.length > 0,
       runOptions,
       withDelay: [...testDurations, ...callbackDurations].some(o => o > 0),
       clock,
     })
     this.#callbacksInvariant = new CallbacksInvariant(testCase, clock)
-    this.#errorInvariant = new ErrorInvariant(runOptions, this.#runModel, clock)
+    this.#errorInvariant = new ErrorInvariant(testCase, this.#runModel, clock)
     this.#savesInvariant = new SavesInvariant(runOptions, this.#runModel)
     this.#parallelInvariant = new ParallelInvariant(testCase, callController)
     this.#logInvariant = new LogInvariant(testCase, clock)
@@ -165,8 +169,15 @@ export class RunChecker {
     }
   }
 
-  /** Call at the start of a test. Returns its index, which the run gives only to the callbacks */
-  onTestStart(args: TestArgs, testOptions: TestVariantsTestOptions): number {
+  /**
+   * Call at the start of a test. isAsync says whether it is an async one. Returns its index, which the run gives only to the
+   * callbacks
+   */
+  onTestStart(
+    args: TestArgs,
+    testOptions: TestVariantsTestOptions,
+    isAsync: boolean,
+  ): number {
     return this.#check(() => {
       const isPicked = this.#testCase.callbackTypes.onStart === 'none'
       if (isPicked) {
@@ -189,6 +200,9 @@ export class RunChecker {
         tests,
         this.#runModel.timeInterrupted != null,
       )
+      if (!isAsync) {
+        this.#syncTest = tests
+      }
       return tests
     })
   }
@@ -200,6 +214,9 @@ export class RunChecker {
   onTestEnd(event: TestEndEvent<TestArgs>, isAsync: boolean): void {
     const { args, tests, result } = event
     this.#check(() => {
+      if (!isAsync) {
+        this.#syncTest = null
+      }
       const { timeoutError, isRunAborted } =
         this.#testOptionsInvariant.onTestEnd(
           tests,
@@ -239,9 +256,10 @@ export class RunChecker {
     })
   }
 
-  /** Call when this save ends */
-  onSaveEnd(): void {
+  /** Call when this save ends, with the location that the store gives */
+  onSaveEnd(location: string): void {
     this.#parallelInvariant.onSaveEnd()
+    this.#logInvariant.onSaveEnd(location)
   }
 
   /** Call after the end of the run, with what it has returned or thrown */
@@ -281,8 +299,24 @@ export class RunChecker {
         tests: this.#variantIndexes.length,
         time: this.#callController.clock.time.value() - this.#timeStart,
         iterationsAsync: this.#iterationsAsync,
+        runningTests: this.#getRunningTests(),
       })
     })
+  }
+
+  /**
+   * Gives the indexes of the tests that the run knows as running ones, in the order of their starts. The mock clock can run
+   * timers while a sync test blocks the thread, which no platform does, so a message can come then too. The run knows such a
+   * test only if its onStart has returned a promise, or if it is one of a saved variant
+   */
+  #getRunningTests(): number[] {
+    const { runningTests } = this.#callbacksInvariant
+    const isSyncTestKnown =
+      this.#runModel.isReplay ||
+      this.#testCase.callbackTypes.onStart === 'async'
+    return isSyncTestKnown
+      ? runningTests
+      : runningTests.filter(o => o !== this.#syncTest)
   }
 
   /** Adds the iterations of a passed test to the sums */
@@ -318,6 +352,11 @@ export class RunChecker {
     const variantIndex = this.#variantIndexes[tests]
     this.#errorInvariant.onError(event, variantIndex)
     this.#savesInvariant.onError(event, variantIndex)
+    if (this.#runModel.isReplay) {
+      this.#logInvariant.onSavedVariantError(
+        this.#runModel.getSavedLocation(tests),
+      )
+    }
     this.#runModel.onVariantErrorEnd(tests)
     if (this.#runModel.doesErrorEndRun) {
       this.#callbacksInvariant.onAbort(error)

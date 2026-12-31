@@ -13,7 +13,7 @@ import type {
 import { getParallelLimit } from './helpers/getParallelLimit'
 import type { Variant } from './helpers/getVariants'
 import { isShallowEqual } from './helpers/isShallowEqual'
-import { isVariantBetter } from './helpers/isVariantBetter'
+import { isVariantLeftAfterError } from './helpers/isVariantLeftAfterError'
 import { isLogEnabled, log } from './helpers/log'
 import type { RunOptions, SavedVariantIndexed, TestArgs } from './types'
 
@@ -29,6 +29,8 @@ export type RunModelOptions = {
   variants: readonly Variant[]
   /** What the store of the run holds, the newest variant first */
   savedVariants: readonly SavedVariantIndexed[]
+  /** Whether a saved variant has an arg without a template. The error about it ends the run before its first test */
+  hasArgsWithoutTemplate: boolean
   runOptions: RunOptions
   /** Whether the async tests or the async callbacks around them take time */
   withDelay: boolean
@@ -47,6 +49,8 @@ type ModeState = {
   nextVariantIndex: number | 'any' | null
   /** How often the mode has completed its cycles */
   completedCount: number
+  /** How many tests each variant has got from the mode, by the index of the variant */
+  testCounts: number[]
 }
 
 /** What the run should do next: begin a mode, or start a test */
@@ -64,7 +68,7 @@ type Step =
  * args, or ends at another moment.
  * A run begins with the replay, the tests of its saved variants, one at a time also in a parallel run. After the replay, the
  * model knows the steps of a parallel run only until the first error that limits the run. Then it checks the order of the
- * modes, the limits, and that each test gets a variant that the errors allow
+ * modes, the limits, that each test gets a variant that the errors allow, and that the run does not end too early
  */
 export class RunModel {
   readonly #options: RunModelOptions
@@ -72,6 +76,9 @@ export class RunModel {
   /** The saved variant of each test of the replay, if none of them fails */
   readonly #replay: readonly SavedVariantIndexed[]
   readonly #modes: readonly ModeState[]
+  /** The run ends when each of these modes has completed its cycles as often as #cycles says */
+  readonly #countedModes: readonly ModeState[]
+  readonly #cycles: number
   readonly #timeStart: number
   readonly #steps: Generator<Step, undefined>
   /** The mode that has the turn, or -1 before the first one */
@@ -84,17 +91,15 @@ export class RunModel {
   #tests = 0
   /** How many of them the replay has made. The limits of the run and the function getSeed leave these out */
   #replayTests = 0
-  /**
-   * The failed variants that no other failed variant is better than, one of which limits the run. Without parallel, this
-   * is the last failed one. A parallel run handles errors in an unknown order, and with limitArgOnError two errors can
-   * each exclude the variant of the other, so there can be several. A variant whose error limits nothing is left out
-   */
-  #bestErrorIndexes: readonly number[] = []
+  /** The failed variant that comes first, or null. Its error is the best one, and limits the run */
+  #bestErrorIndex: number | null = null
+  /** The indexes of the variants that each best error until now has left */
+  #variantsLeft: readonly number[]
   /** Whether an abort from outside or an error of onModeChange has ended the run */
   #isAborted = false
   /**
-   * When an abort, an error of onModeChange, or the error of a variant has ended the run. After this moment, no test begins,
-   * but the callbacks of a failed test still come
+   * When an abort, an error of onModeChange, the error of a variant, or that about args without a template has ended the run.
+   * After this moment, no test begins, but the callbacks of a failed test still come
    */
   #timeInterrupted: number | null = null
   /** Since when the run can have aborted the signals of its tests, and after which moment it must have done so */
@@ -115,7 +120,8 @@ export class RunModel {
   #timeParallelError: number | null = null
 
   constructor(options: RunModelOptions) {
-    const { savedVariants, runOptions, clock } = options
+    const { variants, savedVariants, runOptions, clock } = options
+    this.#variantsLeft = variants.map((_, index) => index)
     const { iterationModes, saveErrorVariants } = runOptions
     const attempts = saveErrorVariants
       ? (saveErrorVariants.attemptsPerVariant ?? 1)
@@ -133,9 +139,20 @@ export class RunModel {
         variantIndexes: this.#iterateMode(config),
         nextVariantIndex: null,
         completedCount: 0,
+        testCounts: variants.map(() => 0),
       }),
     )
+    // Random modes have no cycles: alone, they go on until a limit of the run, and beside other modes they do not count
+    const sequentialModes = this.#modes.filter(o => o.config.mode !== 'random')
+    const hasSequentialModes = sequentialModes.length > 0
+    this.#countedModes = (
+      hasSequentialModes ? sequentialModes : this.#modes
+    ).filter(o => canModeTest(o.config))
+    this.#cycles = hasSequentialModes ? (runOptions.cycles ?? 1) : Infinity
     this.#timeStart = clock.time.value()
+    if (options.hasArgsWithoutTemplate) {
+      this.#timeInterrupted = this.#timeStart
+    }
     this.#steps = this.#simulateRun()
   }
 
@@ -205,7 +222,7 @@ export class RunModel {
       !this.#isAllowed(variantIndex)
     ) {
       throw new Error(
-        `[test][RunModel] the test ${this.#tests} gets the variant ${variantIndex} after the errors of the variants ${formatAny(this.#bestErrorIndexes)}`,
+        `[test][RunModel] the test ${this.#tests} gets the variant ${variantIndex} after the best error, of the variant ${this.#bestErrorIndex}`,
       )
     }
     this.#checkStep(
@@ -218,6 +235,9 @@ export class RunModel {
     )
     this.#tests++
     this.#turnTests++
+    if (!this.isReplay) {
+      this.#modes[this.#modeIndex].testCounts[variantIndex]++
+    }
     // The time of a turn begins with its first test
     this.#timeTurnStart ??= time
     return variantIndex
@@ -225,26 +245,11 @@ export class RunModel {
 
   /** Call when a test of the variant or a callback around it fails, before it throws. `tests` is the index of the test */
   onVariantError(variantIndex: number, tests: number): void {
-    const { variants, runOptions } = this.#options
-    const { findBestError } = runOptions
-    if (
-      findBestError &&
-      !findBestError.equals &&
-      variants[variantIndex].newObjectArgs.length > 0
-    ) {
-      // The run looks for the variant among objects that the template makes anew, and does not find it. So the error
-      // limits nothing, and changes no step of the run
-      return
-    }
-    const indexes = this.#bestErrorIndexes
-    if (!indexes.some(o => this.#isBetter(o, variantIndex))) {
-      this.#bestErrorIndexes = [
-        ...indexes.filter(
-          o => o !== variantIndex && !this.#isBetter(variantIndex, o),
-        ),
-        variantIndex,
-      ]
-    }
+    this.#bestErrorIndex = Math.min(
+      this.#bestErrorIndex ?? variantIndex,
+      variantIndex,
+    )
+    this.#variantsLeft = this.#variantsLeft.filter(o => this.#isAllowed(o))
     const time = this.#options.clock.time.value()
     if (this.#isParallel && !this.isReplay) {
       this.#timeParallelError = time
@@ -308,6 +313,11 @@ export class RunModel {
     return this.#modeIndex < 0
   }
 
+  /** Gives the place of a saved variant in the store. `tests` is the index of its test in the replay */
+  getSavedLocation(tests: number): string {
+    return this.#replay[tests].location
+  }
+
   /**
    * Whether the run ends when a variant fails at this moment. With findBestError it goes on, but after the error of a saved
    * variant only if useToFindBestError is on too
@@ -319,13 +329,14 @@ export class RunModel {
     return !findBestError || (this.isReplay && !useToFindBestError)
   }
 
-  /** Whether the errors of this variant are among the best ones that limit the run */
+  /** Whether an error of this variant is the best one. The variant can have failed in several tests */
   isBestError(variantIndex: number): boolean {
-    return this.#bestErrorIndexes.includes(variantIndex)
+    return variantIndex === this.#bestErrorIndex
   }
 
   /** Call after the end of the run */
   onRunEnd(): void {
+    this.#checkTestCounts()
     const { runOptions, withDelay } = this.#options
     const hasTimeLimits =
       runOptions.limitTime != null ||
@@ -341,16 +352,47 @@ export class RunModel {
     )
   }
 
+  /**
+   * Checks at the end of a run that it has not ended too early. If neither an error, an abort, nor a limit has ended it, each
+   * mode that counts has made all its cycles. In each cycle, it has tested every variant that no error has excluded. This also
+   * holds after an error of a parallel run, when the model does not know the order of the tests any more
+   */
+  #checkTestCounts(): void {
+    if (this.#timeInterrupted != null || this.#isRunLimitReached()) {
+      return
+    }
+    for (const { config, testCounts } of this.#countedModes) {
+      // A random mode counts only if the run has no other modes. As long as a variant is left, only a limit ends such a run
+      const testsMin =
+        config.mode === 'random'
+          ? Infinity
+          : this.#cycles *
+            (config.cycles ?? 1) *
+            (config.attemptsPerVariant ?? 1)
+      const variantIndex = this.#variantsLeft.find(
+        o => testCounts[o] < testsMin,
+      )
+      if (variantIndex != null) {
+        throw new Error(
+          `[test][RunModel] the run ends after ${testCounts[variantIndex]} tests of the variant ${variantIndex} in the mode ${formatAny(config)}; expected at least: ${testsMin}`,
+        )
+      }
+    }
+  }
+
   /** The seed among the args that the next test should get, or no args if it should get none */
   #getSeedArgs(): TestArgs {
-    if (this.isReplay) {
-      const savedArgs: TestArgs = this.#replay.at(this.#tests)?.args ?? {}
-      return 'seed' in savedArgs ? { seed: savedArgs.seed } : {}
+    const savedArgs: undefined | null | TestArgs = this.isReplay
+      ? this.#replay.at(this.#tests)?.args
+      : null
+    if (savedArgs && 'seed' in savedArgs) {
+      return { seed: savedArgs.seed }
+    }
+    if (!this.#options.runOptions.getSeed) {
+      return {}
     }
     // The function getSeed of the randomized test gives the count of the tests before this one, without those of the replay
-    return this.#options.runOptions.getSeed
-      ? { seed: this.#tests - this.#replayTests }
-      : {}
+    return { seed: this.isReplay ? 0 : this.#tests - this.#replayTests }
   }
 
   #checkStep(
@@ -380,12 +422,15 @@ export class RunModel {
   }
 
   *#simulateRun(): Generator<Step, undefined> {
+    if (this.#options.hasArgsWithoutTemplate) {
+      return
+    }
     for (const { variantIndex } of this.#replay) {
       yield { type: 'test', variantIndex }
       if (this.#timeInterrupted != null) {
         return
       }
-      if (this.#bestErrorIndexes.length > 0) {
+      if (this.#bestErrorIndex != null) {
         break
       }
     }
@@ -394,16 +439,8 @@ export class RunModel {
 
   /** Gives the steps after the replay */
   *#simulateModes(): Generator<Step, undefined> {
-    const sequentialModes = this.#modes.filter(o => o.config.mode !== 'random')
-    const hasSequentialModes = sequentialModes.length > 0
-    // The run ends when each of these modes has completed its cycles as often as the option cycles of the run says.
-    // Random modes have no cycles: alone, they go on until a limit of the run, and beside other modes they do not count
-    const countedModes = (
-      hasSequentialModes ? sequentialModes : this.#modes
-    ).filter(o => canModeTest(o.config))
-    const cycles = hasSequentialModes
-      ? (this.#options.runOptions.cycles ?? 1)
-      : Infinity
+    const countedModes = this.#countedModes
+    const cycles = this.#cycles
 
     yield { type: 'mode' }
     if (countedModes.length === 0 || cycles === 0) {
@@ -534,25 +571,21 @@ export class RunModel {
 
   /** Whether the errors let the run test the variant. Without findBestError, an error ends the run */
   #isAllowed(variantIndex: number): boolean {
-    const { findBestError } = this.#options.runOptions
-    const indexes = this.#bestErrorIndexes
-    if (indexes.length === 0 || !findBestError) {
-      return indexes.length === 0
-    }
-    return indexes.some(
-      o =>
-        this.#isBetter(variantIndex, o) ||
-        (o === variantIndex && !!findBestError.includeErrorVariant),
-    )
-  }
-
-  #isBetter(variantIndex: number, errorVariantIndex: number): boolean {
     const { variants, runOptions } = this.#options
-    return isVariantBetter(
-      variants,
-      variantIndex,
-      errorVariantIndex,
-      runOptions.findBestError?.limitArgOnError,
+    const { findBestError } = runOptions
+    const bestErrorIndex = this.#bestErrorIndex
+    if (bestErrorIndex == null || !findBestError) {
+      return bestErrorIndex == null
+    }
+    return (
+      isVariantLeftAfterError(
+        variants,
+        variantIndex,
+        bestErrorIndex,
+        findBestError.limitArgOnError,
+        findBestError.equals,
+      ) ||
+      (variantIndex === bestErrorIndex && !!findBestError.includeErrorVariant)
     )
   }
 }

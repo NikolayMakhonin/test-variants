@@ -43,6 +43,21 @@ export class CallbacksInvariant {
     return this.#activeCount
   }
 
+  /**
+   * The indexes of the tests of which a step runs now, in the order of their starts. Between two steps of a test only
+   * microtasks run, so a timer finds each test here that has steps left. Only a test whose last step an abort has dropped is
+   * missing
+   */
+  get runningTests(): number[] {
+    const result: number[] = []
+    this.#records.forEach((record, tests) => {
+      if (record.isStepRunning) {
+        result.push(tests)
+      }
+    })
+    return result
+  }
+
   /** Call when a step of a test begins, with the event that the callback gets */
   begin(step: TestStep, event: TestEndEvent<TestArgs>): void {
     const { tests } = event

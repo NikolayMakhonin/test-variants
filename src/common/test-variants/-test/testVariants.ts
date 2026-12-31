@@ -59,9 +59,11 @@
 // eslint-disable-next-line sonarjs/no-implicit-dependencies -- By the imports of package.json, #this is the entry of this library for Node.js or for browsers, not a package
 import { createTestVariants } from '#this'
 import { delay, type PromiseOrValue } from '@flemist/simple-utils'
-import { createTestVariantsWithStore } from '../createTestVariants'
-import type { SaveErrorVariantsStore } from '../run/types'
-import type { TestIterations, TestVariantsTestOptions } from '../types'
+import type {
+  SaveErrorVariantsStore,
+  TestIterations,
+  TestVariantsTestOptions,
+} from '../types'
 import type { AbortMoment } from './generators/generateAbortMoment'
 import { generateTestCase } from './generators/generateTestCase'
 import { CallController } from './helpers/CallController'
@@ -101,8 +103,8 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
 
     return callController.call({
       abortSignal: testOptions.abortSignal,
-      start: () => {
-        tests = runChecker.onTestStart(args, testOptions)
+      start: isAsync => {
+        tests = runChecker.onTestStart(args, testOptions, isAsync)
         abortAtMoment(tests, 'start')
       },
       end: result => {
@@ -123,21 +125,26 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
   }
 
   function createStore(): SaveErrorVariantsStore<TestArgs> {
+    let savesCount = 0
     return {
       load: () => Promise.resolve(savedVariants),
       save: async args => {
+        const location = `the place of the save ${savesCount}`
+        savesCount++
         runChecker.onSaveStart(args)
         await delay(saveDuration, null, clock)
-        runChecker.onSaveEnd()
+        runChecker.onSaveEnd(location)
+        return location
       },
     }
   }
 
-  // Not createTestVariants, because in a browser it has no store, and in Node.js one that writes files
-  const testFunc = createTestVariantsWithStore<TestArgs>(innerTest, createStore)
+  const testFunc = createTestVariants<TestArgs>(innerTest, {
+    createSaveErrorVariantsStore: createStore,
+  })
 
   const { result, caughtError } = await runWithClock(clock, () =>
-    testFunc(template)({
+    testFunc(template, {
       ...runOptions,
       ...runChecker.getRunOptions(abortAtMoment),
       abortSignal: callController.abortSignal,

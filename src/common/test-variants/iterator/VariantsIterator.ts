@@ -6,9 +6,13 @@ import type {
   TestErrorEvent,
   TestVariantsRunOptions,
 } from '../types'
-import { extendTemplates, hasTemplates } from './helpers/template'
+import { extendTemplates, getArgNamesWithoutTemplate } from './helpers/template'
 import { ModeCursor } from './ModeCursor'
-import type { TestVariantsTemplates } from './types'
+import type {
+  FailedVariant,
+  TemplateVariant,
+  TestVariantsTemplates,
+} from './types'
 import { VariantCursor, type VariantCursorOptions } from './VariantCursor'
 
 export type VariantsIteratorOptions<Args extends Obj> =
@@ -19,13 +23,6 @@ export type VariantsIteratorOptions<Args extends Obj> =
     > & {
       clockInternal: IClock
     }
-
-/** A variant with the values that the templates give, not with copies of them */
-export type TemplateVariant<Args extends Obj> = {
-  args: ArgsWithSeed<Args>
-  /** The index of the value of each arg among the values of its template */
-  indexes: readonly number[]
-}
 
 const MODES_DEFAULT: readonly ModeConfig[] = [{ mode: 'forward' }]
 
@@ -38,7 +35,7 @@ export class VariantsIterator<Args extends Obj> {
   readonly #clockTime: IClockTime
   readonly #timeStart: number
   readonly #templates: TestVariantsTemplates<Args>
-  /** Finds the variants of findByArgs, so that the cursors of the modes keep their places */
+  /** Finds the variants of findByArgs and of addError, so that the cursors of the modes keep their places */
   readonly #searchCursor: VariantCursor<Args>
   readonly #modes: readonly ModeCursor<Args>[]
   /** The modes whose cycles decide when the run ends */
@@ -66,7 +63,12 @@ export class VariantsIterator<Args extends Obj> {
     // A copy, because extendTemplates changes it, and the object of the user should stay as it is
     this.#templates = { ...options.templates }
     const cursorOptions = { ...options, templates: this.#templates }
-    this.#searchCursor = new VariantCursor(cursorOptions)
+    // The best error is that of the variant that comes first. limitArgOnError only leaves variants out of the next tests,
+    // while a test of such a variant can still run at the time of an error in a parallel run, and fail later
+    this.#searchCursor = new VariantCursor({
+      ...cursorOptions,
+      limitArgOnError: false,
+    })
     const { iterationModes } = options
     this.#modes = (iterationModes?.length ? iterationModes : MODES_DEFAULT).map(
       config => new ModeCursor(config, cursorOptions),
@@ -101,6 +103,14 @@ export class VariantsIterator<Args extends Obj> {
   /** The args that the search for a variant has picked last. If a template function throws, it has got these args */
   get args(): Args {
     return this.#modeLast.args
+  }
+
+  /**
+   * The indexes of the values of the variant that next has given last. The next call of next changes this list, so copy
+   * it before to keep them. addError needs them if the test of this variant fails
+   */
+  get indexes(): readonly number[] {
+    return this.#modeLast.indexes
   }
 
   /**
@@ -142,32 +152,45 @@ export class VariantsIterator<Args extends Obj> {
   }
 
   /**
-   * Leaves only the variants that can give a better error than this one. Returns whether it is the best error now. An
-   * error whose args the templates do not give leaves all variants, and is the best one only as long as there is no other
+   * Adds the error of a failed test, and returns whether it is the best one now. It is so if its variant comes before
+   * that of the best error until now, or if there was none. The iterator then gives only variants that can give a better
+   * one. The second argument holds the indexes of the variant: a copy of `indexes` from right after next has given its
+   * args, or those that findByArgs has given. The iterator keeps this list
    */
-  addError(error: TestErrorEvent<Args>): boolean {
-    const variant = this.findByArgs(error.args)
-    if (variant) {
-      this.#searchCursor.setLimit(variant.indexes)
+  addError(error: TestErrorEvent<Args>, indexes: readonly number[]): boolean {
+    if (this.#searchCursor.moveToIndexes(indexes)) {
+      const failedVariant: FailedVariant = {
+        // The cursor stands at the failed variant now, so it has the lists of this variant. A copy of the list of these
+        // lists, because the next move of the cursor puts the lists of another variant into it
+        argValues: [...this.#searchCursor.argValues],
+        indexes,
+      }
+      this.#searchCursor.setLimit(failedVariant)
       for (const mode of this.#modes) {
-        mode.setLimit(variant.indexes)
+        mode.setLimit(failedVariant)
       }
     } else if (this.#bestError) {
       return false
     }
-    // Without a best error, no limit has excluded the args. So the templates do not give them again, for example because
-    // a function makes new objects at each call. Such an error limits nothing, but it should not be lost
+    // Without a best error, no limit has excluded the variant, so a template function no longer gives the values that it
+    // has given for this test. Such an error limits nothing, but it should not be lost
     this.#bestError = error
     return true
   }
 
+  /** Gives the names of these args that have no template. The seed needs none, because it comes from getSeed */
+  getArgNamesWithoutTemplate(args: ArgsWithSeed<Args>): string[] {
+    return getArgNamesWithoutTemplate(this.#templates, args)
+  }
+
   /**
-   * Finds the variant with these args. Returns null if the templates do not give them, or if their error could not be the
-   * best one
+   * Finds the variant with these args, all of which need a template, except the seed. If an arg of the templates is missing
+   * or undefined, the variant has undefined there if the template gives it, and otherwise the first value. Returns null if
+   * the templates do not give one of the other values, or if the error of the variant could not be the best one
    */
   findByArgs(args: ArgsWithSeed<Args>): TemplateVariant<Args> | null {
     const cursor = this.#searchCursor
-    if (!hasTemplates(this.#templates, args) || !cursor.moveTo(args)) {
+    if (!cursor.moveTo(args)) {
       return null
     }
     // Only the seed stays from the given args, because each other arg has a template
@@ -175,8 +198,8 @@ export class VariantsIterator<Args extends Obj> {
   }
 
   /**
-   * Adds the values of the variants to the templates that do not have them. A variant with an arg that has no template
-   * adds nothing. Call this before the first test, because a cycle that has begun can go on without the new values
+   * Adds the values of the variants to the templates that do not have them. Call this before the first test, because a cycle
+   * that has begun can go on without the new values
    */
   extendTemplates(variants: readonly Args[]): void {
     extendTemplates(this.#templates, variants, this.#options.equals)

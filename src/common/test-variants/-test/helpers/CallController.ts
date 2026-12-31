@@ -28,8 +28,8 @@ const TIME_START = 10_000
 type CallControllerCallOptions = {
   /** The signal that the library gives the test */
   abortSignal: IAbortSignalFast
-  /** Called at the start of the test */
-  start: () => void
+  /** Called at the start of the test. isAsync says whether it will be an async one */
+  start: (isAsync: boolean) => void
   /** Called when the test ends by itself. The test returns what this function returns, and fails when it throws */
   end: (result: TestIterations) => TestIterations
   /** Called when the abort of the signal ends the test. The test then fails with the reason of the abort */
@@ -64,10 +64,10 @@ export class CallController {
     const startIndex = this.#callCount
     this.#callCount++
     this.#currentConcurrent++
-
-    start()
-
     const shouldBeAsync = isAsync ?? startIndex % 2 === 1
+
+    start(shouldBeAsync)
+
     const duration = testDurations[startIndex % testDurations.length]
     if (isLogEnabled()) {
       log('[test][CallController][call] the test starts', {

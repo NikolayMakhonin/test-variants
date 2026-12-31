@@ -1,6 +1,7 @@
 import {
   deepEqualJsonLike,
   formatAny,
+  type Obj,
   Random,
   randomFloat,
   randomInt,
@@ -10,9 +11,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { generateFindBestErrorOptions } from '../-test/generators/generateFindBestErrorOptions'
 import { generateTemplate } from '../-test/generators/generateTemplate'
 import { getVariants } from '../-test/helpers/getVariants'
-import { isVariantBetter } from '../-test/helpers/isVariantBetter'
+import { isVariantLeftAfterError } from '../-test/helpers/isVariantLeftAfterError'
 import type { TestArgs } from '../-test/types'
-import type { TestVariantsTemplates } from './types'
+import type { LimitArgOnErrorOptions } from '../types'
+import type { FailedVariant, TestVariantsTemplates } from './types'
 import { VariantCursor, type VariantCursorOptions } from './VariantCursor'
 
 type Args = Record<string, number>
@@ -61,6 +63,20 @@ function reverse(cycle: string): string {
 /** Lets Math.random take its numbers from rnd, so that the cursor makes the same random moves in each run of a test */
 function mockRandom(rnd: Random): void {
   vi.spyOn(Math, 'random').mockImplementation(() => randomFloat(rnd, 0, 1))
+}
+
+/** Gives the variant of the templates with these indexes, as setLimit takes the failed one */
+function getVariant<VariantArgs extends Obj>(
+  templates: TestVariantsTemplates<VariantArgs>,
+  indexes: readonly number[],
+): FailedVariant {
+  const cursor = new VariantCursor({ templates })
+  if (!cursor.moveToIndexes(indexes)) {
+    throw new Error(
+      `[test][getVariant] the templates give no variant with the indexes ${indexes.join(', ')}`,
+    )
+  }
+  return { argValues: [...cursor.argValues], indexes }
 }
 
 describe('VariantCursor', () => {
@@ -123,7 +139,7 @@ describe('VariantCursor', () => {
       expected: string,
     ): void {
       const cursor = new VariantCursor<Args>({ templates, ...options })
-      cursor.setLimit(limitIndexes)
+      cursor.setLimit(getVariant(templates, limitIndexes))
       expect(getCycle(cursor, 'moveToNext')).toBe(expected)
       expect(getCycle(cursor, 'moveToPrev')).toBe(reverse(expected))
       expect(cursor.moveToRandom()).toBe(expected !== '')
@@ -167,7 +183,7 @@ describe('VariantCursor', () => {
       ] as const) {
         const cursor = new VariantCursor<Args>({ templates, ...options })
         expect(cursor.moveTo({ a: 2, b: 3 })).toBe(true)
-        cursor.setLimit(limitIndexes)
+        cursor.setLimit(getVariant(templates, limitIndexes))
         expect(cursor.args).toEqual({ a: 2, b: 3 })
         expect(cursor.indexes).toEqual([1, 2])
         expect(cursor.isAllowed()).toBe(isAllowed)
@@ -190,6 +206,180 @@ describe('VariantCursor', () => {
     test({ limitArgOnError: true }, [2, 0], false, null, '2-1')
   })
 
+  it('setLimit with limitArgOnError: a list of a template function is limited only if it is the same list as in the failed variant', () => {
+    type Item = { id: number }
+    type ItemArgs = { a: number; b: number | Item }
+
+    function getItems(): Item[] {
+      return [{ id: 0 }, { id: 1 }, { id: 2 }]
+    }
+
+    function equals(x: Item, y: Item): boolean {
+      return x.id === y.id
+    }
+
+    // The cursor gets the limit of the variant with these indexes. `expected` are the variants that it leaves, an object
+    // by its id
+    function test(
+      templateB: (args: ItemArgs) => (number | Item)[],
+      limitIndexes: readonly number[],
+      expected: string,
+      options?: Omit<VariantCursorOptions<ItemArgs>, 'templates'>,
+    ): void {
+      const templates: TestVariantsTemplates<ItemArgs> = {
+        a: [1, 2, 3],
+        b: templateB,
+      }
+      const cursor = new VariantCursor({
+        templates,
+        limitArgOnError: true,
+        ...options,
+      })
+      cursor.setLimit(getVariant(templates, limitIndexes))
+      const variants: string[] = []
+      while (cursor.moveToNext()) {
+        const { a, b } = cursor.args
+        variants.push(`${a}-${typeof b === 'object' ? b.id : b}`)
+      }
+      expect(variants.join(' ')).toBe(expected)
+    }
+
+    // The same values at each call, so the limit is that of an array, also if a value comes twice
+    test(() => [0, 1, 2], [2, 1], '1-0 1-1 2-0 2-1 3-0')
+    test(() => [1, 5, 1, 7], [2, 2], '1-1 1-5 1-1 2-1 2-5 2-1 3-1 3-5')
+
+    // Every other list keeps all its values. Here the other lists have the failed value 1 at another place, and then go
+    // on like the list of a=3
+    test(
+      ({ a }) => (a === 3 ? [1, 2] : [0, 1, 2]),
+      [2, 0],
+      '1-0 1-1 1-2 2-0 2-1 2-2',
+    )
+    // They end earlier than the list of a=3
+    test(({ a }) => [0, 1, 2].slice(0, a), [2, 0], '1-0 2-0 2-1')
+    // They are longer
+    test(
+      ({ a }) => (a === 3 ? [0, 1] : [0, 1, 2]),
+      [2, 0],
+      '1-0 1-1 1-2 2-0 2-1 2-2',
+    )
+    // They lack the failed value 9, and have the same values after its place
+    test(
+      ({ a }) => (a === 3 ? [9, 1, 2] : [0, 1, 2]),
+      [2, 0],
+      '1-0 1-1 1-2 2-0 2-1 2-2',
+    )
+    // They have the same values in another order
+    test(
+      ({ a }) => (a === 3 ? [0, 1, 2] : [0, 2, 1]),
+      [2, 0],
+      '1-0 1-2 1-1 2-0 2-2 2-1',
+    )
+    // They differ only before the failed value 1
+    test(
+      ({ a }) => (a === 3 ? [8, 1, 2] : [0, 1, 2]),
+      [2, 1],
+      '1-0 1-1 1-2 2-0 2-1 2-2 3-8',
+    )
+
+    // Objects that a function makes anew at each call are the same value only by equals
+    test(getItems, [2, 1], '1-0 1-1 1-2 2-0 2-1 2-2 3-0')
+    test(getItems, [2, 1], '1-0 1-1 2-0 2-1 3-0', { equals })
+    // This equals throws for undefined, so it should not get the places that only the longer one of two lists has
+    test(({ a }) => getItems().slice(0, a), [2, 0], '1-0 2-0 2-1', { equals })
+    test(
+      ({ a }) => getItems().slice(0, a === 3 ? 2 : 3),
+      [2, 0],
+      '1-0 1-1 1-2 2-0 2-1 2-2',
+      { equals },
+    )
+  })
+
+  it('limitArgOnError as a function: is asked only for the same list as in the failed variant, and only if it has values after the failed one', () => {
+    // The lists of a=0 and a=2 are the same
+    const LISTS = [
+      [1, 2],
+      [0, 1, 2],
+      [1, 2],
+    ]
+    const templates: TestVariantsTemplates<Args> = {
+      a: [0, 1, 2],
+      b: ({ a }) => LISTS[a],
+    }
+
+    // `expectedCall` is what each call should get, or null if there should be none
+    function test(
+      limitIndexes: readonly number[],
+      expected: string,
+      expectedCall: LimitArgOnErrorOptions | null,
+    ): void {
+      const calls: LimitArgOnErrorOptions[] = []
+      const cursor = new VariantCursor({
+        templates,
+        limitArgOnError: options => {
+          calls.push(options)
+          return true
+        },
+      })
+      cursor.setLimit(getVariant(templates, limitIndexes))
+      expect(getCycle(cursor, 'moveToNext')).toBe(expected)
+      expect(calls.length > 0).toBe(expectedCall != null)
+      for (const call of calls) {
+        expect(call).toEqual(expectedCall)
+      }
+    }
+
+    test([2, 0], '0-1 1-0 1-1 1-2', {
+      name: 'b',
+      values: [1, 2],
+      maxValueIndex: 0,
+    })
+    test([2, 1], '0-1 0-2 1-0 1-1 1-2 2-1', null)
+  })
+
+  it('setLimit: equals gets only the values of a template function, and only with limitArgOnError', () => {
+    function test(
+      templateB: TestVariantsTemplates<Args>['b'],
+      limitArgOnError: boolean,
+      expected: string,
+      isEqualsCalled: boolean,
+    ): void {
+      const equals = vi.fn((x: number, y: number) => x === y)
+      const templates: TestVariantsTemplates<Args> = {
+        a: [1, 2, 3],
+        b: templateB,
+      }
+      const cursor = new VariantCursor({ templates, limitArgOnError, equals })
+      // The failed variant is a=3 b=1
+      cursor.setLimit(getVariant(templates, [2, 0]))
+
+      expect(getCycle(cursor, 'moveToNext')).toBe(expected)
+      expect(equals.mock.calls.length > 0).toBe(isEqualsCalled)
+    }
+
+    test([1, 2], false, '1-1 1-2 2-1 2-2', false)
+    test([1, 2], true, '1-1 2-1', false)
+    test(() => [1, 2], false, '1-1 1-2 2-1 2-2', false)
+    test(() => [1, 2], true, '1-1 2-1', true)
+  })
+
+  it('setLimit: a template function that gives fewer values for the same args than for the failed variant keeps all of them', () => {
+    let callsCount = 0
+    const templates: TestVariantsTemplates<Args> = {
+      // Three values at its first call, which makes the failed variant, and one value at each later call
+      a: () => {
+        callsCount++
+        return callsCount === 1 ? [1, 2, 3] : [1]
+      },
+    }
+    const failedVariant = getVariant(templates, [2])
+    const cursor = new VariantCursor({ templates })
+    cursor.setLimit(failedVariant)
+
+    expect(getCycle(cursor, 'moveToPrev')).toBe('1')
+    expect(getCycle(cursor, 'moveToNext')).toBe('1')
+  })
+
   it('templates without args: every move finds the one variant, until its own error excludes it', () => {
     function test(cursor: VariantCursor<Args>, isAllowed: boolean): void {
       expect(cursor.moveTo({})).toBe(isAllowed)
@@ -208,7 +398,7 @@ describe('VariantCursor', () => {
       })
       test(cursor, true)
       expect(cursor.moveToNext()).toBe(true)
-      cursor.setLimit([])
+      cursor.setLimit({ argValues: [], indexes: [] })
       expect(cursor.isAllowed()).toBe(includeErrorVariant)
       test(cursor, includeErrorVariant)
     }
@@ -241,7 +431,7 @@ describe('VariantCursor', () => {
     test({ a: 3, b: { id: 3 } }, [])
     // The template gives this value of b only for a=2
     test({ a: 1, b: { id: 3 } }, [])
-    cursor.setLimit([1, 0])
+    cursor.setLimit(getVariant(templates, [1, 0]))
     test({ a: 1, b: { id: 2 } }, [0, 1])
     test({ a: 2, b: { id: 2 } }, [])
     test({ a: 2, b: { id: 3 } }, [])
@@ -266,13 +456,39 @@ describe('VariantCursor', () => {
     expect(equals).not.toHaveBeenCalled()
   })
 
-  it('moveToIndexes: an arg that has fewer values gets its last one', () => {
-    const cursor = new VariantCursor<Args>({
-      templates: {
-        a: [1, 2, 3, 4],
-        b: ({ a }) => [5, 6, 7, 8].slice(0, a - 1),
-      },
-    })
+  it('moveTo: a missing arg gets undefined if its template gives it, and otherwise the first value', () => {
+    type OptionalArgs = Record<string, number | undefined>
+
+    function test(
+      templates: TestVariantsTemplates<OptionalArgs>,
+      args: OptionalArgs,
+      expected: number[],
+    ): void {
+      const cursor = new VariantCursor({ templates })
+      expect(cursor.moveTo(args)).toBe(expected.length > 0)
+      expect(cursor.indexes).toEqual(expected)
+    }
+
+    test({ a: [1, 2] }, {}, [0])
+    test({ a: [1, 2] }, { a: undefined }, [0])
+    test({ a: [1, 2], b: [3, 4] }, { a: 2 }, [1, 0])
+    test({ a: [1, 2], b: [3, 4] }, { b: 4 }, [0, 1])
+    test({ a: [1, 2], b: [3, undefined] }, { a: 2 }, [1, 1])
+    test({ a: [1, 2], b: [3, 4] }, { b: 5 }, [])
+    // The function gets the first value of a
+    test({ a: [1, 2], b: ({ a }) => (a === 1 ? [3] : [4]) }, { b: 3 }, [0, 0])
+    test({ a: [1, 2], b: ({ a }) => (a === 1 ? [3] : [4]) }, { b: 4 }, [])
+    test({ a: [1, 2], b: ({ a }) => (a === 1 ? [] : [3]) }, { a: 1 }, [])
+    // Each object inherits this name from Object.prototype
+    test({ a: [1], constructor: [2, 3] }, { a: 1 }, [0, 0])
+  })
+
+  it('moveToIndexes: finds no variant if an arg has fewer values, or if the limit excludes the variant', () => {
+    const templates: TestVariantsTemplates<Args> = {
+      a: [1, 2, 3, 4],
+      b: ({ a }) => [5, 6, 7, 8].slice(0, a - 1),
+    }
+    const cursor = new VariantCursor({ templates })
 
     function test(indexes: readonly number[], expected: string | null): void {
       // The move does not depend on the variant where the cursor stands
@@ -285,13 +501,13 @@ describe('VariantCursor', () => {
 
     test([1, 0], '2-5')
     test([3, 2], '4-7')
-    test([2, 2], '3-6')
-    test([9, 9], '4-7')
-    // The template gives no value of b for a=1
+    // The template gives two values of b for a=3, and none for a=1
+    test([2, 2], null)
     test([0, 0], null)
-    cursor.setLimit([2, 1])
+    test([4, 0], null)
+    cursor.setLimit(getVariant(templates, [2, 1]))
     test([2, 0], '3-5')
-    test([1, 1], '2-5')
+    test([1, 0], '2-5')
     test([2, 1], null)
     test([3, 0], null)
   })
@@ -309,7 +525,7 @@ describe('VariantCursor', () => {
     ): void {
       const cursor = new VariantCursor({ templates })
       if (limitIndexes) {
-        cursor.setLimit(limitIndexes)
+        cursor.setLimit(getVariant(templates, limitIndexes))
       }
       const counts: Record<string, number> = {}
       for (let i = 0; i < COUNT; i++) {
@@ -373,7 +589,13 @@ function findWrongMove(rnd: Random): string | null {
   function isAllowed(index: number): boolean {
     return (
       limit < 0 ||
-      isVariantBetter(variants, index, limit, options?.limitArgOnError) ||
+      isVariantLeftAfterError(
+        variants,
+        index,
+        limit,
+        options?.limitArgOnError,
+        options?.equals,
+      ) ||
       (index === limit && !!options?.includeErrorVariant)
     )
   }
@@ -419,7 +641,7 @@ function findWrongMove(rnd: Random): string | null {
     },
     setLimit(): boolean {
       limit = randomInt(rnd, 0, variants.length)
-      cursor.setLimit(variants[limit].indexes)
+      cursor.setLimit(variants[limit])
       return place >= 0
     },
   }

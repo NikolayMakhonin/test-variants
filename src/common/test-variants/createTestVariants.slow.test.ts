@@ -13,14 +13,17 @@ describe('createTestVariants', () => {
         timers++
       }, 10)
 
-      const { iterations } = await createTestVariants(async () => {})({
-        a: VALUES,
-        b: VALUES,
-        c: VALUES,
-        d: VALUES,
-        e: VALUES,
-        f: VALUES,
-      })({ log: false, yieldInterval: 100 })
+      const { iterations } = await createTestVariants(async () => {})(
+        {
+          a: VALUES,
+          b: VALUES,
+          c: VALUES,
+          d: VALUES,
+          e: VALUES,
+          f: VALUES,
+        },
+        { log: false, yieldInterval: 100 },
+      )
       clearInterval(interval)
 
       expect(iterations).toBe(1_000_000)

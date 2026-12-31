@@ -218,7 +218,8 @@ function generateYieldInterval(
 
 /**
  * Generates a function that gives the count of the tests before as the seed. It throws when it is not called once for
- * each test
+ * each test. Only the count 0 can come several times, because each test of a saved variant without a seed gets it, and then
+ * the first test of the modes does too
  */
 function generateGetSeed(
   rnd: Random,
@@ -227,14 +228,15 @@ function generateGetSeed(
   if (!generateBoolean(rnd, options.withSeed)) {
     return generateOptional(rnd, null, null)
   }
-  let calls = 0
+  let testsLast = -1
   return function getSeed({ tests }: GetSeedParams): number {
-    if (tests !== calls) {
+    const testsNext = testsLast + 1
+    if (tests !== testsNext && (tests !== 0 || testsLast !== 0)) {
       throw new Error(
-        `[test][getSeed] gets the count of tests ${tests}; expected: ${calls}`,
+        `[test][getSeed] gets the count of tests ${tests}; expected: ${testsNext}`,
       )
     }
-    calls++
+    testsLast = tests
     return tests
   }
 }

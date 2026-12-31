@@ -6,7 +6,13 @@ import { type IPool, type Obj, Pool } from '@flemist/simple-utils'
 import type { TestVariantsTemplates } from '../iterator/types'
 import { VariantsIterator } from '../iterator/VariantsIterator'
 import { RunLogger } from '../log/RunLogger'
-import type { TestVariantsRunOptions, TestVariantsTest } from '../types'
+import type {
+  CreateSaveErrorVariantsStore,
+  SaveErrorVariantsStore,
+  TestVariantsRunOptions,
+  TestVariantsTest,
+} from '../types'
+import { abortWithErrorLog } from './abortWithErrorLog'
 import { type CallTest, createCallTest } from './createCallTest'
 import { createRunState, type RunState } from './createRunState'
 import {
@@ -14,10 +20,6 @@ import {
   type YieldToEventLoop,
 } from './createYieldToEventLoop'
 import { resolveRunOptions, type RunOptionsResolved } from './resolveRunOptions'
-import type {
-  CreateSaveErrorVariantsStore,
-  SaveErrorVariantsStore,
-} from './types'
 
 /** What the functions that run the tests share during a run */
 export type RunContext<Args extends Obj> = {
@@ -43,7 +45,8 @@ export function createRunContext<Args extends Obj, SavedArgs>(
   test: TestVariantsTest<Args>,
   templates: TestVariantsTemplates<Args>,
   runOptions: TestVariantsRunOptions<Args, SavedArgs>,
-  createSaveErrorVariantsStore: CreateSaveErrorVariantsStore<Args> | null,
+  createSaveErrorVariantsStore:
+    null | undefined | CreateSaveErrorVariantsStore<Args>,
 ): RunContext<Args> {
   const options = resolveRunOptions(runOptions)
   const { clock, clockInternal, parallel } = options
@@ -60,6 +63,9 @@ export function createRunContext<Args extends Obj, SavedArgs>(
     clockInternal.time,
     state,
     variantsIterator,
+    error => {
+      abortWithErrorLog(abortController, error, runLogger)
+    },
   )
   return {
     options,

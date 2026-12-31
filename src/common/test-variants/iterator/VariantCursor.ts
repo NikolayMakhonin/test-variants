@@ -1,18 +1,13 @@
 import type { Obj } from '@flemist/simple-utils'
-import type { Equals, LimitArgOnError } from '../types'
+import { getOwnValue } from '../helpers/getOwnValue'
 import { findValueIndex } from './helpers/findValueIndex'
-import type { ArgName, TestVariantsTemplates } from './types'
+import type { ArgName, FailedVariant, TestVariantsTemplates } from './types'
+import { VariantLimit, type VariantLimitOptions } from './VariantLimit'
 
 type ArgValue<Args extends Obj> = Args[ArgName<Args>]
 
-export type VariantCursorOptions<Args extends Obj> = {
+export type VariantCursorOptions<Args extends Obj> = VariantLimitOptions & {
   templates: TestVariantsTemplates<Args>
-  /** Tells whether two values of an arg are the same. Default: Object.is */
-  equals?: null | Equals
-  /** Whether the limit also limits each arg by itself, or a function that decides this for each arg */
-  limitArgOnError?: null | boolean | LimitArgOnError
-  /** Whether the limit allows the failed variant itself */
-  includeErrorVariant?: null | boolean
 }
 
 /**
@@ -26,18 +21,21 @@ export class VariantCursor<Args extends Obj> {
   readonly #argNames: readonly ArgName<Args>[]
   /** The values that the template of each arg has given for the values of the args before it */
   readonly #argValues: (readonly ArgValue<Args>[])[] = []
+  /** For each arg, the index of the last of these values that the limit allows, or -1 for none */
+  readonly #maxIndexes: number[] = []
   /** The indexes of the values of the args. In the middle of a move, only the first args have a value */
   readonly #indexes: number[] = []
   /** Whether the cursor stands at a variant. If the templates have no args, #indexes is empty at their one variant too */
   #isAtVariant = false
-  /** The indexes of the failed variant that limits the moves */
-  #limitIndexes: readonly number[] | null = null
+  /** Limits the moves after setLimit has given it a failed variant */
+  readonly #limit: VariantLimit<Args>
   /** The index of the first arg whose value a new limit excludes, or -1 */
   #excludedArgIndex = -1
 
   constructor(options: VariantCursorOptions<Args>) {
     this.#options = options
     this.#argNames = Object.keys(options.templates) as ArgName<Args>[]
+    this.#limit = new VariantLimit(options, this.#argNames)
     this.args = {} as Args
     // A template function gets this object, and should see the same names at each call
     for (let i = 0, len = this.#argNames.length; i < len; i++) {
@@ -53,13 +51,33 @@ export class VariantCursor<Args extends Obj> {
     return this.#indexes
   }
 
+  /** For each arg, all values that its template has given for the variant at the cursor. Each move changes this list */
+  get argValues(): readonly (readonly ArgValue<Args>[])[] {
+    return this.#argValues
+  }
+
   /**
-   * Leaves only the variants before the failed one with these indexes. The cursor keeps its place, also if the limit
-   * excludes the variant there
+   * Leaves only the variants before this failed one. The cursor keeps its place, also if the limit excludes the variant
+   * there. It keeps the object of the failed variant, so this object should not change later
    */
-  setLimit(indexes: readonly number[]): void {
-    this.#limitIndexes = indexes
-    this.#excludedArgIndex = this.#findExcludedArg()
+  setLimit(failedVariant: FailedVariant): void {
+    this.#limit.failedVariant = failedVariant
+    this.#excludedArgIndex = -1
+    // The new limit changes the last allowed value of each arg that has a value now
+    for (let i = 0, len = this.#indexes.length; i < len; i++) {
+      const maxIndex = this.#limit.calcMaxIndex(
+        i,
+        this.#argValues[i],
+        this.#indexes,
+      )
+      this.#maxIndexes[i] = maxIndex
+      // The next move takes the values of this arg and of the args after it away, and finds their last allowed ones anew
+      // when it gives them values again
+      if (this.#indexes[i] > maxIndex) {
+        this.#excludedArgIndex = i
+        break
+      }
+    }
   }
 
   /** Whether the cursor stands at a variant that the limit allows */
@@ -67,7 +85,7 @@ export class VariantCursor<Args extends Obj> {
     return (
       this.#isAtVariant &&
       this.#excludedArgIndex < 0 &&
-      !this.#isExcludedAsFailed()
+      !this.#limit.isExcludedAsFailed(this.#indexes)
     )
   }
 
@@ -95,27 +113,44 @@ export class VariantCursor<Args extends Obj> {
   }
 
   /**
-   * Moves to the variant with the given args. Returns false if the templates do not give these values, or if the limit
-   * excludes the variant. The cursor then stands at no variant
+   * Moves to the variant with the given args. If one of them is missing or undefined, the variant has undefined there if the
+   * template gives it, and otherwise the first value. Returns false if the templates do not give one of the other values, or
+   * if the limit excludes the variant. The cursor then stands at no variant
    */
   moveTo(args: Args): boolean {
     return this.#moveWith(argIndex => {
-      const value = args[this.#argNames[argIndex]]
-      return findValueIndex(
-        this.#argValues[argIndex],
-        value,
-        // A saved variant can lack an arg that was added to the templates later. The custom equals can throw for undefined,
-        // because it expects values of the templates
-        value === undefined ? null : this.#options.equals,
-      )
+      const values = this.#argValues[argIndex]
+      const value = getOwnValue(args, this.#argNames[argIndex])
+      if (value !== undefined) {
+        return findValueIndex(values, value, this.#options.equals)
+      }
+      // Without equals, which can throw for undefined, because it expects the values of the templates
+      return Math.max(0, findValueIndex(values, undefined))
     })
   }
 
-  /** Like moveTo, but takes the indexes of the values. An arg that has fewer values gets its last one */
+  /** Like moveTo, but takes the indexes of the values */
   moveToIndexes(indexes: readonly number[]): boolean {
-    return this.#moveWith(argIndex =>
-      Math.min(indexes[argIndex], this.#argValues[argIndex].length - 1),
-    )
+    return this.#moveWith(argIndex => indexes[argIndex])
+  }
+
+  /**
+   * Like moveToIndexes, but the indexes are those in the lists of the failed variant of setLimit. If a template function
+   * gives another list for the args before, the arg gets the same value there, at its first place. If that list lacks the
+   * value, the arg gets the one with the same index, or the last one of a shorter list
+   */
+  moveToNear(indexes: readonly number[]): boolean {
+    const { failedVariant } = this.#limit
+    return this.#moveWith(argIndex => {
+      const values: readonly unknown[] = this.#argValues[argIndex]
+      const index = indexes[argIndex]
+      const failedValues = failedVariant?.argValues[argIndex] ?? values
+      const valueIndex =
+        failedValues === values
+          ? index
+          : findValueIndex(values, failedValues[index], this.#options.equals)
+      return valueIndex < 0 ? Math.min(index, values.length - 1) : valueIndex
+    })
   }
 
   /** Moves to the variant whose values have the indexes that getIndex gives. Returns false like moveTo */
@@ -125,7 +160,7 @@ export class VariantCursor<Args extends Obj> {
     for (let i = 0; i < argsCount; i++) {
       this.#calcNextArgValues()
       const index = getIndex(i)
-      if (index < 0 || index > this.#getMaxIndex(i)) {
+      if (index < 0 || index > this.#maxIndexes[i]) {
         break
       }
       this.#push(index)
@@ -160,13 +195,13 @@ export class VariantCursor<Args extends Obj> {
   #fill(step: 1 | -1): boolean {
     while (this.#indexes.length < this.#argNames.length) {
       this.#calcNextArgValues()
-      const maxIndex = this.#getMaxIndex(this.#indexes.length)
+      const maxIndex = this.#maxIndexes[this.#indexes.length]
       if (maxIndex < 0) {
         return false
       }
       this.#push(step > 0 ? 0 : maxIndex)
     }
-    return !this.#isExcludedAsFailed()
+    return !this.#limit.isExcludedAsFailed(this.#indexes)
   }
 
   /**
@@ -176,7 +211,7 @@ export class VariantCursor<Args extends Obj> {
   #stepLastArg(step: 1 | -1): boolean {
     while (this.#indexes.length > 0) {
       const index = this.#pop() + step
-      if (index >= 0 && index <= this.#getMaxIndex(this.#indexes.length)) {
+      if (index >= 0 && index <= this.#maxIndexes[this.#indexes.length]) {
         this.#push(index)
         return true
       }
@@ -188,10 +223,10 @@ export class VariantCursor<Args extends Obj> {
   #fillRandomly(): boolean {
     const argIndex = this.#indexes.length
     if (argIndex === this.#argNames.length) {
-      return !this.#isExcludedAsFailed()
+      return !this.#limit.isExcludedAsFailed(this.#indexes)
     }
     this.#calcNextArgValues()
-    const valuesCount = this.#getMaxIndex(argIndex) + 1
+    const valuesCount = this.#maxIndexes[argIndex] + 1
     // Its first `count` items are the indexes that are not tried yet. The list is made only after a value has led to no
     // variant, because most often the first one leads to a variant
     let untried: number[] | null = null
@@ -208,12 +243,22 @@ export class VariantCursor<Args extends Obj> {
     return false
   }
 
-  /** Gets the values of the first arg without a value from its template */
+  /**
+   * Gets the values of the first arg without a value from its template, and finds the last of them that the limit allows.
+   * This index holds until the limit or the values of the args before change, so the moves read it at each of their
+   * steps. Finding it anew there can take a comparison of the whole list with that of the failed variant
+   */
   #calcNextArgValues(): void {
     const argIndex = this.#indexes.length
     const template = this.#options.templates[this.#argNames[argIndex]]
-    this.#argValues[argIndex] =
+    const values: readonly ArgValue<Args>[] =
       typeof template === 'function' ? template(this.args) : template
+    this.#argValues[argIndex] = values
+    this.#maxIndexes[argIndex] = this.#limit.calcMaxIndex(
+      argIndex,
+      values,
+      this.#indexes,
+    )
   }
 
   /** Gives the first arg without a value the one with this index */
@@ -239,61 +284,5 @@ export class VariantCursor<Args extends Obj> {
       this.#pop()
     }
     this.#excludedArgIndex = -1
-  }
-
-  /** The index of the last value of the arg that the limit allows after the values of the args before it, or -1 for none */
-  #getMaxIndex(argIndex: number): number {
-    const lastIndex = this.#argValues[argIndex].length - 1
-    const limitIndexes = this.#limitIndexes
-    if (limitIndexes == null || limitIndexes[argIndex] >= lastIndex) {
-      return lastIndex
-    }
-    // After the same values as in the failed variant, a later value here would give a later variant. Values before it that
-    // differ are always earlier ones, so after them the order of the variants excludes nothing
-    const isLimited =
-      this.#isSameAsFailed(limitIndexes, argIndex) ||
-      this.#isArgLimited(argIndex, limitIndexes[argIndex])
-    return isLimited ? limitIndexes[argIndex] : lastIndex
-  }
-
-  /** Whether limitArgOnError excludes the values of the arg after maxValueIndex, its index in the failed variant */
-  #isArgLimited(argIndex: number, maxValueIndex: number): boolean {
-    const { limitArgOnError } = this.#options
-    return typeof limitArgOnError === 'function'
-      ? limitArgOnError({
-          name: this.#argNames[argIndex],
-          values: this.#argValues[argIndex],
-          maxValueIndex,
-        })
-      : !!limitArgOnError
-  }
-
-  /** Whether the first args have the same values as in the failed variant */
-  #isSameAsFailed(limitIndexes: readonly number[], argsCount: number): boolean {
-    for (let i = 0; i < argsCount; i++) {
-      if (this.#indexes[i] !== limitIndexes[i]) {
-        return false
-      }
-    }
-    return true
-  }
-
-  /** Whether this is the failed variant itself, and only includeErrorVariant would allow it */
-  #isExcludedAsFailed(): boolean {
-    return (
-      this.#limitIndexes != null &&
-      !this.#options.includeErrorVariant &&
-      this.#isSameAsFailed(this.#limitIndexes, this.#indexes.length)
-    )
-  }
-
-  /** The index of the first arg whose value the limit excludes after the values of the args before it, or -1 */
-  #findExcludedArg(): number {
-    for (let i = 0, len = this.#indexes.length; i < len; i++) {
-      if (this.#indexes[i] > this.#getMaxIndex(i)) {
-        return i
-      }
-    }
-    return -1
   }
 }

@@ -1,3 +1,5 @@
+import { RunningTests } from './RunningTests'
+
 /**
  * The values that several parts of a run share and change while the tests run. The replay in the comments is the tests of
  * the saved variants, with which a run begins
@@ -20,6 +22,7 @@ export type RunState = {
    * user debugs their variants
    */
   failedTests: Set<number>
+  runningTests: RunningTests
 }
 
 export function createRunState(): RunState {
@@ -31,5 +34,6 @@ export function createRunState(): RunState {
     maxTestDuration: 0,
     firstFailedTestIndex: null,
     failedTests: new Set(),
+    runningTests: new RunningTests(),
   }
 }

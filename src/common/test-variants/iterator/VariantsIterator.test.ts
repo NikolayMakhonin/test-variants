@@ -8,6 +8,7 @@ import {
 } from '@flemist/simple-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModeConfig, ModeType, SequentialModeConfig } from '../types'
+import type { TestVariantsTemplates } from './types'
 import {
   VariantsIterator,
   type VariantsIteratorOptions,
@@ -54,6 +55,15 @@ function getTurns(
     turns.push(turn)
   } while (iterator.nextMode() && turns.length < TESTS_MAX)
   return turns.join(' ')
+}
+
+/** Gives the items in each order that they can have */
+function getOrders<Item>(items: readonly Item[]): Item[][] {
+  return items.length === 0
+    ? [[]]
+    : items.flatMap((item, i) =>
+        getOrders(items.filter((_, j) => j !== i)).map(rest => [item, ...rest]),
+      )
 }
 
 describe('VariantsIterator', () => {
@@ -245,7 +255,8 @@ describe('VariantsIterator', () => {
           args.a === failedVariant &&
           (!failedMode || iterator.mode.mode === failedMode)
         ) {
-          iterator.addError({ args, error: 'error', tests: 0 })
+          const indexes = [...iterator.indexes]
+          iterator.addError({ args, error: 'error', tests: 0 }, indexes)
         }
       })
       expect(turns).toBe(expected)
@@ -311,21 +322,116 @@ describe('VariantsIterator', () => {
     function test(a: number, isBest: boolean): void {
       const { bestError } = iterator
       const error = { args: { a, seed: 1 }, error: `error ${a}`, tests: a }
-      expect(iterator.addError(error)).toBe(isBest)
+      expect(iterator.addError(error, [a - 1])).toBe(isBest)
       expect(iterator.bestError).toBe(isBest ? error : bestError)
     }
 
-    // The templates do not give this value. Its error limits nothing, and each other one that they give is better
-    test(9, true)
-    test(8, false)
-    expect(iterator.findByArgs({ a: 3 })?.indexes).toEqual([2])
+    test(3, true)
+    // The same variant again, and later a variant after the best one. Their tests can have begun before the best error
+    test(3, false)
     test(2, true)
     test(3, false)
     test(2, false)
-    test(9, false)
     test(1, true)
     expect(iterator.next()).toBeNull()
     expect(iterator.nextMode()).toBe(false)
+  })
+
+  it('addError with limitArgOnError: the best error is that of the variant that comes first, in whatever order the errors come', () => {
+    type TwoArgs = { a: number; b: number }
+
+    // Adds the errors of these variants, such as 1-2 for a=1 b=2, in each order. `expectedNext` are the variants that come
+    // after the last error
+    function test(
+      templateB: TestVariantsTemplates<TwoArgs>['b'],
+      errors: readonly string[],
+      expectedBest: string,
+      expectedNext: string,
+    ): void {
+      for (const order of getOrders(errors)) {
+        const iterator = new VariantsIterator<TwoArgs>({
+          templates: { a: [1, 2, 3], b: templateB },
+          limitArgOnError: true,
+          clockInternal: clockReal,
+        })
+        // Before the first error, because findByArgs finds only the variants before it
+        const variants = order.map(o => {
+          const [a, b] = o.split('-').map(Number)
+          return iterator.findByArgs({ a, b })!
+        })
+        for (const { args, indexes } of variants) {
+          iterator.addError({ args, error: 'error', tests: 0 }, indexes)
+        }
+        const { a, b } = iterator.bestError!.args
+        expect(`${a}-${b}`, order.join(' ')).toBe(expectedBest)
+
+        const next: string[] = []
+        let args = iterator.next()
+        while (args) {
+          next.push(`${args.a}-${args.b}`)
+          args = iterator.next()
+        }
+        expect(next.join(' '), order.join(' ')).toBe(expectedNext)
+      }
+    }
+
+    // The error of 3-1 excludes 2-3, because its b is greater
+    test([1, 2, 3], ['3-1', '2-3'], '2-3', '1-1 1-2 1-3 2-1 2-2')
+    // The error of 3-1 excludes 1-2, but not 2-5, whose b has another list, and 2-5 does not exclude 1-2
+    test(
+      ({ a }) => (a === 2 ? [5] : [1, 2]),
+      ['3-1', '1-2', '2-5'],
+      '1-2',
+      '1-1',
+    )
+  })
+
+  it('addError: a first error is not lost when a template function no longer gives the values of its test', () => {
+    let values = [1, 2]
+    const iterator = new VariantsIterator<Args>({
+      templates: { a: () => values },
+      clockInternal: clockReal,
+    })
+    const args = iterator.next()!
+    const indexes = [...iterator.indexes]
+    values = []
+
+    const error = { args, error: 'error', tests: 0 }
+    expect(iterator.addError(error, indexes)).toBe(true)
+    expect(iterator.bestError).toBe(error)
+    // A second error of this kind does not take its place
+    expect(iterator.addError({ ...error }, indexes)).toBe(false)
+    expect(iterator.bestError).toBe(error)
+  })
+
+  it('addError: an error limits nothing when a template function gives fewer values than for its test', () => {
+    type Item = { id: number }
+    let items: Item[] = [{ id: 1 }, { id: 2 }]
+    const iterator = new VariantsIterator<{ a: number; b: Item }>({
+      // A new array at each call, because the limit does not compare a list with itself
+      templates: { a: [1, 2], b: () => [...items] },
+      cycles: 2,
+      limitArgOnError: true,
+      // Throws for undefined, so it should get only values of the lists
+      equals: (x: Item, y: Item) => x.id === y.id,
+      clockInternal: clockReal,
+    })
+    iterator.next()
+    iterator.next()
+    iterator.next()
+    const args = iterator.next()!
+    expect(args).toEqual({ a: 2, b: { id: 2 } })
+    const indexes = [...iterator.indexes]
+    items = [{ id: 1 }]
+
+    const error = { args, error: 'error', tests: 3 }
+    expect(iterator.addError(error, indexes)).toBe(true)
+    expect(iterator.bestError).toBe(error)
+    // The second cycle has all variants that the function gives now
+    expect(iterator.next()).toBeNull()
+    expect(iterator.nextMode()).toBe(true)
+    expect(iterator.next()).toEqual({ a: 1, b: { id: 1 } })
+    expect(iterator.next()).toEqual({ a: 2, b: { id: 1 } })
   })
 
   it('nearBestError: one mode random can have it, and another one in the same run can lack it', () => {
@@ -340,7 +446,8 @@ describe('VariantsIterator', () => {
     })
     const turns = getTurns(iterator, args => {
       if (args.a === 5) {
-        iterator.addError({ args, error: 'error', tests: 0 })
+        const indexes = [...iterator.indexes]
+        iterator.addError({ args, error: 'error', tests: 0 }, indexes)
       }
     })
     // Near a=5 are a=1, a=3, and a=4
@@ -365,8 +472,10 @@ describe('VariantsIterator', () => {
         clockInternal: clockReal,
       })
       let tests = 0
-      // A variant fails if none of its values is below that of `best`, so the last variant always fails
+      // A variant fails if none of its values is below that of `best`, so the last variant always fails. In these
+      // templates, each value is its own index
       let args = { a: 7, b: 7, c: 7, d: 7 }
+      let indexes: readonly number[] = [7, 7, 7, 7]
       while (!deepEqualJsonLike(args, best)) {
         if (
           args.a >= best.a &&
@@ -374,9 +483,10 @@ describe('VariantsIterator', () => {
           args.c >= best.c &&
           args.d >= best.d
         ) {
-          iterator.addError({ args, error: 'error', tests })
+          iterator.addError({ args, error: 'error', tests }, indexes)
         }
         args = iterator.next()!
+        indexes = [...iterator.indexes]
         tests++
       }
       return tests
@@ -437,6 +547,7 @@ describe('VariantsIterator', () => {
       clockInternal: clockReal,
     })
     expect(iterator.next()).toEqual({ a: 1, b: 0 })
+    expect(iterator.indexes).toEqual([0, 0])
     expect(iterator.next()).toBeNull()
     expect(iterator.nextMode()).toBe(true)
     expect(() => iterator.next()).toThrow('template')
@@ -477,9 +588,16 @@ describe('VariantsIterator', () => {
       indexes: [1, 1],
     })
     expect(variant?.args.a).toBe(values[1])
+  })
 
-    const argsWithUnknown = { a: values[0], b: 3, unknown: 0 }
-    expect(iterator.findByArgs(argsWithUnknown)).toBeNull()
+  it('getArgNamesWithoutTemplate', () => {
+    const iterator = createIterator(1, {})
+    expect(iterator.getArgNamesWithoutTemplate({ a: 5, seed: 1 })).toEqual([])
+    const argsWithUnknown = { a: 1, b: 2, c: 3 }
+    expect(iterator.getArgNamesWithoutTemplate(argsWithUnknown)).toEqual([
+      'b',
+      'c',
+    ])
   })
 
   it('extendTemplates and findByArgs: the templates of the user and the places of the modes stay as they are', () => {
