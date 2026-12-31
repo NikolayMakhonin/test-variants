@@ -28,8 +28,21 @@ export type SavedVariantIndexed = SavedVariant<TestArgs> & {
   /** The index of the variant among those of the run. It is -1 if the templates do not give it, and then the run skips it */
   variantIndex: number
 }
-/** What happens to a test, in this order. A run can lack onStart and onEnd, and onError comes only after an error */
-export type TestStep = 'onStart' | 'test' | 'onEnd' | 'onError'
+/**
+ * What happens to a test, in this order. A run can lack onStart and onEnd. The save of the variant and onError come only
+ * after an error. If a callback fails a test that has not failed itself, only the save comes after it. The step `repeat` holds
+ * all repeats of a failed test while a user stays in the debugger. Each of them is a test with an index and steps of its own
+ */
+export type TestStep =
+  'onStart' | 'test' | 'save' | 'onEnd' | 'onError' | 'repeat'
+
+/** A test that the run counts as a running one */
+export type RunningTest = {
+  /** The index of the test */
+  tests: number
+  /** If it is false, the run may have given the test up at this very moment, which nothing shows */
+  isCertain: boolean
+}
 export type StressTestArgs = {
   argType: 'static' | 'dynamic' | null
   argValueType: 'primitive' | 'object' | null
@@ -53,8 +66,10 @@ export type StressTestArgs = {
   asyncCallbacks: boolean | null
   /** Whether these callbacks take time. With null, those of some runs do */
   lastingCallbacks: boolean | null
-  /** Whether callbacks of a run throw. With null, those of some runs do */
+  /** Whether callbacks of a run or the saves of its failed variants throw. With null, those of some runs do */
   withCallbackErrors: boolean | null
+  /** Whether a user stays in the debugger after each error of a test */
+  withDebugger: boolean | null
   findBestError: boolean | null
   limitArgOnError: false | true | 'func' | null
   includeErrorVariant: boolean | null
@@ -76,7 +91,7 @@ export type StressTestArgs = {
   withTimeout: boolean | null
   /** Whether a run is aborted from outside */
   withAbort: boolean | null
-  /** Whether an async test ends at once when its signal aborts. With a timeout, every test does */
+  /** Whether an async test ends at once when its signal aborts. The others go on to their end */
   abortableTests: boolean | null
   withLog: boolean | null
   seed: number

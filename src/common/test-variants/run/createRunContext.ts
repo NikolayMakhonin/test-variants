@@ -30,7 +30,7 @@ export type RunContext<Args extends Obj> = {
   abortController: IAbortControllerFast
   /** Has as many slots as tests can run at the same time. Each running test of a parallel run holds one of them */
   pool: IPool
-  state: RunState
+  state: RunState<Args>
   yieldToEventLoop: YieldToEventLoop
   runLogger: RunLogger
   /** Keeps the variants of errors for the next runs. It is null if the run saves none */
@@ -51,7 +51,7 @@ export function createRunContext<Args extends Obj, SavedArgs>(
   const options = resolveRunOptions(runOptions)
   const { clock, clockInternal, parallel } = options
   const { log, saveErrorVariants } = runOptions
-  const state = createRunState()
+  const state = createRunState<Args>()
   const abortController = new AbortControllerFast()
   const variantsIterator = new VariantsIterator<Args>({
     ...options,

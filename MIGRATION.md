@@ -25,9 +25,19 @@ If a test fails, the run now rejects with a `TestVariantsError`. Its message beg
 - If your code reads a property that your own error has, such as `error.code`, read it from `error.cause`.
 - If your code compares the whole message, compare the message of `error.cause`. A check that looks for a part of the message, such as `rejects.toThrow('not found')`, works as before.
 
-An error that `onStart`, `onEnd`, or `onError` throws comes in the same way, as the `cause` of a `TestVariantsError`. Every other error comes as it is: the reason of an abort, and an error of `onModeChange`, of `getSeed`, or of a function that returns the values of a parameter.
+An error that `onStart` throws, or that `onEnd` throws after a test that has passed, comes in the same way, as the `cause` of a `TestVariantsError`. Every other error comes as it is: the reason of an abort, and an error of `onModeChange`, of `getSeed`, or of a function that returns the values of a parameter.
+
+If a test fails, and then `onEnd` or `onError` throws an error too, the run now rejects with the error of the test. Version 5 rejected with the error of the function. So if your `onError` throws an error of its own to replace that of the test, the run no longer rejects with it. It is now in the list `laterErrors` of the `TestVariantsError`, and its message stands at the end of the message of this error.
 
 With `dontThrowIfError`, `bestError` is now this `TestVariantsError` too. In version 5 it was an object with the fields `error`, `args`, and `tests`. So a comparison of `bestError` with such an object now fails. Compare `bestError.cause`, `bestError.args`, and `bestError.tests` instead.
+
+### Empty lists of values, `limitTime`
+
+This entry concerns runs that may test nothing.
+
+If the values that you list give no variant, for example because you compute a list and it comes out empty, the run now rejects. Version 5 passed without a test. If an empty list is right in your case, leave out the run for it, for example `if (items.length > 0) await testItem({ item: items })`.
+
+A run with `saveErrorVariants` and `limitTime` now also rejects if the tests of the saved variants take longer than `limitTime`, because then no time is left for the other variants. Version 5 passed without testing any of them. So raise `limitTime`. If the run should test only the saved variants, set `limitTests: 0`.
 
 ### `parallel`
 
@@ -97,6 +107,8 @@ One option, `yieldInterval`, takes the place of these three. It does what `GC_In
 ### `timeout`, `TimeoutError`
 
 An async test that takes longer than its `timeout` now always fails with a `TimeoutError`. Version 5 checked the time only once in 100 ms, so a test that ended before the next check passed. For example, a test of 90 ms passed with `timeout: 20`. If your tests need more time, raise `timeout`.
+
+After the timeout, the run now waits until the test has ended, but at most for the same time once more. Version 5 did not wait. So if your test goes on after its signal has aborted, the run rejects later, for example 8 seconds after the start of the test with `timeout: 4000`. If your test framework stops the test before that, as vitest does after 5 seconds in Node.js by default, its report does not tell which variant has failed. Then set the timeout of the framework to more than twice the `timeout`, or let your test end when its signal aborts.
 
 If your test throws an error of its own because the timeout has aborted its signal, the test now always fails with the `TimeoutError`, and your error is lost. In version 5 the test could fail with your error. If your error tells you something, for example at which step the test hangs, write it to the console before you throw it.
 

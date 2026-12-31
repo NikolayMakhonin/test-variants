@@ -1,6 +1,5 @@
 import { AbortError } from '@flemist/abort-controller-fast'
 import { isPromiseLike, type Obj, waitMicrotasks } from '@flemist/simple-utils'
-import { TestVariantsError } from '../TestVariantsError'
 import type { TestVariantsResult } from '../types'
 import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
@@ -22,8 +21,14 @@ const ABORT_REASON_ENDED = /* @__PURE__ */ new AbortError(
 export async function runTestVariants<Args extends Obj>(
   runContext: RunContext<Args>,
 ): Promise<TestVariantsResult<Args>> {
-  const { options, variantsIterator, abortController, runLogger, store } =
-    runContext
+  const {
+    options,
+    variantsIterator,
+    abortController,
+    state,
+    runLogger,
+    store,
+  } = runContext
   const { signal } = abortController
 
   // The loop reads aborted twice per variant. With a signal of combineAbortSignals, which looks through its sources at
@@ -49,6 +54,7 @@ export async function runTestVariants<Args extends Obj>(
 
     await runModes(runContext)
     signal.throwIfAborted()
+    variantsIterator.throwIfNoTests()
   } catch (error) {
     abortWithErrorLog(abortController, error, runLogger)
     throw error
@@ -58,15 +64,18 @@ export async function runTestVariants<Args extends Obj>(
   }
 
   // The abort stops everything that the tests have left running
-  const { bestError } = variantsIterator
-  if (bestError) {
-    abortWithErrorLog(abortController, ABORT_REASON_ENDED, runLogger)
+  const { bestFailedTest } = state
+  if (bestFailedTest) {
+    abortWithErrorLog(abortController, ABORT_REASON_ENDED, bestFailedTest)
+    bestFailedTest.log(() => {
+      runLogger.logEnd()
+    })
   } else {
-    // If a subscriber throws, no other error tells that the run has failed, so its error comes out here
+    // If a subscriber or the log throws, no other error tells that the run has failed, so its error comes out here
     abortController.abort(ABORT_REASON_ENDED)
+    runLogger.logEnd()
   }
 
-  runLogger.logEnd()
   // This wait ends in a later macrotask, so timers and other events can run before it ends. Without it,
   // short runs of sync tests in a row would block them until the last run ends. It comes after the abort, so that what the
   // tests have left running can end before the run does
@@ -79,15 +88,13 @@ export async function runTestVariants<Args extends Obj>(
  * Gives the result of a run that has come to its end. If a test has failed, the best error is thrown instead, as a
  * TestVariantsError. With the option dontThrowIfError, the result holds this error
  */
-function getRunResult<Args extends Obj>(
-  runContext: RunContext<Args>,
-): TestVariantsResult<Args> {
-  const { options, variantsIterator, state, runLogger } = runContext
-  const { bestError } = variantsIterator
-  const variantError =
-    bestError && new TestVariantsError(bestError, runLogger.format)
-  if (variantError && !options.findBestError?.dontThrowIfError) {
-    throw variantError
+function getRunResult<Args extends Obj>({
+  options,
+  state,
+}: RunContext<Args>): TestVariantsResult<Args> {
+  const bestError = state.bestFailedTest?.createError() ?? null
+  if (bestError && !options.findBestError?.dontThrowIfError) {
+    throw bestError
   }
-  return { iterations: state.iterations, bestError: variantError }
+  return { iterations: state.iterations, bestError }
 }

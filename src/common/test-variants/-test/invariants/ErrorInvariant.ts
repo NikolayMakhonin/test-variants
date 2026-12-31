@@ -7,18 +7,25 @@ import { TestVariantsError } from '../../TestVariantsError'
 import type { TestErrorEvent, TestVariantsResult } from '../../types'
 import type { TestCase } from '../generators/generateTestCase'
 import { getParallelLimit } from '../helpers/getParallelLimit'
+import { isSameTimeout } from '../helpers/isSameTimeout'
+import { isShallowEqual } from '../helpers/isShallowEqual'
 import type { RunModel } from '../RunModel'
 import type { RunOptions, TestArgs } from '../types'
 
 type VariantError = {
-  /** The error of a failed test, or in place of it the error that a callback of the test throws */
+  /** The error of a failed test, or that of a callback around a test that has not failed itself */
   event: TestErrorEvent<TestArgs>
   /** The index of the variant */
   variantIndex: number
-  /** When the test has failed, or if it has passed, when its callback has thrown */
+  /** When the test or the callback has failed */
   timeFailed: number
-  /** When the last callback of the test has ended */
-  timeEnd: number
+  /** The errors of the save and of the callbacks that came after this error, in their order */
+  laterErrors: unknown[]
+  /**
+   * Whether the run reports the error. It does not if an abort of the run has come right after the test has thrown, in the
+   * same moment
+   */
+  isReported: boolean
 }
 
 type ModeChangeError = {
@@ -27,13 +34,16 @@ type ModeChangeError = {
 }
 
 type ErrorsToThrow = {
-  /** The failed tests. The run throws a TestVariantsError of one of them */
-  events: TestErrorEvent<TestArgs>[]
+  /** The run throws a TestVariantsError of one of these errors */
+  variantErrors: VariantError[]
   /** The errors that the run throws as they are: that of onModeChange, and the reason of an abort */
   others: unknown[]
 }
 
-/** Checks that a run with errors throws a TestVariantsError of the best of them, or returns it with dontThrowIfError */
+/**
+ * Checks that a run with errors throws a TestVariantsError of the best of them, or returns it with dontThrowIfError, with the
+ * errors that came after it. Also checks that a run rejects if its modes have made no test
+ */
 export class ErrorInvariant {
   /** What the error of the run should name, because no template gives these args. Mostly, the list is empty */
   readonly #argsWithoutTemplate: TestCase['argsWithoutTemplate']
@@ -41,10 +51,8 @@ export class ErrorInvariant {
   readonly #runModel: RunModel
   readonly #clock: ClockMock
   readonly #isParallel: boolean
-  /** The errors of all failed tests, in the order in which the run gets them */
-  readonly #variantErrors: VariantError[] = []
-  /** When each failed test has failed, by the index of the test */
-  readonly #failureTimes = new Map<number, number>()
+  /** The errors of all variants, by the index of the test, in the order in which they came */
+  readonly #variantErrors = new Map<number, VariantError>()
   /** The error of onModeChange that has ended the run, or null */
   #modeChangeError: ModeChangeError | null = null
 
@@ -57,22 +65,25 @@ export class ErrorInvariant {
     this.#isParallel = getParallelLimit(runOptions.parallel) > 1
   }
 
-  /** Call when a test or a callback around it fails, before it throws. `tests` is the index of the test */
-  onVariantError(tests: number): void {
-    // An error of a callback that comes after that of the test does not change when the test has failed
-    if (!this.#failureTimes.has(tests)) {
-      this.#failureTimes.set(tests, this.#clock.time.value())
-    }
-  }
-
-  /** Call after the last callback of a failed test, with the error that the run should take for its variant */
-  onError(event: TestErrorEvent<TestArgs>, variantIndex: number): void {
-    this.#variantErrors.push({
+  /** Call when a variant fails, with the error of its test, or of a callback around a test that has not failed itself */
+  onVariantError(event: TestErrorEvent<TestArgs>, variantIndex: number): void {
+    this.#variantErrors.set(event.tests, {
       event,
       variantIndex,
-      timeFailed: this.#failureTimes.get(event.tests)!,
-      timeEnd: this.#clock.time.value(),
+      timeFailed: this.#clock.time.value(),
+      laterErrors: [],
+      isReported: false,
     })
+  }
+
+  /** Call when it is sure that the run reports the error of the test: when onError begins, or when a callback has failed it */
+  onReported(tests: number): void {
+    this.#variantErrors.get(tests)!.isReported = true
+  }
+
+  /** Call when the save or a callback throws after the error of the test. After an abort of the run, no error counts */
+  onLaterError(tests: number, error: Error): void {
+    this.#variantErrors.get(tests)?.laterErrors.push(error)
   }
 
   /** Call before onModeChange throws an error that ends the run */
@@ -90,19 +101,28 @@ export class ErrorInvariant {
       this.#checkErrorAboutArgs(caughtError)
       return
     }
+    const { noTestsErrors } = this.#runModel
+    if (noTestsErrors.length > 0) {
+      checkNoTestsError(noTestsErrors, caughtError)
+      return
+    }
     const bestErrors = this.#getBestErrors()
     const bestError = result?.bestError
-    const { events, others } = this.#getErrorsToThrow(bestErrors, abortReason)
+    const { variantErrors, others } = this.#getErrorsToThrow(
+      bestErrors,
+      abortReason,
+    )
     const isExpected =
-      events.length > 0 || others.length > 0
-        ? isErrorOfEvents(events, caughtError) || others.includes(caughtError)
+      variantErrors.length > 0 || others.length > 0
+        ? isErrorOfVariants(variantErrors, caughtError) ||
+          others.includes(caughtError)
         : caughtError == null &&
           (bestError
-            ? isErrorOfEvents(bestErrors, bestError)
+            ? isErrorOfVariants(bestErrors, bestError)
             : bestErrors.length === 0)
     if (!isExpected) {
       throw new Error(
-        `[test][ErrorInvariant] the run throws ${formatAny(caughtError)} and returns ${formatAny(bestError)}; expected to throw a TestVariantsError of one of ${formatAny(events)}, or one of ${formatAny(others)}, or to return a TestVariantsError of one of ${formatAny(bestErrors)}`,
+        `[test][ErrorInvariant] the run throws ${formatAny(caughtError)} and returns ${formatAny(bestError)}; expected to throw a TestVariantsError of one of ${formatAny(variantErrors)}, or one of ${formatAny(others)}, or to return a TestVariantsError of one of ${formatAny(bestErrors)}`,
       )
     }
   }
@@ -120,75 +140,89 @@ export class ErrorInvariant {
 
   /** What the run should throw. When both lists are empty, the run should throw nothing */
   #getErrorsToThrow(
-    bestErrors: TestErrorEvent<TestArgs>[],
+    bestErrors: VariantError[],
     abortReason: unknown,
   ): ErrorsToThrow {
     const { findBestError } = this.#runOptions
     const modeChangeError = this.#modeChangeError
     if (modeChangeError) {
       if (findBestError || bestErrors.length === 0) {
-        return { events: [], others: [modeChangeError.error] }
+        return { variantErrors: [], others: [modeChangeError.error] }
       }
       // A test of a parallel run has failed too, and its error ends the run if it comes first. The callbacks of this test can
       // last until after the error of onModeChange. In the same moment, the order is unknown
-      const timeFirst = Math.min(...this.#failureTimes.values())
+      const [{ timeFailed }] = bestErrors
       return {
-        events: bestErrors,
-        others: timeFirst < modeChangeError.time ? [] : [modeChangeError.error],
+        variantErrors: bestErrors,
+        others:
+          timeFailed < modeChangeError.time ? [] : [modeChangeError.error],
       }
     }
-    // The variant has failed before the abort, which has come only during a callback of its test
+    // The variant has failed before the abort, which has come only while the run handled its error
     if (bestErrors.length > 0 && this.#runModel.doesErrorEndRun) {
-      return { events: bestErrors, others: [] }
+      return { variantErrors: bestErrors, others: [] }
     }
     if (abortReason != null) {
-      return { events: [], others: [abortReason] }
+      return { variantErrors: [], others: [abortReason] }
     }
     return {
-      events: findBestError?.dontThrowIfError ? [] : bestErrors,
+      variantErrors: findBestError?.dontThrowIfError ? [] : bestErrors,
       others: [],
     }
   }
 
   /** The errors that the run can end with. A parallel run handles the errors of one moment in an unknown order */
-  #getBestErrors(): TestErrorEvent<TestArgs>[] {
-    const { findBestError } = this.#runOptions
-    const variantErrors = this.#variantErrors
-    const best = findBestError
-      ? variantErrors.filter(o => this.#runModel.isBestError(o.variantIndex))
-      : []
-    let errors: VariantError[]
-    if (best.length > 0) {
-      // Without parallel, each of them is better than the one before it, or it comes from the same variant
-      errors = this.#isParallel ? best : best.slice(-1)
-    } else if (this.#isParallel) {
-      // The test that fails first ends a run without findBestError. With it, the error that the run handles first stays the
-      // best one while none limits the run
-      const timeKey = findBestError ? 'timeEnd' : 'timeFailed'
-      const timeFirst = Math.min(...variantErrors.map(o => o[timeKey]))
-      errors = variantErrors.filter(o => o[timeKey] === timeFirst)
-    } else {
-      errors = variantErrors.slice(0, 1)
+  #getBestErrors(): VariantError[] {
+    const variantErrors = [...this.#variantErrors.values()].filter(
+      o => o.isReported,
+    )
+    if (this.#runOptions.findBestError) {
+      const best = variantErrors.filter(o =>
+        this.#runModel.isBestError(o.variantIndex),
+      )
+      // Without parallel, a variant can fail again only if the run may test the best failed one again. The last error counts
+      return this.#isParallel ? best : best.slice(-1)
     }
-    return errors.map(o => o.event)
+    if (!this.#isParallel) {
+      return variantErrors.slice(0, 1)
+    }
+    // The test that fails first ends the run
+    const timeFirst = Math.min(...variantErrors.map(o => o.timeFailed))
+    return variantErrors.filter(o => o.timeFailed === timeFirst)
+  }
+}
+
+/** Checks that a run whose modes have made no test rejects, and that the message begins with one of these texts */
+function checkNoTestsError(
+  noTestsErrors: readonly string[],
+  caughtError: unknown,
+): void {
+  const message = caughtError instanceof Error ? caughtError.message : ''
+  if (!noTestsErrors.some(o => message.startsWith(o))) {
+    throw new Error(
+      `[test][ErrorInvariant] the run throws ${formatAny(caughtError)}; expected: an error that begins with one of ${formatAny(noTestsErrors)}`,
+    )
   }
 }
 
 /**
- * Whether the value is a TestVariantsError of one of the failed tests: with the error of this test as its cause, and with
- * its args and its index
+ * Whether the value is a TestVariantsError of one of these errors: with the error of the test as its cause, with its args and
+ * its index, and with the errors that came after it
  */
-function isErrorOfEvents(
-  events: readonly TestErrorEvent<TestArgs>[],
+function isErrorOfVariants(
+  variantErrors: readonly VariantError[],
   value: unknown,
 ): boolean {
   return (
     value instanceof TestVariantsError &&
-    events.some(
-      o =>
-        o.error === value.cause &&
-        o.args === value.args &&
-        o.tests === value.tests,
+    variantErrors.some(
+      ({ event, laterErrors }) =>
+        // For a test that ends after its timeout, the library makes another TimeoutError than the checks
+        (event.error === value.cause ||
+          isSameTimeout(event.error, value.cause)) &&
+        event.args === value.args &&
+        event.tests === value.tests &&
+        isShallowEqual(laterErrors, value.laterErrors),
     )
   )
 }

@@ -9,14 +9,14 @@ import type { RunLogger } from '../log/RunLogger'
 export function abortWithErrorLog(
   abortController: IAbortControllerFast,
   reason: unknown,
-  runLogger: Pick<RunLogger, 'logError'>,
+  errorLogger: Pick<RunLogger, 'logError'>,
 ): void {
   try {
     abortController.abort(reason)
   } catch (error) {
-    runLogger.logError(
-      'error in a subscriber of abortSignal, reason of the abort',
-      reason,
+    errorLogger.logError(
+      'error in a subscriber of abortSignal',
+      { reason },
       error,
     )
   }

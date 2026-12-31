@@ -6,6 +6,18 @@ import type {
   TestVariantsLogFormat,
 } from './types'
 
+/** An error that came after that of a failed test */
+export type LaterError = {
+  /** Where it came from, such as `error in onEnd` */
+  text: string
+  error: unknown
+}
+
+type VariantErrorInfo<Args extends Obj> = TestErrorEvent<Args> & {
+  /** In the order in which they came */
+  laterErrors?: null | readonly LaterError[]
+}
+
 /**
  * The error with which a run rejects when a test has failed. With dontThrowIfError, the run gives it as `bestError`
  * instead. Its message is that of the error of the test, and then the args and the index of this test, as the log shows
@@ -18,30 +30,48 @@ export class TestVariantsError<Args extends Obj = Obj> extends Error {
   readonly args: ArgsWithSeed<Args>
   /** How many tests had started before the failed one. The tests of saved variants count here */
   readonly tests: number
+  /**
+   * The errors that came after that of the test, while the run handled it: of the save of its variant, of onEnd, of onError,
+   * of a message in the log, of a subscriber of its signal, or of the search for a better error. The message tells of each
+   * of them in a line at its end. Mostly there are none
+   */
+  readonly laterErrors: readonly unknown[]
 
   /** `format` gives the text of the args, and that of a thrown value that is no Error */
-  constructor(
-    { error, args, tests }: TestErrorEvent<Args>,
-    format: TestVariantsLogFormat,
-  ) {
-    const text = error instanceof Error ? error.message : format(error)
-    super(`${text}\n${LOG_PREFIX} ${formatErrorVariant(args, tests, format)}`, {
-      cause: error,
-    })
-    this.args = args
-    this.tests = tests
+  constructor(info: VariantErrorInfo<Args>, format: TestVariantsLogFormat) {
+    super(formatMessage(info, format), { cause: info.error })
+    this.args = info.args
+    this.tests = info.tests
+    this.laterErrors = (info.laterErrors ?? []).map(o => o.error)
     // A report shows by the stack of an error where it comes from. The own frames lead into the code of the library that has
     // created this error, so it takes those of the error of the test, if this one has them
-    const { stack } = this
+    const { cause, stack } = this
     if (stack) {
       this.stack = getStackWithFramesOf(
-        error instanceof Error ? error.stack : null,
+        cause instanceof Error ? cause.stack : null,
         stack,
         this.name,
         this.message,
       )
     }
   }
+}
+
+function formatMessage<Args extends Obj>(
+  { error, args, tests, laterErrors }: VariantErrorInfo<Args>,
+  format: TestVariantsLogFormat,
+): string {
+  // A test or a callback can throw any value
+  function formatThrown(value: unknown): string {
+    return value instanceof Error ? value.message : format(value)
+  }
+
+  const variantText = formatErrorVariant(args, tests, format)
+  let message = `${formatThrown(error)}\n${LOG_PREFIX} ${variantText}`
+  for (const laterError of laterErrors ?? []) {
+    message += `\n${LOG_PREFIX} ${laterError.text}: ${formatThrown(laterError.error)}`
+  }
+  return message
 }
 
 /**

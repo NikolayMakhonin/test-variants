@@ -40,7 +40,7 @@ it('removeAt', async () => {
 })
 ```
 
-This makes 16 tests, one for each index of each array. Such a combination of values, for example `length` 3 with `index` 0, is called a variant. For `length` 0, the list of `index` is empty, so there is no variant with this length.
+This makes 16 tests, one for each index of each array. Such a combination of values, for example `length` 3 with `index` 0, is called a variant. For `length` 0, the list of `index` is empty, so there is no variant with this length. If your lists give no variant at all, the run rejects, because otherwise the test would pass without checking anything.
 
 The test can be sync or async. The first error ends the run, and the promise rejects with a `TestVariantsError`. Its message is that of your error, followed by the variant that has failed and by the number of tests before it, so the report of your test framework tells them too. Your error is the `cause` of this error, and its `args` and `tests` hold the variant and that number. The log shows them as well. For example, it shows this if `removeAt` calls `splice(index)` instead of `splice(index, 1)`:
 
@@ -188,11 +188,11 @@ it('loadUser', async () => {
 })
 ```
 
-The signal aborts after the timeout of the test, and also when another test fails, because the first error ends the run.
+The signal aborts after the timeout of the test, and also when another test fails, because the first error ends the run. The run waits until such a test has ended, so let it end soon after the abort. After a timeout, the run waits at most for the same time once more, and then goes on without the test.
 
 ## Debugging
 
-If a debugger is attached, it stops after an error at a `debugger` statement of the library. Then set a breakpoint in your test, and go on. The run repeats the failed variant without its `timeout`, so that you can step through its test at any pace. It does this up to 5 times. If your run has `parallel`, turn it off while you debug, because the time that you stay at a breakpoint counts for the `timeout` of the other running tests. If the debugger does not stop, check whether your IDE skips the code of libraries.
+If a debugger is attached, it stops after an error at a `debugger` statement of the library. Then set a breakpoint in your test, and go on. The run repeats the failed variant without its `timeout`, so that you can step through its test at any pace. It does this up to 5 times. With `saveErrorVariants`, the variant is saved before the debugger stops, so you can end the program at any time. If your run has `parallel`, turn it off while you debug, because the time that you stay at a breakpoint counts for the `timeout` of the other running tests. If the debugger does not stop, check whether your IDE skips the code of libraries.
 
 ## The log
 

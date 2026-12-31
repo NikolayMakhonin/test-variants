@@ -7,9 +7,9 @@ import {
 import type { ArgsWithSeed, TestIterations } from '../types'
 import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
-import type { RunState } from './createRunState'
+import { FailedTest } from './FailedTest'
+import { handleFailedTest } from './handleFailedTest'
 import { handleModeChange } from './handleModeChange'
-import { handleTestError } from './handleTestError'
 
 /**
  * Lets the modes take turns until the run is over. Runs their tests one after another, or several at the same time, and
@@ -78,9 +78,10 @@ async function runSteps<Args extends Obj>(
 }
 
 /**
- * How many slots of the pool have to be free before the next test starts. While the callbacks of a failed test last, or the
- * user debugs its variant, all of them have to be. The error of this test then ends the run, or leaves fewer variants, so a
- * test that starts before can be useless. With sequentialOnError, all have to be free also after the first error
+ * How many slots of the pool have to be free before the next test starts. As long as the run has work to do for a failed
+ * test, such as the save of its variant or a callback, all of them have to be. The error of this test then ends the run, or
+ * leaves fewer variants, so a test that starts before can be useless. With sequentialOnError, all have to be free also
+ * after the first error
  */
 function getNeededSlots<Args extends Obj>({
   options,
@@ -143,44 +144,39 @@ function testVariant<Args extends Obj>(
   const { tests } = state
   state.tests++
 
-  try {
-    const promiseOrResult = callTest(args, tests)
-    if (isPromiseLike(promiseOrResult)) {
-      // If the test fails, the search for the best error needs the indexes of its variant. The iterator has them until it
-      // gives the next variant, which only a parallel run takes before the end of this test. Every other run needs no copy
-      // for a test that passes
-      const indexes =
-        options.parallel > 1 ? [...variantsIterator.indexes] : null
-      const runningTest = state.runningTests.add(tests, args)
-      return promiseOrResult.then(
-        result => {
-          state.runningTests.delete(runningTest)
-          countIterations(state, result)
-        },
-        (error: unknown) => {
-          state.runningTests.delete(runningTest)
-          return handleTestError(
-            runContext,
-            args,
-            indexes ?? [...variantsIterator.indexes],
-            error,
-            tests,
-          )
-        },
-      )
-    }
-    countIterations(state, promiseOrResult)
-    return undefined
-  } catch (error) {
-    const indexes = [...variantsIterator.indexes]
-    return handleTestError(runContext, args, indexes, error, tests)
+  const promiseOrResult = callTest(args, tests)
+  if (!isPromiseLike(promiseOrResult)) {
+    return endTest(runContext, promiseOrResult)
   }
+  // If the test fails, the search for the best error needs the indexes of its variant. The iterator has them until it gives
+  // the next variant, which only a parallel run takes before the end of this test. Every other run needs no copy for a test
+  // that passes
+  const indexes = options.parallel > 1 ? [...variantsIterator.indexes] : null
+  const runningTest = state.runningTests.add(tests, args)
+  return promiseOrResult.then(result => {
+    state.runningTests.delete(runningTest)
+    return endTest(runContext, result, indexes)
+  })
 }
 
-function countIterations(state: RunState, result: TestIterations | null): void {
-  // There is no result when the abort of the run interrupted the test
-  if (result) {
-    state.iterationsAsync += result.iterationsAsync
-    state.iterations += result.iterationsSync + result.iterationsAsync
+/**
+ * Counts the iterations of a test that has passed, or handles its failure. Without the indexes of its variant, takes those
+ * that the iterator has
+ */
+function endTest<Args extends Obj>(
+  runContext: RunContext<Args>,
+  result: TestIterations | FailedTest<Args>,
+  indexes?: null | readonly number[],
+): PromiseOrValue<void> {
+  const { variantsIterator, state } = runContext
+  if (result instanceof FailedTest) {
+    return handleFailedTest(
+      runContext,
+      result,
+      indexes ?? [...variantsIterator.indexes],
+    )
   }
+  state.iterationsAsync += result.iterationsAsync
+  state.iterations += result.iterationsSync + result.iterationsAsync
+  return undefined
 }

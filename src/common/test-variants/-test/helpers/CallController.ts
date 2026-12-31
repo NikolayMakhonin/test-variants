@@ -3,12 +3,7 @@ import {
   type IAbortControllerFast,
   type IAbortSignalFast,
 } from '@flemist/abort-controller-fast'
-import {
-  ClockMock,
-  delay,
-  EMPTY_FUNC,
-  type PromiseOrValue,
-} from '@flemist/simple-utils'
+import { ClockMock, delay, type PromiseOrValue } from '@flemist/simple-utils'
 import type { TestIterations } from '../../types'
 import type { TestCase } from '../generators/generateTestCase'
 import { getParallelLimit } from './getParallelLimit'
@@ -32,8 +27,11 @@ type CallControllerCallOptions = {
   start: (isAsync: boolean) => void
   /** Called when the test ends by itself. The test returns what this function returns, and fails when it throws */
   end: (result: TestIterations) => TestIterations
-  /** Called when the abort of the signal ends the test. The test then fails with the reason of the abort */
-  interrupt: (reason: unknown) => void
+  /**
+   * Called when the signal aborts while an async test runs. An abortable test ends at this moment, and fails with the reason
+   * of the abort. The others go on
+   */
+  abort: (reason: unknown) => void
 }
 
 /** Makes the tests of a run. Counts them, and how many of them run at the same time */
@@ -58,7 +56,7 @@ export class CallController {
    * aborts
    */
   call(options: CallControllerCallOptions): PromiseOrValue<TestIterations> {
-    const { abortSignal, start, end, interrupt } = options
+    const { abortSignal, start, end, abort } = options
     const { isAsync, isAbortable, testDurations } = this.#testCase
     // Not the index of the test in the run, because the run never starts a test whose onStart throws
     const startIndex = this.#callCount
@@ -89,14 +87,14 @@ export class CallController {
     }
 
     let isInterrupted = false
-    // After an abort, the library can go on before the promise of the test rejects. So interrupt is called during the abort
-    const unsubscribe = isAbortable
-      ? abortSignal.subscribe(reason => {
-          isInterrupted = true
-          this.#currentConcurrent--
-          interrupt(reason)
-        })
-      : EMPTY_FUNC
+    // After an abort, the library can go on before the promise of the test rejects. So the option abort is called during it
+    const unsubscribe = abortSignal.subscribe(reason => {
+      if (isAbortable) {
+        isInterrupted = true
+        this.#currentConcurrent--
+      }
+      abort(reason)
+    })
     return delay(duration, isAbortable ? abortSignal : null, this.#clock).then(
       () => {
         // The abort can come between the end of the delay and this function

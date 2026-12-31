@@ -7,6 +7,6 @@ describe('callWithTimeout', () => {
       await calcMinifiedSize([
         new URL('./callWithTimeout.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(613)
+    ).toBeLessThanOrEqual(760)
   })
 })

@@ -11,7 +11,8 @@ export class ClockStalled implements IClock {
   readonly date = new ClockDateMock({ clockTime: this.time })
 }
 
-class ClockTimeStalled extends ClockTimeMock {
+/** Like ClockTimeMock, but it can stall */
+export class ClockTimeStalled extends ClockTimeMock {
   /** With true, 100 ms pass after every value(), as in a process that the system or a debugger stops */
   isStalled = false
 

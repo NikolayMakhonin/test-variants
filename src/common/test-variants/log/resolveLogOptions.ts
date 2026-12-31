@@ -60,7 +60,8 @@ function logToConsole(_type: TestVariantsLogType, message: string): void {
   console.log(message)
 }
 
-function formatLogValue(value: unknown): string {
+/** The default of the option `format` */
+export function formatLogValue(value: unknown): string {
   return formatAny(value, {
     pretty: true,
     maxDepth: 20,

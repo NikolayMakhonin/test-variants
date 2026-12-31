@@ -24,7 +24,7 @@ import { type LogOptionsResolved, resolveLogOptions } from './resolveLogOptions'
 
 /** What the messages show about the tests that have run. The run changes these values while it goes on */
 type TestStats = Pick<
-  RunState,
+  RunState<Obj>,
   'tests' | 'maxTestDuration' | 'iterationsAsync' | 'runningTests'
 >
 

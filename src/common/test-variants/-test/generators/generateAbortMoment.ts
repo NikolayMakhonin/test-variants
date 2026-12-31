@@ -9,16 +9,18 @@ const ABORT_TESTS_MAX = 10
 
 /**
  * When the run is aborted from outside: at the start or at the end of the test with the index `tests`, or right before the
- * end of a callback of this test. For onModeChange, it is the call that comes after so many tests
+ * end of the save of its variant or of a callback of this test. For onModeChange, it is the call that comes after so many
+ * tests
  */
 export type AbortMoment = {
   tests: number
-  place: 'start' | 'end' | CallbackName
+  place: 'start' | 'end' | 'save' | CallbackName
 }
 
 const PLACES: readonly AbortMoment['place'][] = [
   'start',
   'end',
+  'save',
   'onStart',
   'onEnd',
   'onError',
@@ -30,13 +32,17 @@ export function generateAbortMoment(
   rnd: Random,
   options: StressTestArgs,
   callbackTypes: CallbackTypes,
+  hasStore: boolean,
 ): AbortMoment | null {
   if (!generateBoolean(rnd, options.withAbort)) {
     return null
   }
-  const places = PLACES.filter(
-    o => o === 'start' || o === 'end' || callbackTypes[o] !== 'none',
-  )
+  const places = PLACES.filter(o => {
+    if (o === 'save') {
+      return hasStore
+    }
+    return o === 'start' || o === 'end' || callbackTypes[o] !== 'none'
+  })
   return {
     tests: randomInt(rnd, 0, ABORT_TESTS_MAX + 1),
     place: randomItem(rnd, places),

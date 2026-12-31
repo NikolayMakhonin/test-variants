@@ -7,6 +7,6 @@ describe('TestVariantsError', () => {
       await calcMinifiedSize([
         new URL('./TestVariantsError.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(598)
+    ).toBeLessThanOrEqual(818)
   })
 })

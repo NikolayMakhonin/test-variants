@@ -256,7 +256,7 @@ describe('VariantsIterator', () => {
           (!failedMode || iterator.mode.mode === failedMode)
         ) {
           const indexes = [...iterator.indexes]
-          iterator.addError({ args, error: 'error', tests: 0 }, indexes)
+          iterator.addError(indexes)
         }
       })
       expect(turns).toBe(expected)
@@ -315,15 +315,67 @@ describe('VariantsIterator', () => {
     )
   })
 
-  it('addError: returns whether the error is the best one, which bestError then gives', () => {
+  it('throwIfNoTests: throws if the modes have made no test, unless a 0 turns them off, or an error has left no variant', () => {
+    function test(
+      variantsCount: number,
+      options: Options,
+      expectedError: string | null,
+    ): void {
+      const clockInternal = new ClockMock()
+      const iterator = createIterator(variantsCount, {
+        clockInternal,
+        ...options,
+      })
+      clockInternal.time.addValue(10)
+      getTurns(iterator)
+
+      function throwIfNoTests(): void {
+        iterator.throwIfNoTests()
+      }
+
+      if (expectedError == null) {
+        throwIfNoTests()
+      } else {
+        expect(throwIfNoTests).toThrow(expectedError)
+      }
+    }
+
+    const NO_VARIANT =
+      '[test-variants] the templates give no variant, so the run has made no test'
+    test(1, {}, null)
+    test(0, {}, NO_VARIANT)
+    test(0, { iterationModes: [{ mode: 'random' }] }, NO_VARIANT)
+    test(1, { limitTime: 10 }, '[test-variants] limitTime (10ms) has passed')
+    test(1, { limitTime: 11 }, null)
+
+    test(0, { limitTests: 0 }, null)
+    test(0, { limitTime: 0 }, null)
+    test(0, { cycles: 0 }, null)
+    test(0, { iterationModes: [{ mode: 'forward', cycles: 0 }] }, null)
+    // One of the two modes is on, so it should have made a test
+    test(
+      0,
+      {
+        iterationModes: [
+          { mode: 'forward', limitTests: 0 },
+          { mode: 'backward' },
+        ],
+      },
+      NO_VARIANT,
+    )
+
+    // The error of a saved variant, whose test does not count here
+    const iterator = createIterator(1, {})
+    iterator.addError([0])
+    expect(getTurns(iterator)).toBe('f')
+    iterator.throwIfNoTests()
+  })
+
+  it('addError: returns whether the error is the best one', () => {
     const iterator = createIterator(3, {})
-    expect(iterator.bestError).toBeNull()
 
     function test(a: number, isBest: boolean): void {
-      const { bestError } = iterator
-      const error = { args: { a, seed: 1 }, error: `error ${a}`, tests: a }
-      expect(iterator.addError(error, [a - 1])).toBe(isBest)
-      expect(iterator.bestError).toBe(isBest ? error : bestError)
+      expect(iterator.addError([a - 1])).toBe(isBest)
     }
 
     test(3, true)
@@ -359,11 +411,13 @@ describe('VariantsIterator', () => {
           const [a, b] = o.split('-').map(Number)
           return iterator.findByArgs({ a, b })!
         })
+        let best = ''
         for (const { args, indexes } of variants) {
-          iterator.addError({ args, error: 'error', tests: 0 }, indexes)
+          if (iterator.addError(indexes)) {
+            best = `${args.a}-${args.b}`
+          }
         }
-        const { a, b } = iterator.bestError!.args
-        expect(`${a}-${b}`, order.join(' ')).toBe(expectedBest)
+        expect(best, order.join(' ')).toBe(expectedBest)
 
         const next: string[] = []
         let args = iterator.next()
@@ -392,16 +446,13 @@ describe('VariantsIterator', () => {
       templates: { a: () => values },
       clockInternal: clockReal,
     })
-    const args = iterator.next()!
+    iterator.next()
     const indexes = [...iterator.indexes]
     values = []
 
-    const error = { args, error: 'error', tests: 0 }
-    expect(iterator.addError(error, indexes)).toBe(true)
-    expect(iterator.bestError).toBe(error)
+    expect(iterator.addError(indexes)).toBe(true)
     // A second error of this kind does not take its place
-    expect(iterator.addError({ ...error }, indexes)).toBe(false)
-    expect(iterator.bestError).toBe(error)
+    expect(iterator.addError(indexes)).toBe(false)
   })
 
   it('addError: an error limits nothing when a template function gives fewer values than for its test', () => {
@@ -419,14 +470,11 @@ describe('VariantsIterator', () => {
     iterator.next()
     iterator.next()
     iterator.next()
-    const args = iterator.next()!
-    expect(args).toEqual({ a: 2, b: { id: 2 } })
+    expect(iterator.next()).toEqual({ a: 2, b: { id: 2 } })
     const indexes = [...iterator.indexes]
     items = [{ id: 1 }]
 
-    const error = { args, error: 'error', tests: 3 }
-    expect(iterator.addError(error, indexes)).toBe(true)
-    expect(iterator.bestError).toBe(error)
+    expect(iterator.addError(indexes)).toBe(true)
     // The second cycle has all variants that the function gives now
     expect(iterator.next()).toBeNull()
     expect(iterator.nextMode()).toBe(true)
@@ -447,7 +495,7 @@ describe('VariantsIterator', () => {
     const turns = getTurns(iterator, args => {
       if (args.a === 5) {
         const indexes = [...iterator.indexes]
-        iterator.addError({ args, error: 'error', tests: 0 }, indexes)
+        iterator.addError(indexes)
       }
     })
     // Near a=5 are a=1, a=3, and a=4
@@ -483,7 +531,7 @@ describe('VariantsIterator', () => {
           args.c >= best.c &&
           args.d >= best.d
         ) {
-          iterator.addError({ args, error: 'error', tests }, indexes)
+          iterator.addError(indexes)
         }
         args = iterator.next()!
         indexes = [...iterator.indexes]

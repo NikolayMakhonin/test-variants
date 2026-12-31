@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AbortControllerFast } from '@flemist/abort-controller-fast'
-import { ClockStalled } from '../-test/helpers/ClockStalled'
+import { ClockMock, TimeoutError } from '@flemist/simple-utils'
 import type {
   TestVariantsRunOptions,
   TestVariantsTest,
   TestVariantsTestResult,
 } from '../types'
+import { InterruptedCall } from './callWithTimeout'
 import { createCallTest } from './createCallTest'
 import { createRunState } from './createRunState'
+import { FailedTest } from './FailedTest'
 
 type Args = { a: number }
 
@@ -17,30 +19,26 @@ describe('createCallTest', () => {
     test: TestVariantsTest<Args>,
     options?: TestVariantsRunOptions<Args>,
   ) {
-    const clock = new ClockStalled()
-    const state = createRunState()
+    const clock = new ClockMock()
+    const state = createRunState<Args>()
     const abortController = new AbortControllerFast()
-    const runLogger = {
-      logTestError: vi.fn(),
-      logError: vi.fn(),
-      logDebug: vi.fn(),
-    }
     const callTest = createCallTest(test, {
       ...options,
       testOptions: { abortSignal: abortController.signal, clock },
-      runLogger,
+      runLogger: { logError: vi.fn(), format: JSON.stringify },
       clockInternal: clock,
       state,
     })
 
-    function call() {
-      const { tests } = state
-      state.tests++
-      return callTest({ a: 1 }, tests)
+    function call(isRepeat?: boolean) {
+      return callTest({ a: 1 }, TESTS, isRepeat)
     }
 
-    return { clock, state, abortController, runLogger, call }
+    return { clock, state, abortController, call }
   }
+
+  /** The index of the test */
+  const TESTS = 5
 
   it('a test that returns anything but a number or TestIterations counts as one iteration', async () => {
     // Of these values, the type of the test allows only undefined, but a test whose result has the type any can return them
@@ -86,7 +84,7 @@ describe('createCallTest', () => {
     })
   })
 
-  it('maxTestDuration is the duration of the longest test, whether it passes or fails', async () => {
+  it('maxTestDuration is the duration of the longest test, whether it passes or fails', () => {
     let duration = 0
     let isFailing = false
     const { clock, state, call } = create(() => {
@@ -104,170 +102,109 @@ describe('createCallTest', () => {
     expect(state.maxTestDuration).toBe(5)
     duration = 7
     isFailing = true
-    const promise = call()
+    void call()
     expect(state.maxTestDuration).toBe(7)
-    await expect(promise).rejects.toThrow('error of the test')
   })
 
-  it('an error of onEnd after a test that passes is logged with the name of the callback', () => {
-    const error = new Error('error of onEnd')
-    const { runLogger, call } = create(() => {}, {
-      onEnd() {
-        throw error
-      },
-    })
-    expect(call).toThrow(error)
-    const result = { iterationsAsync: 0, iterationsSync: 1 }
-    expect(runLogger.logError.mock.calls).toEqual([
-      ['error in onEnd', { args: { a: 1 }, tests: 0, result }, error],
-    ])
-    expect(runLogger.logTestError).not.toHaveBeenCalled()
-  })
+  const ERROR = new Error('error')
 
-  it('a callback that throws after an abort of the run gives null, and after onStart nothing else is called', async () => {
-    async function getCalls(
-      name: 'onStart' | 'onEnd',
-      isAsync: boolean,
-    ): Promise<string[]> {
-      const calls: string[] = []
-      const { abortController, call } = create(
-        () => {
-          calls.push('test')
-        },
-        {
-          onEnd() {
-            calls.push('onEnd')
-          },
-          [name]() {
-            calls.push(name)
-            abortController.abort()
-            const error = new Error(`error of ${name}`)
-            if (isAsync) {
-              return Promise.reject(error)
-            }
-            throw error
-          },
-        },
-      )
-      expect(await call()).toBeNull()
-      return calls
+  /** Waits for a result that has to be a failure */
+  async function getFailedTest(result: unknown): Promise<FailedTest<Args>> {
+    const failedTest = await result
+    expect(failedTest).toBeInstanceOf(FailedTest)
+    return failedTest as FailedTest<Args>
+  }
+
+  /** Throws the error, or gives a promise that rejects with it */
+  function fail(isAsync: boolean): Promise<never> {
+    if (isAsync) {
+      return Promise.reject(ERROR)
     }
+    throw ERROR
+  }
+
+  it('a test that fails gives a failure with the error, the args, and the index, and the state knows it from this moment on', async () => {
+    for (const isAsync of [false, true]) {
+      const { state, call } = create(() => fail(isAsync))
+      expect(await getFailedTest(call())).toMatchObject({
+        error: ERROR,
+        args: { a: 1 },
+        tests: TESTS,
+        isReported: true,
+        failedCallback: null,
+        interruptedCall: null,
+      })
+      expect(state.firstFailedTestIndex).toBe(TESTS)
+      expect(state.failedTests).toEqual(new Set([TESTS]))
+    }
+  })
+
+  it('a callback that throws gives a failure with its name and its event, and after onStart the test does not run', async () => {
+    const event = { args: { a: 1 }, tests: TESTS }
+    const result = { iterationsAsync: 0, iterationsSync: 1 }
 
     for (const isAsync of [false, true]) {
-      expect(await getCalls('onStart', isAsync)).toEqual(['onStart'])
-      expect(await getCalls('onEnd', isAsync)).toEqual(['test', 'onEnd'])
+      const test = vi.fn()
+      const onStart = create(test, { onStart: () => fail(isAsync) })
+      expect(await getFailedTest(onStart.call())).toMatchObject({
+        error: ERROR,
+        isReported: true,
+        failedCallback: { name: 'onStart', event },
+      })
+      expect(test).not.toHaveBeenCalled()
+
+      const onEnd = create(test, { onEnd: () => fail(isAsync) })
+      expect(await getFailedTest(onEnd.call())).toMatchObject({
+        error: ERROR,
+        isReported: true,
+        failedCallback: { name: 'onEnd', event: { ...event, result } },
+      })
+      expect(test).toHaveBeenCalledTimes(1)
     }
   })
 
-  it('each repeat in the debugger is a test of its own, and they end when the user does not stay there', async () => {
-    const error = new Error('error of the test')
-    const starts: number[] = []
-    const { clock, state, runLogger, call } = create(
-      () => {
-        // The user stays in the debugger after the first two failures
-        clock.time.isStalled = starts.length <= 2
-        throw error
-      },
-      {
-        onStart({ tests }) {
-          starts.push(tests)
-        },
-      },
-    )
-
-    await expect(call()).rejects.toBe(error)
-    expect(starts).toEqual([0, 1, 2])
-    expect(state.tests).toBe(3)
-    expect(runLogger.logTestError.mock.calls).toEqual([[{ a: 1 }, 0, error]])
-    expect(runLogger.logDebug.mock.calls).toEqual([
-      ['debug iteration: 0'],
-      ['debug iteration: 1'],
-    ])
+  it('a test that its timeout interrupts gives a failure with its call, which can still run', async () => {
+    const { clock, call } = create(() => new Promise(() => {}), { timeout: 10 })
+    const promise = call()
+    clock.time.addValue(11)
+    const { error, interruptedCall } = await getFailedTest(promise)
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect(interruptedCall).toBeInstanceOf(InterruptedCall)
+    expect(interruptedCall?.error).toBe(error)
   })
 
-  it('an error of a callback in a repeat in the debugger is logged, and the error of the test stays', async () => {
-    const error = new Error('error of the test')
-    const errorOfOnEnd = new Error('error of onEnd')
-    let ends = 0
-    const { clock, runLogger, call } = create(
-      () => {
-        // The user stays in the debugger after the first two failures
-        clock.time.isStalled = ends < 2
-        throw error
-      },
-      {
-        onEnd() {
-          ends++
-          if (ends > 1) {
-            throw errorOfOnEnd
-          }
-        },
-      },
-    )
-
-    await expect(call()).rejects.toBe(error)
-    expect(ends).toBe(3)
-    expect(runLogger.logError.mock.calls).toEqual(
-      [1, 2].map(tests => [
-        'error in onEnd',
-        { args: { a: 1 }, tests, error },
-        errorOfOnEnd,
-      ]),
-    )
-  })
-
-  it('a repeat in the debugger has no timeout, so the user can stay at a breakpoint for any time', async () => {
-    async function test(isAsync: boolean): Promise<void> {
-      const error = new Error('error of the test')
-      const errorsOfEnds: unknown[] = []
-      const { clock, call } = create(
-        (_, { abortSignal }) => {
-          function run(): void {
-            if (errorsOfEnds.length === 0) {
-              // The user stays at the `debugger` statement after this failure
-              clock.time.isStalled = true
-              throw error
-            }
-            // In the repeat, the user stays at a breakpoint for longer than the timeout
-            clock.time.addValue(1000)
-            expect(abortSignal.aborted).toBe(false)
-          }
-          if (isAsync) {
-            return Promise.resolve().then(run)
-          }
-          run()
-          return undefined
-        },
-        {
-          timeout: 10,
-          onStart() {
-            clock.time.isStalled = false
-          },
-          onEnd(event) {
-            errorsOfEnds.push(event.error)
-          },
-        },
-      )
-      await expect(call()).rejects.toBe(error)
-      expect(errorsOfEnds).toEqual([error, undefined])
-    }
-
-    await test(true)
-    await test(false)
-  })
-
-  it('a repeat in the debugger calls the function timeout too, because its error can be that of the variant', async () => {
-    const error = new Error('error of timeout')
-    let calls = 0
-    const { clock, call } = create(() => {}, {
-      timeout() {
-        calls++
-        // The user stays in the debugger after the first failure
-        clock.time.isStalled = calls === 1
-        throw error
-      },
+  it('a failure is not reported if the run has been aborted before, or if the test is a repeat in the debugger', async () => {
+    const { state, call } = create(() => fail(false))
+    expect(await getFailedTest(call(true))).toMatchObject({
+      error: ERROR,
+      isReported: false,
     })
-    await expect(call()).rejects.toBe(error)
-    expect(calls).toBe(2)
+    expect(state.firstFailedTestIndex).toBeNull()
+
+    async function checkAbort(
+      name: 'test' | 'onStart' | 'onEnd',
+      isAsync: boolean,
+    ): Promise<void> {
+      const run = create(
+        name === 'test' ? failAfterAbort : () => {},
+        name === 'test' ? {} : { [name]: failAfterAbort },
+      )
+
+      function failAfterAbort(): Promise<never> {
+        run.abortController.abort()
+        return fail(isAsync)
+      }
+
+      expect(await getFailedTest(run.call())).toMatchObject({
+        error: ERROR,
+        isReported: false,
+      })
+      expect(run.state.firstFailedTestIndex).toBeNull()
+    }
+
+    for (const name of ['test', 'onStart', 'onEnd'] as const) {
+      await checkAbort(name, false)
+      await checkAbort(name, true)
+    }
   })
 })

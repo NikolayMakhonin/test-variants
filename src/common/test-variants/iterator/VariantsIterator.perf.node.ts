@@ -4,7 +4,7 @@ import { calcPerformance } from 'rdtsc/node'
 import { clockReal } from '@flemist/simple-utils'
 import type { ModeType } from '../types'
 import { VariantsIterator } from './VariantsIterator'
-import type { TemplateVariant, TestVariantsTemplates } from './types'
+import type { TestVariantsTemplates } from './types'
 
 type Args = Record<string, number>
 
@@ -40,7 +40,7 @@ describe('VariantsIterator perf', () => {
   function createRepeatedNext(
     mode: ModeType,
     templates: TestVariantsTemplates<Args>,
-    failedVariant?: TemplateVariant<Args>,
+    failedIndexes?: readonly number[],
     limitArgOnError?: boolean,
   ) {
     const iterator = new VariantsIterator({
@@ -50,9 +50,8 @@ describe('VariantsIterator perf', () => {
       limitArgOnError,
       clockInternal: clockReal,
     })
-    if (failedVariant) {
-      const { args, indexes } = failedVariant
-      iterator.addError({ args, error: null, tests: 0 }, indexes)
+    if (failedIndexes) {
+      iterator.addError(failedIndexes)
     }
     const argName = Object.keys(templates)[0]
     return () => {
@@ -70,12 +69,9 @@ describe('VariantsIterator perf', () => {
   }
 
   it('next in every mode, with arrays, template functions, a limit, and many args', () => {
-    const failedVariant = { args: { a: 8, b: 8, c: 8 }, indexes: [8, 8, 8] }
-    // With these values, b and c come from VALUES
-    const failedVariantOfFuncs = {
-      args: { a: 8, b: 7, c: 7 },
-      indexes: [8, 7, 7],
-    }
+    const failedIndexes = [8, 8, 8]
+    // For the variant a=8 b=7 c=7, in which b and c come from VALUES
+    const failedIndexesOfFuncs = [8, 7, 7]
     const result = calcPerformance({
       time: 5000,
       timeGc: 1000,
@@ -88,18 +84,18 @@ describe('VariantsIterator perf', () => {
         createRepeatedNext('backward', FUNCS),
         createRepeatedNext('random', FUNCS),
         // After an error that findBestError has found
-        createRepeatedNext('forward', ARRAYS, failedVariant),
-        createRepeatedNext('backward', ARRAYS, failedVariant),
-        createRepeatedNext('random', ARRAYS, failedVariant, true),
+        createRepeatedNext('forward', ARRAYS, failedIndexes),
+        createRepeatedNext('backward', ARRAYS, failedIndexes),
+        createRepeatedNext('random', ARRAYS, failedIndexes, true),
         createRepeatedNext('forward', ARGS_10),
         createRepeatedNext('random', ARGS_10),
         // After an error, in lists of template functions. VALUES is the list of the failed variant itself, and VALUES_ODD has
         // another length, so the limit compares no values
-        createRepeatedNext('forward', FUNCS, failedVariantOfFuncs, true),
-        createRepeatedNext('random', FUNCS, failedVariantOfFuncs, true),
+        createRepeatedNext('forward', FUNCS, failedIndexesOfFuncs, true),
+        createRepeatedNext('random', FUNCS, failedIndexesOfFuncs, true),
         // The limit compares each new list with that of the failed variant, but not without limitArgOnError
-        createRepeatedNext('random', FUNCS_NEW_LISTS, failedVariant, true),
-        createRepeatedNext('random', FUNCS_NEW_LISTS, failedVariant),
+        createRepeatedNext('random', FUNCS_NEW_LISTS, failedIndexes, true),
+        createRepeatedNext('random', FUNCS_NEW_LISTS, failedIndexes),
       ],
     })
     console.log(

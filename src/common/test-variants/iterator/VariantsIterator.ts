@@ -3,7 +3,6 @@ import type {
   ArgsWithSeed,
   BaseModeConfig,
   ModeConfig,
-  TestErrorEvent,
   TestVariantsRunOptions,
 } from '../types'
 import { extendTemplates, getArgNamesWithoutTemplate } from './helpers/template'
@@ -42,7 +41,10 @@ export class VariantsIterator<Args extends Obj> {
   readonly #countedModes: readonly ModeCursor<Args>[]
   /** How often each of these modes has to make its cycles */
   readonly #cycles: number
-  #bestError: TestErrorEvent<Args> | null = null
+  /** Whether the modes can make a test at all. With a 0 as a limit or as the cycles of the run, they make none */
+  readonly #canTest: boolean
+  /** Whether addError has got an error */
+  #hasError = false
   /** The mode that has searched a variant last */
   #modeLast: ModeCursor<Args>
   /** How many tests have begun */
@@ -82,12 +84,12 @@ export class VariantsIterator<Args extends Obj> {
       o => o.canTest,
     )
     this.#cycles = hasCycles ? (options.cycles ?? 1) : Infinity
-    this.#hasEnded = this.#countedModes.length === 0 || this.#cycles <= 0
-  }
-
-  /** The best error that addError has got, or null */
-  get bestError(): TestErrorEvent<Args> | null {
-    return this.#bestError
+    this.#canTest =
+      this.#countedModes.length > 0 &&
+      [this.#cycles, options.limitTests, options.limitTime].every(
+        o => o == null || o > 0,
+      )
+    this.#hasEnded = !this.#canTest
   }
 
   /** The mode that has the turn */
@@ -152,12 +154,28 @@ export class VariantsIterator<Args extends Obj> {
   }
 
   /**
+   * Throws if the run is over and its modes have made no test, because a run that checks nothing should not pass. But this
+   * is right if a 0 of the options turns its modes off, or if no variant is left that is better than one with an error
+   */
+  throwIfNoTests(): void {
+    if (this.#tests > 0 || this.#hasError || !this.#canTest) {
+      return
+    }
+    // A cycle ends only after its tests, so without one, the search has found no variant
+    throw new Error(
+      this.#hasEnded
+        ? '[test-variants] the templates give no variant, so the run has made no test'
+        : `[test-variants] limitTime (${this.#options.limitTime}ms) has passed before the first test of the modes. The tests of the saved variants take their time from it too`,
+    )
+  }
+
+  /**
    * Adds the error of a failed test, and returns whether it is the best one now. It is so if its variant comes before
    * that of the best error until now, or if there was none. The iterator then gives only variants that can give a better
-   * one. The second argument holds the indexes of the variant: a copy of `indexes` from right after next has given its
-   * args, or those that findByArgs has given. The iterator keeps this list
+   * one. The argument holds the indexes of the variant: a copy of `indexes` from right after next has given its args, or
+   * those that findByArgs has given. The iterator keeps this list
    */
-  addError(error: TestErrorEvent<Args>, indexes: readonly number[]): boolean {
+  addError(indexes: readonly number[]): boolean {
     if (this.#searchCursor.moveToIndexes(indexes)) {
       const failedVariant: FailedVariant = {
         // The cursor stands at the failed variant now, so it has the lists of this variant. A copy of the list of these
@@ -169,12 +187,12 @@ export class VariantsIterator<Args extends Obj> {
       for (const mode of this.#modes) {
         mode.setLimit(failedVariant)
       }
-    } else if (this.#bestError) {
+    } else if (this.#hasError) {
       return false
     }
-    // Without a best error, no limit has excluded the variant, so a template function no longer gives the values that it
+    // Without an error before, no limit has excluded the variant, so a template function no longer gives the values that it
     // has given for this test. Such an error limits nothing, but it should not be lost
-    this.#bestError = error
+    this.#hasError = true
     return true
   }
 

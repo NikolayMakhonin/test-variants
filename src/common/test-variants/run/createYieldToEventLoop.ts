@@ -21,7 +21,7 @@ const WAIT_TURNS = 3
 
 export function createYieldToEventLoop(
   options: YieldOptions,
-  state: Pick<RunState, 'timeLastTest'>,
+  state: Pick<RunState<Obj>, 'timeLastTest'>,
 ): YieldToEventLoop {
   const { yieldInterval } = options
   const clockTime = options.clockInternal.time

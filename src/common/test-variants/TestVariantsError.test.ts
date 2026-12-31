@@ -17,6 +17,27 @@ describe('TestVariantsError', () => {
     expect(error.cause).toBe(cause)
     expect(error.args).toBe(args)
     expect(error.tests).toBe(5)
+    expect(error.laterErrors).toEqual([])
+  })
+
+  it('tells of each later error in a line at the end of its message, and has them as laterErrors', () => {
+    const laterErrors = [new Error('the page is closed'), { code: 1 }]
+    const error = new TestVariantsError(
+      {
+        error: new Error('error of the test'),
+        args: { a: 1 },
+        tests: 5,
+        laterErrors: [
+          { text: 'error in onEnd', error: laterErrors[0] },
+          { text: 'error in onError', error: laterErrors[1] },
+        ],
+      },
+      format,
+    )
+    expect(error.message).toBe(
+      'error of the test\n[test-variants] error variant: {"a":1}\ntests: 5\n[test-variants] error in onEnd: the page is closed\n[test-variants] error in onError: {"code":1}',
+    )
+    expect(error.laterErrors).toEqual(laterErrors)
   })
 
   it('takes the text of a thrown value that is no Error from format', () => {

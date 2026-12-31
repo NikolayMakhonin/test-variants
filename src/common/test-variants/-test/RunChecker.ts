@@ -6,6 +6,7 @@ import {
 } from '@flemist/simple-utils'
 import type {
   TestEndEvent,
+  TestErrorEvent,
   TestIterations,
   TestStartEvent,
   TestVariantsLogType,
@@ -24,10 +25,13 @@ import { CallbacksInvariant } from './invariants/CallbacksInvariant'
 import { ErrorInvariant } from './invariants/ErrorInvariant'
 import { LogInvariant } from './invariants/LogInvariant'
 import { ParallelInvariant } from './invariants/ParallelInvariant'
-import { SavesInvariant } from './invariants/SavesInvariant'
+import {
+  type SaveExpectation,
+  SavesInvariant,
+} from './invariants/SavesInvariant'
 import { TestOptionsInvariant } from './invariants/TestOptionsInvariant'
 import { RunModel } from './RunModel'
-import type { TestArgs, TestStep } from './types'
+import type { RunningTest, TestArgs, TestStep } from './types'
 
 /** Aborts the run from outside, if the test case has this moment for it */
 type AbortAtMoment = (tests: number, place: AbortMoment['place']) => void
@@ -66,6 +70,11 @@ export class RunChecker {
   #hasModeChangeError = false
   /** The first error that a check has thrown inside of the run */
   #checkError: unknown
+  /**
+   * When the run has shown something last: a message, a callback, a test, or a save. At its end, the run waits for a
+   * macrotask, and meanwhile the clock can move on to the end of a test that the run has given up
+   */
+  #timeLastEvent = 0
 
   constructor(
     testCase: TestCase,
@@ -122,7 +131,9 @@ export class RunChecker {
         event => {
           callbacks.begin('onStart', event)
           this.#onPick(event.args)
-          this.#parallelInvariant.onPick(event.tests, callbacks.activeCount)
+          if (!callbacks.isRepeat(event.args)) {
+            this.#parallelInvariant.onPick(event.tests, callbacks.activeCount)
+          }
         },
         (event, error) => {
           this.#endCallback('onStart', event, error)
@@ -144,6 +155,7 @@ export class RunChecker {
         event => {
           callbacks.begin('onError', event)
           this.#logInvariant.onError(event)
+          this.#errorInvariant.onReported(event.tests)
         },
         (event, error) => {
           this.#endCallback('onError', event, error)
@@ -190,16 +202,24 @@ export class RunChecker {
         )
       }
       const event: TestStartEvent<TestArgs> = { args, tests }
-      this.#callbacksInvariant.begin('test', event)
-      if (isPicked) {
-        const { activeCount } = this.#callbacksInvariant
-        this.#parallelInvariant.onPick(tests, activeCount)
-      }
-      this.#testOptionsInvariant.onTestStart(event, testOptions)
-      this.#parallelInvariant.onTestStart(
-        tests,
-        this.#runModel.timeInterrupted != null,
+      const isRepeat = this.#callbacksInvariant.isRepeat(args)
+      const timeGivenUp = this.#testOptionsInvariant.onTestStart(
+        event,
+        testOptions,
+        isAsync,
+        isRepeat,
       )
+      this.#callbacksInvariant.beginTest(event, timeGivenUp)
+      if (!isRepeat) {
+        if (isPicked) {
+          const { activeCount } = this.#callbacksInvariant
+          this.#parallelInvariant.onPick(tests, activeCount)
+        }
+        this.#parallelInvariant.onTestStart(
+          tests,
+          this.#runModel.timeInterrupted != null,
+        )
+      }
       if (!isAsync) {
         this.#syncTest = tests
       }
@@ -217,28 +237,58 @@ export class RunChecker {
       if (!isAsync) {
         this.#syncTest = null
       }
-      const { timeoutError, isRunAborted } =
+      this.#callbacksInvariant.stopTest(tests)
+      const { timeoutError, isInterrupted, isRunAborted } =
         this.#testOptionsInvariant.onTestEnd(
           tests,
           isAsync,
           this.#runModel.hasAborted,
+          o => this.#callbacksInvariant.isAbortReason(o),
         )
-      // The run fails a test that passes after its timeout
-      const isTooLate = timeoutError != null && result != null
-      this.#callbacksInvariant.end(
-        'test',
-        isTooLate ? { args, tests, error: timeoutError } : event,
-        isRunAborted,
-      )
-      if (!result || isTooLate) {
-        if (!isRunAborted) {
-          this.#onVariantError(tests)
+      if (result && !timeoutError) {
+        this.#callbacksInvariant.passTest(tests, result)
+        if (this.#testCase.callbackTypes.onEnd === 'none') {
+          // Otherwise, the run counts them after onEnd
+          this.#countIterations(args, result)
         }
-      } else if (this.#testCase.callbackTypes.onEnd === 'none') {
-        // Otherwise, the run counts them after onEnd
-        this.#countIterations(result)
+        this.#endStep('test', tests)
+        return
       }
+      // The run fails a test that passes after its timeout. After the timeout has interrupted a test, its own error is lost too
+      const error: unknown =
+        result || isInterrupted ? timeoutError : event.error
+      this.#failTest({ args, tests, error }, !isRunAborted)
     })
+  }
+
+  /** Call when the signal of an async test aborts while the test runs, with the reason of the abort as the error */
+  onTestAbort(event: TestErrorEvent<TestArgs>): void {
+    if (this.#testCase.isAbortable) {
+      this.onTestEnd(event, true)
+      return
+    }
+    // The test goes on. An abort of the run changes nothing for it, while its timeout fails it at this moment
+    if (!this.#callbacksInvariant.isAbortReason(event.error)) {
+      this.#check(() => {
+        this.#testOptionsInvariant.onTimeout(event)
+        this.#failTest(event, true)
+      })
+    }
+  }
+
+  /** Whether the timeout of the test has failed it, while the test itself still goes on */
+  isTestInterrupted(tests: number): boolean {
+    return this.#callbacksInvariant.isTestInterrupted(tests)
+  }
+
+  /** Whether the run no longer waits for the end of the test, because its timeout has passed twice */
+  isTestGivenUp(tests: number): boolean {
+    return this.#callbacksInvariant.isTestGivenUp(tests)
+  }
+
+  /** Call when an interrupted test itself ends */
+  onInterruptedTestEnd(tests: number): void {
+    this.#callbacksInvariant.stopTest(tests)
   }
 
   /** Call before the abort of the run from outside */
@@ -248,18 +298,33 @@ export class RunChecker {
     this.#callbacksInvariant.onAbort(reason)
   }
 
-  /** Call when the run begins to save the args of a failed test */
-  onSaveStart(args: TestArgs): void {
-    this.#check(() => {
+  /** Call when the run begins to save the args of a failed test. Returns the index of this test */
+  onSaveStart(args: TestArgs): number {
+    return this.#check(() => {
+      const tests = this.#testIndexes.get(args)
+      if (tests == null) {
+        throw new Error(
+          `[test][RunChecker] the run saves the args ${formatAny(args)}; expected: the same object as that of a test`,
+        )
+      }
+      this.#callbacksInvariant.beginSave(tests)
+      this.#logInvariant.onSaveStart(tests)
       this.#savesInvariant.onSaveStart(args)
-      this.#parallelInvariant.onSaveStart()
+      this.#runModel.onSaveStart(tests)
+      return tests
     })
   }
 
-  /** Call when this save ends, with the location that the store gives */
-  onSaveEnd(location: string): void {
-    this.#parallelInvariant.onSaveEnd()
-    this.#logInvariant.onSaveEnd(location)
+  /** Call when this save ends, with the location that the store gives, or with the error that it throws */
+  onSaveEnd(tests: number, location: string, error: Error | null): void {
+    this.#check(() => {
+      if (error) {
+        this.#onLaterError('saveErrorVariants', tests, error)
+      } else {
+        this.#logInvariant.onSaveEnd(location)
+      }
+      this.#endStep('save', tests)
+    })
   }
 
   /** Call after the end of the run, with what it has returned or thrown */
@@ -283,11 +348,14 @@ export class RunChecker {
       )
     }
     // A run that an abort or an error ends does not come to the message about its end
-    const isCompletedSkipped = this.#runModel.timeInterrupted != null
-    this.#logInvariant.onRunEnd(isCompletedSkipped)
+    const isCompletedSkipped =
+      this.#runModel.timeInterrupted != null ||
+      this.#runModel.noTestsErrors.length > 0
+    this.#logInvariant.onRunEnd(isCompletedSkipped, this.#timeLastEvent)
     this.#savesInvariant.onRunEnd(result, caughtError)
-    this.#parallelInvariant.onRunEnd(isAborted)
-    this.#testOptionsInvariant.onRunEnd()
+    const { leftTestsCount } = this.#callbacksInvariant
+    this.#parallelInvariant.onRunEnd(isAborted, leftTestsCount)
+    this.#testOptionsInvariant.onRunEnd(leftTestsCount)
   }
 
   #onLog(type: TestVariantsLogType, message: string): void {
@@ -305,91 +373,126 @@ export class RunChecker {
   }
 
   /**
-   * Gives the indexes of the tests that the run knows as running ones, in the order of their starts. The mock clock can run
-   * timers while a sync test blocks the thread, which no platform does, so a message can come then too. The run knows such a
-   * test only if its onStart has returned a promise, or if it is one of a saved variant
+   * Gives the tests that the run knows as running ones, in the order of their starts. The mock clock can run timers while a
+   * sync test blocks the thread, which no platform does, so a message can come then too. The run knows such a test only if
+   * its onStart has returned a promise, or if it is one of a saved variant
    */
-  #getRunningTests(): number[] {
+  #getRunningTests(): RunningTest[] {
     const { runningTests } = this.#callbacksInvariant
     const isSyncTestKnown =
       this.#runModel.isReplay ||
       this.#testCase.callbackTypes.onStart === 'async'
     return isSyncTestKnown
       ? runningTests
-      : runningTests.filter(o => o !== this.#syncTest)
+      : runningTests.filter(o => o.tests !== this.#syncTest)
   }
 
-  /** Adds the iterations of a passed test to the sums */
-  #countIterations({ iterationsSync, iterationsAsync }: TestIterations): void {
+  /** Adds the iterations of a passed test to the sums. Those of a repeat for the user in the debugger do not count */
+  #countIterations(
+    args: TestArgs,
+    { iterationsSync, iterationsAsync }: TestIterations,
+  ): void {
+    if (this.#callbacksInvariant.isRepeat(args)) {
+      return
+    }
     this.#iterations += iterationsSync + iterationsAsync
     this.#iterationsAsync += iterationsAsync
   }
 
-  /** Call when the run has picked the args of the next test: in onStart, or in a run without it at the start of the test */
+  /**
+   * Call when the run has picked the args of the next test: in onStart, or in a run without it at the start of the test. A
+   * repeat of a failed test for the user in the debugger gets the args of this test again
+   */
   #onPick(args: TestArgs): void {
     deepFreezeJsonLike(args)
     this.#logInvariant.onPick()
     const tests = this.#variantIndexes.length
-    const variantIndex = this.#runModel.onPick(args)
+    let variantIndex: number
+    if (this.#callbacksInvariant.isRepeat(args)) {
+      this.#runModel.onRepeat()
+      variantIndex = this.#variantIndexes[this.#testIndexes.get(args)!]
+    } else {
+      variantIndex = this.#runModel.onPick(args)
+    }
     this.#variantIndexes.push(variantIndex)
     this.#testIndexes.set(args, tests)
     this.#errorController.onPick(tests, variantIndex)
   }
 
-  /** Call when the test or a callback around it fails, before it throws */
-  #onVariantError(tests: number): void {
-    this.#runModel.onVariantError(this.#variantIndexes[tests], tests)
-    this.#errorInvariant.onVariantError(tests)
-    this.#parallelInvariant.onVariantError()
+  /**
+   * Call when a test itself fails, before it throws. canCount is false after an abort of the run, because the error does not
+   * count then. That of a repeat for the user in the debugger never does
+   */
+  #failTest(event: TestErrorEvent<TestArgs>, canCount: boolean): void {
+    const isRepeat = this.#callbacksInvariant.isRepeat(event.args)
+    const save = canCount && !isRepeat ? this.#onVariantError(event) : null
+    this.#callbacksInvariant.failTest(event, save)
+    this.#endStep('test', event.tests)
   }
 
-  /** Call at the end of the last callback of a failed test, with the error that the run should take for its variant */
-  #onVariantErrorEnd(
-    { args, tests }: TestEndEvent<TestArgs>,
-    error: unknown,
-  ): void {
-    const event = { error, args, tests }
+  /**
+   * Call when a variant fails: by the error of its test, or by that of a callback around a test that has not failed itself.
+   * Returns whether the run should save the variant now
+   */
+  #onVariantError(event: TestErrorEvent<TestArgs>): SaveExpectation {
+    const { tests } = event
     const variantIndex = this.#variantIndexes[tests]
-    this.#errorInvariant.onError(event, variantIndex)
-    this.#savesInvariant.onError(event, variantIndex)
+    this.#runModel.onVariantError(variantIndex, tests)
+    this.#errorInvariant.onVariantError(event, variantIndex)
+    this.#parallelInvariant.onVariantError()
     if (this.#runModel.isReplay) {
       this.#logInvariant.onSavedVariantError(
         this.#runModel.getSavedLocation(tests),
       )
     }
-    this.#runModel.onVariantErrorEnd(tests)
-    if (this.#runModel.doesErrorEndRun) {
-      this.#callbacksInvariant.onAbort(error)
-    }
+    return this.#savesInvariant.getExpectation(variantIndex, tests)
   }
 
-  /**
-   * Call when a callback of a test ends, with the error that it throws, or null. The error counts as that of the variant,
-   * also when the test itself has failed, but not after an abort of the run. If the test has failed before the abort, its own
-   * error stays then
-   */
+  /** Call when the save or a callback throws after the error of the test. Its error stays beside that of the test */
+  #onLaterError(name: string, tests: number, error: Error): void {
+    this.#logInvariant.onStepError(name, tests, error)
+    this.#errorInvariant.onLaterError(tests, error)
+  }
+
+  /** Call when a callback of a test ends, with the error that it throws, or null */
   #endCallback(
-    name: Exclude<TestStep, 'test'>,
+    name: Exclude<CallbackName, 'onModeChange'>,
     event: TestEndEvent<TestArgs>,
     error: Error | null,
   ): void {
-    const { tests, result } = event
-    const { hasAborted } = this.#runModel
-    if (error) {
-      this.#callbacksInvariant.onCallbackError(name, tests, hasAborted)
-      this.#logInvariant.onCallbackError(name, error, tests, hasAborted)
+    const { args, tests, result } = event
+    if (error && (name === 'onStart' || result)) {
+      // The test itself has not failed. After an abort of the run, and around a repeat for the user in the debugger, the error
+      // is only logged. If it is unknown whether the run has aborted, the error can count
+      this.#logInvariant.onStepError(name, tests, error)
+      let save: SaveExpectation | null = null
+      if (
+        !this.#runModel.hasAborted &&
+        !this.#callbacksInvariant.isRepeat(args)
+      ) {
+        save = this.#onVariantError({ error, args, tests })
+        // No onError comes after such an error. The run gets it right after this check, so no abort can come before it
+        this.#errorInvariant.onReported(tests)
+      }
+      this.#callbacksInvariant.failCallback(tests, error, save)
+    } else if (error) {
+      this.#onLaterError(name, tests, error)
     } else if (result) {
       // Only onEnd gets a result. The run counts the iterations of a test only when this callback throws nothing
-      this.#countIterations(result)
+      this.#countIterations(args, result)
     }
-    this.#callbacksInvariant.end(name, event)
-    // If it is unknown whether the run has aborted, both errors are possible
-    if (error && !hasAborted) {
-      this.#onVariantError(tests)
-      this.#onVariantErrorEnd(event, error)
-    }
-    if (name === 'onError' && (!error || hasAborted !== false)) {
-      this.#onVariantErrorEnd(event, event.error)
+    this.#endStep(name, tests)
+  }
+
+  /** Call at the end of a step, after its error. When the run is done with a failed test, the error of this test can end it */
+  #endStep(step: TestStep, tests: number): void {
+    const callbacks = this.#callbacksInvariant
+    const failedTest = callbacks.end(step, tests)
+    if (failedTest != null) {
+      this.#runModel.onVariantErrorEnd(failedTest)
+      if (this.#runModel.doesErrorEndRun) {
+        callbacks.onAbort(callbacks.getVariantError(failedTest))
+      }
     }
   }
 
@@ -475,6 +578,7 @@ export class RunChecker {
    * parallel run throws only its first one. So the first error of a check is kept here, and it aborts the run
    */
   #check<T>(func: () => T): T {
+    this.#timeLastEvent = this.#callController.clock.time.value()
     try {
       return func()
     } catch (err) {

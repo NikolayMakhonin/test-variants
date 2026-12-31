@@ -64,13 +64,18 @@ export type TestCase = {
   errorVariantIndexes: readonly number[]
   /** How often such a variant passes before each of its errors */
   retriesToError: number
-  /** What throws in a failing test: the test itself, a callback around it, or both */
+  /** What throws for a failing test: the test itself, the save of its variant, and the callbacks around it */
   errorSteps: readonly TestStep[]
   /** Which call of onModeChange throws, by its index, or null when none does */
   modeChangeErrorIndex: number | null
   callbackTypes: CallbackTypes
   /** How long the calls of async callbacks last, in the same way as testDurations. With 0, a call ends in a microtask */
   callbackDurations: readonly number[]
+  /**
+   * Whether a user stays in the debugger after each error of a test. The run then repeats its variant, unless the option
+   * pauseDebuggerOnError is false
+   */
+  isDebugged: boolean
   runOptions: RunOptions
   logOptions: LogOptions
 }
@@ -95,15 +100,12 @@ export function generateTestCase(options: StressTestArgs): TestCase {
   })
   const callbackTypes = generateCallbackTypes(rnd, options)
   const logOptions = generateLogOptions(rnd, options, testDurations)
+  const hasStore = !!saveErrorVariants
   return {
     isAsync: options.async,
     testDurations,
-    // The run does not wait for a test that has exceeded its timeout. A test that ignored its signal would go on then, and
-    // the checks would count it as still running
-    isAbortable:
-      runOptions.timeout != null ||
-      generateBoolean(rnd, options.abortableTests),
-    abortMoment: generateAbortMoment(rnd, options, callbackTypes),
+    isAbortable: generateBoolean(rnd, options.abortableTests),
+    abortMoment: generateAbortMoment(rnd, options, callbackTypes, hasStore),
     template,
     savedVariants: savedVariants.map(o => ({
       ...o,
@@ -124,10 +126,11 @@ export function generateTestCase(options: StressTestArgs): TestCase {
       variants.length,
     ),
     retriesToError: generateBoundaryInt(rnd, options.retriesToErrorMax),
-    errorSteps: generateErrorSteps(rnd, options, callbackTypes),
+    errorSteps: generateErrorSteps(rnd, options, callbackTypes, hasStore),
     modeChangeErrorIndex: generateModeChangeErrorIndex(rnd, options),
     callbackTypes,
     callbackDurations: generateCallbackDurations(rnd, options),
+    isDebugged: generateBoolean(rnd, options.withDebugger),
     runOptions,
     // When a run fails, the test repeats it with the whole log. Only progress and replay stay the same, because the timer of
     // the progress messages changes the course of the run: while the run waits for other events, the clock moves on to this

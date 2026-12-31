@@ -77,6 +77,7 @@ export function generateRunOptions(
       modes.length > 0 ? modes : randomItem(rnd, [modes, null, undefined]),
     limitTests: generateOptional(rnd, limitTests, null),
     limitTime: generateLimitTime(rnd, withTimeLimits),
+    pauseDebuggerOnError: generateOptional(rnd, randomBoolean(rnd), true),
   }
   deepFreezeJsonLike(runOptions)
   return runOptions

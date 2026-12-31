@@ -1,13 +1,13 @@
 import { compareJsonLike, type Obj } from '@flemist/simple-utils'
 import type { TemplateVariant } from '../iterator/types'
-import { TestVariantsError } from '../TestVariantsError'
 import type {
   ArgsWithSeed,
   SavedVariant,
   SaveErrorVariantsStore,
 } from '../types'
-import { abortWithErrorLog } from './abortWithErrorLog'
 import type { RunContext } from './createRunContext'
+import { FailedTest } from './FailedTest'
+import { handleFailedTest } from './handleFailedTest'
 
 /** A saved variant with the values that the templates give for it */
 type SavedTemplateVariant<Args extends Obj> = TemplateVariant<Args> &
@@ -111,19 +111,12 @@ async function testSavedVariant<Args extends Obj>(
   variant: SavedTemplateVariant<Args>,
 ): Promise<boolean> {
   const { indexes, location } = variant
-  const {
-    options,
-    callTest,
-    variantsIterator,
-    abortController,
-    state,
-    runLogger,
-    yieldToEventLoop,
-  } = runContext
-  const { attemptsPerVariant, useToFindBestError } = options.replayOptions
+  const { options, callTest, abortController, state, yieldToEventLoop } =
+    runContext
 
   /* eslint-disable no-await-in-loop -- Each attempt begins only after the end of the one before it */
-  for (let i = 0, len = attemptsPerVariant ?? 1; i < len; i++) {
+  const attemptsCount = options.replayOptions.attemptsPerVariant ?? 1
+  for (let i = 0; i < attemptsCount; i++) {
     await yieldToEventLoop()
     const args = getTestArgs(runContext, variant)
     // Now, because getSeed can have aborted the run too
@@ -132,26 +125,13 @@ async function testSavedVariant<Args extends Obj>(
     const { tests } = state
     state.tests++
     const runningTest = state.runningTests.add(tests, args)
-    try {
-      const result = await callTest(args, tests)
-      // There is no result when the abort of the run interrupted the test
-      if (result) {
-        state.iterationsAsync += result.iterationsAsync
-      }
-    } catch (error) {
-      runLogger.logSavedVariantFailed(location)
-      if (!options.findBestError || !useToFindBestError) {
-        // The signal of the tests gets the error of the test as its reason, as when a test of a mode ends the run
-        abortWithErrorLog(abortController, error, runLogger)
-        throw new TestVariantsError({ error, args, tests }, runLogger.format)
-      }
-      state.firstFailedTestIndex ??= tests
-      state.failedTests.delete(tests)
-      variantsIterator.addError({ error, args, tests }, indexes)
+    const result = await callTest(args, tests)
+    state.runningTests.delete(runningTest)
+    if (result instanceof FailedTest) {
+      await handleFailedTest(runContext, result, indexes, location)
       return false
-    } finally {
-      state.runningTests.delete(runningTest)
     }
+    state.iterationsAsync += result.iterationsAsync
   }
   /* eslint-enable no-await-in-loop */
   return true

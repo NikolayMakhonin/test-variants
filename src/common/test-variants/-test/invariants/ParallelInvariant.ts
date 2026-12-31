@@ -5,8 +5,8 @@ import type { RunOptions } from '../types'
 
 /**
  * Checks how many tests run at the same time: never more than the option parallel allows, and as many when enough async
- * tests come. The saved variants are tested one at a time. After an error, only one test runs with sequentialOnError, and
- * still several without it. After the end of the run, nothing goes on
+ * tests come and none fails. The saved variants are tested one at a time. After an error, only one test runs with
+ * sequentialOnError, and still several without it. After the end of the run, only the tests that it has given up go on
  */
 export class ParallelInvariant {
   readonly #callController: CallController
@@ -20,9 +20,7 @@ export class ParallelInvariant {
    * is over already
    */
   #tests = 0
-  /** The count of the saves that last now. Until its save ends, a failed test keeps its place among the parallel tests */
-  #currentSaves = 0
-  /** The greatest count of tests and saves at the same time. A test counts from its pick to the end of its last callback */
+  /** The greatest count of tests at the same time. A test counts from its pick to the end of its last callback or save */
   #maxConcurrent = 0
   /**
    * Whether as many async tests as allowed should run at the same time. This is not so if tests can end while the run
@@ -72,24 +70,23 @@ export class ParallelInvariant {
 
   /**
    * Call when the run has picked the variant of a test. `tests` is the index of the test, and activeCount the count of the
-   * tests that have begun and whose last callback has not ended yet, with this one
+   * tests that have begun and whose last step has not ended yet, with this one
    */
   onPick(tests: number, activeCount: number): void {
     const isAfterError = this.#isAfterError()
     const limit =
       isAfterError && this.#sequentialOnError ? 1 : this.#parallelLimit
-    const concurrent = activeCount + this.#currentSaves
-    if (concurrent > limit) {
+    if (activeCount > limit) {
       throw new Error(
-        `[test][ParallelInvariant] ${concurrent} tests and saves go on at the same time; expected at most: ${limit}`,
+        `[test][ParallelInvariant] ${activeCount} tests go on at the same time; expected at most: ${limit}`,
       )
     }
-    this.#maxConcurrent = Math.max(this.#maxConcurrent, concurrent)
+    this.#maxConcurrent = Math.max(this.#maxConcurrent, activeCount)
     if (isAfterError) {
       this.#pickedAfterError.add(tests)
       this.#maxConcurrentAfterError = Math.max(
         this.#maxConcurrentAfterError,
-        concurrent,
+        activeCount,
       )
     }
   }
@@ -108,27 +105,20 @@ export class ParallelInvariant {
     }
   }
 
-  /** Call when the run begins to save the variant of a failed test */
-  onSaveStart(): void {
-    this.#currentSaves++
-  }
-
-  /** Call when the save ends */
-  onSaveEnd(): void {
-    this.#currentSaves--
-  }
-
   /** Call when a test fails, before it throws */
   onVariantError(): void {
     this.#timeError ??= this.#callController.clock.time.value()
   }
 
-  /** Call after the end of the run. isAborted says whether an abort from outside or an error of onModeChange has ended it */
-  onRunEnd(isAborted: boolean): void {
+  /**
+   * Call after the end of the run. isAborted says whether an abort from outside or an error of onModeChange has ended it, and
+   * leftTestsCount how many tests can still go on, because the run has given them up
+   */
+  onRunEnd(isAborted: boolean, leftTestsCount: number): void {
     const { currentConcurrent } = this.#callController
-    if (currentConcurrent !== 0 || this.#currentSaves !== 0) {
+    if (currentConcurrent !== leftTestsCount) {
       throw new Error(
-        `[test][ParallelInvariant] ${currentConcurrent} tests and ${this.#currentSaves} saves still go on after the end of the run`,
+        `[test][ParallelInvariant] ${currentConcurrent} tests still go on after the end of the run; expected: ${leftTestsCount}`,
       )
     }
     // Such an end can come before the run has filled its slots
@@ -152,10 +142,11 @@ export class ParallelInvariant {
 
   /** Checks that async tests really ran at the same time */
   #checkIsParallel(): void {
-    // With sequentialOnError, an error can come before the run has reached its limit
-    const isSwitched = this.#sequentialOnError && this.#timeError != null
+    // An onStart can throw before the run has reached its limit. The next test then starts only when the run is done with
+    // this error, and the tests that run already can end meanwhile
+    const hasError = this.#timeError != null
     const expected = Math.min(this.#parallelLimit, this.#tests)
-    if (!isSwitched && this.#maxConcurrent < expected) {
+    if (!hasError && this.#maxConcurrent < expected) {
       throw new Error(
         `[test][ParallelInvariant] at most ${this.#maxConcurrent} of ${this.#tests} tests ran at the same time; expected: ${expected}`,
       )

@@ -1,58 +1,52 @@
 import { formatAny } from '@flemist/simple-utils'
 import { TestVariantsError } from '../../TestVariantsError'
-import type { TestErrorEvent, TestVariantsResult } from '../../types'
+import type { TestVariantsResult } from '../../types'
 import { getParallelLimit } from '../helpers/getParallelLimit'
 import type { RunModel } from '../RunModel'
 import type { RunOptions, TestArgs } from '../types'
 
 /**
- * Checks which args a run saves into its store: those of the error that ends it, or with findBestError those of each new
- * best error. The run never saves the args of a saved variant again
+ * Whether the run saves the variant of an error right after this error. A parallel run handles the errors of one moment in an
+ * unknown order, and saves only some of them, so 'maybe' says that both are right
+ */
+export type SaveExpectation = 'yes' | 'maybe' | 'no'
+
+/**
+ * Tells which variants a run should save into its store: that of the error that ends it, or with findBestError that of each
+ * new best error, but never a saved variant again. At the end of the run, checks that it has saved the variant of its error
+ * last
  */
 export class SavesInvariant {
+  readonly #runOptions: RunOptions
   readonly #runModel: RunModel
-  readonly #hasStore: boolean
   readonly #isParallel: boolean
-  /** The args of the errors that the run can save, by the error */
-  readonly #errorArgs = new Map<unknown, TestArgs>()
-  /** Those of these args that the run has not saved yet */
-  readonly #unsaved = new Set<TestArgs>()
   #savedLast: TestArgs | null = null
-  /** Whether a variant has failed, also a saved one */
-  #hasError = false
+  #savesCount = 0
 
   constructor(runOptions: RunOptions, runModel: RunModel) {
+    this.#runOptions = runOptions
     this.#runModel = runModel
-    this.#hasStore = !!runOptions.saveErrorVariants
     this.#isParallel = getParallelLimit(runOptions.parallel) > 1
   }
 
-  /** Call after the last callback of a failed test, with the error that the run should take for its variant */
-  onError(
-    { error, args }: TestErrorEvent<TestArgs>,
-    variantIndex: number,
-  ): void {
-    // An error that does not limit the run is the best one only if it is the first. A parallel run handles the errors of one
-    // moment in an unknown order, so there, each of them can be a new best one
-    const canBeBest =
-      this.#isParallel ||
-      !this.#hasError ||
-      this.#runModel.isBestError(variantIndex)
-    this.#hasError = true
-    if (this.#hasStore && canBeBest && !this.#runModel.isReplay) {
-      this.#errorArgs.set(error, args)
-      this.#unsaved.add(args)
+  /** Call when a variant has failed, after the model has got its error. `tests` is the index of the failed test */
+  getExpectation(variantIndex: number, tests: number): SaveExpectation {
+    const runModel = this.#runModel
+    if (
+      !this.#runOptions.saveErrorVariants ||
+      runModel.isReplay ||
+      !runModel.canErrorCount(variantIndex, tests)
+    ) {
+      return 'no'
     }
+    // If it is unknown whether the run has aborted, it is also unknown whether the error counts
+    return this.#isParallel || runModel.hasAborted == null ? 'maybe' : 'yes'
   }
 
   /** Call when the run begins to save the args */
   onSaveStart(args: TestArgs): void {
-    if (!this.#unsaved.delete(args)) {
-      throw new Error(
-        `[test][SavesInvariant] the run saves ${formatAny(args)}; expected: one of ${formatAny([...this.#unsaved])}`,
-      )
-    }
     this.#savedLast = args
+    this.#savesCount++
   }
 
   /** Call after the end of the run, with what it has returned or thrown */
@@ -60,18 +54,20 @@ export class SavesInvariant {
     result: null | TestVariantsResult<TestArgs>,
     caughtError: unknown,
   ): void {
-    const runError: unknown = result ? result.bestError : caughtError
-    // The error of a failed test is the cause of what the run throws or returns for it
-    const error: unknown =
-      runError instanceof TestVariantsError ? runError.cause : runError
-    // There are none when the run ends without an error, with that of a saved variant, or by an abort
-    const args = this.#errorArgs.get(error)
-    const isLastWrong = args != null && args !== this.#savedLast
-    // A parallel run does not save an error that comes after a better one
-    const isMissing = !this.#isParallel && this.#unsaved.size > 0
-    if (isLastWrong || isMissing) {
+    const error: unknown = result ? result.bestError : caughtError
+    const { saveErrorVariants, findBestError } = this.#runOptions
+    if (
+      !saveErrorVariants ||
+      !(error instanceof TestVariantsError) ||
+      this.#runModel.isReplayTest(error.tests)
+    ) {
+      return
+    }
+    // Without findBestError, only the error that ends the run gets a save
+    const isCountWrong = !findBestError && this.#savesCount !== 1
+    if (error.args !== this.#savedLast || isCountWrong) {
       throw new Error(
-        `[test][SavesInvariant] the run ends with ${formatAny(error)}; the args that it has saved last: ${formatAny(this.#savedLast)}; the args that it could save and has not: ${formatAny([...this.#unsaved])}`,
+        `[test][SavesInvariant] the run ends with the error of the args ${formatAny(error.args)}; the args that it has saved last: ${formatAny(this.#savedLast)}; the count of its saves: ${this.#savesCount}`,
       )
     }
   }

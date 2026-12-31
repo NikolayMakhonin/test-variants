@@ -1,4 +1,4 @@
-/** A test that has started and not ended yet */
+/** A test that has started, and that the run is not done with */
 export type RunningTest = {
   /** The index of the test in the run */
   readonly index: number
@@ -8,8 +8,9 @@ export type RunningTest = {
 }
 
 /**
- * The tests of a run that have started and not ended yet. A test belongs to them until its last callback has ended. Only an
- * async test can be found here, because no other code runs before the end of a sync one
+ * The tests of a run that have started, and that the run is not done with. A test belongs to them until its last callback
+ * and the save of its variant have ended. While a sync test itself runs, nobody can find it here, because no other code runs
+ * before its end
  */
 export class RunningTests {
   /** In any order, because the last test takes the place of each one that ends. So an end takes the same time for any count */

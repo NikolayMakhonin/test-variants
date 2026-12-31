@@ -7,6 +7,7 @@ import { RunLogger } from '../log/RunLogger'
 import type { TestVariantsRunOptions, TestVariantsTest } from '../types'
 import { createCallTest } from './createCallTest'
 import { createRunState } from './createRunState'
+import { FailedTest } from './FailedTest'
 
 type Args = { a: number }
 
@@ -15,13 +16,13 @@ describe('createCallTest perf', () => {
   // function. Each measured function runs many tests, beside which a step and an await are short
   const TESTS_COUNT = 100
   const ERROR = new Error('error')
-  const CALLBACKS = { onStart() {}, onEnd() {}, onError() {} }
+  const CALLBACKS = { onStart() {}, onEnd() {} }
 
   function create(
     test: TestVariantsTest<Args>,
     options?: TestVariantsRunOptions<Args>,
   ) {
-    const state = createRunState()
+    const state = createRunState<Args>()
     return createCallTest(test, {
       ...options,
       testOptions: {
@@ -49,7 +50,9 @@ describe('createCallTest perf', () => {
       let sum = 0
       for (let i = 0; i < TESTS_COUNT; i++) {
         const result = callTest({ a: i }, i)
-        if (result && 'iterationsSync' in result) {
+        if (result instanceof FailedTest) {
+          sum--
+        } else if ('iterationsSync' in result) {
           sum += result.iterationsSync
         }
       }
@@ -66,7 +69,7 @@ describe('createCallTest perf', () => {
       let sum = 0
       for (let i = 0; i < TESTS_COUNT; i++) {
         const result = await callTest({ a: i }, i)
-        if (result) {
+        if (!(result instanceof FailedTest)) {
           sum += result.iterationsAsync
         }
       }
@@ -93,31 +96,16 @@ describe('createCallTest perf', () => {
     }
   }
 
-  // The handling of an error, without the time that the creation of the error takes
-  function createRepeatedFail(options?: TestVariantsRunOptions<Args>) {
-    const callTest = create(() => {
-      throw ERROR
-    }, options)
-    return async () => {
-      let count = 0
-      for (let i = 0; i < TESTS_COUNT; i++) {
-        try {
-          await callTest({ a: i }, i)
-        } catch (error) {
-          if (error === ERROR) {
-            count++
-          }
-        }
-      }
-      return count
-    }
-  }
-
   function testSync() {}
 
   async function testAsync() {}
 
-  it('sync tests: alone, with callbacks, and with a timeout', () => {
+  // Without the time that the creation of the error takes
+  function testFailing() {
+    throw ERROR
+  }
+
+  it('sync tests: alone, with callbacks, with a timeout, and failing', () => {
     const result = calcPerformance({
       time: 3000,
       timeGc: 1000,
@@ -126,6 +114,7 @@ describe('createCallTest perf', () => {
         createRepeatedSync(testSync),
         createRepeatedSync(testSync, CALLBACKS),
         createRepeatedSync(testSync, { timeout: 1000 }),
+        createRepeatedSync(testFailing),
       ],
     })
     console.log(
@@ -133,27 +122,8 @@ describe('createCallTest perf', () => {
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [44933 +/- 866, 56112 +/- 1534, 61240 +/- 8778]
-    // gc.allocatedBytes.absoluteDiff: [41600 +/- 0, 50395 +/- 23, 84000 +/- 0]
-  })
-
-  it('failing sync tests: alone, and with callbacks', async () => {
-    const result = await calcPerformanceAsync({
-      time: 3000,
-      timeGc: 1000,
-      funcs: [
-        () => {},
-        createRepeatedFail({ pauseDebuggerOnError: false }),
-        createRepeatedFail({ ...CALLBACKS, pauseDebuggerOnError: false }),
-      ],
-    })
-    console.log(
-      '[test][createCallTest] measured failing tests' +
-        `\nresult:\n${inspect(result, { depth: null })}\n`,
-    )
-    // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [551477 +/- 3929, 343553 +/- 15380]
-    // gc.allocatedBytes.absoluteDiff: [99355 +/- 23, 181755 +/- 23]
+    // cycles.absoluteDiff: [50422 +/- 1854, 52601 +/- 4189, 66332 +/- 1169, 136483 +/- 4435]
+    // gc.allocatedBytes.absoluteDiff: [31200 +/- 0, 43467 +/- 18347, 73595 +/- 23, 43200 +/- 0]
   })
 
   it('async tests: alone, with callbacks, and with a timeout, also ten at a time', async () => {
@@ -173,7 +143,7 @@ describe('createCallTest perf', () => {
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
     // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
-    // cycles.absoluteDiff: [79700 +/- 1147, 97207 +/- 1057, 320168 +/- 28188, 248564 +/- 17851]
-    // gc.allocatedBytes.absoluteDiff: [81768 +/- 0, 96963 +/- 23, 246035 +/- 4587, 227475 +/- 4587]
+    // cycles.absoluteDiff: [88037 +/- 1231, 85427 +/- 3020, 346282 +/- 17297, 244270 +/- 10061]
+    // gc.allocatedBytes.absoluteDiff: [75368 +/- 0, 75368 +/- 0, 244168 +/- 0, 221608 +/- 0]
   })
 })

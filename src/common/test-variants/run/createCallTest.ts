@@ -1,6 +1,5 @@
 import {
   type IClock,
-  type IClockTime,
   isPromiseLike,
   type Obj,
   type PromiseLikeOrValue,
@@ -10,51 +9,46 @@ import {
 import type { RunLogger } from '../log/RunLogger'
 import type {
   ArgsWithSeed,
+  OnTestEndCallback,
+  TestEndEvent,
   TestIterations,
+  TestStartEvent,
   TestVariantsRunOptions,
   TestVariantsTest,
   TestVariantsTestOptions,
   TestVariantsTestResult,
 } from '../types'
-import { callWithErrorLog } from './callWithErrorLog'
-import { callWithTimeout, createTimeoutError } from './callWithTimeout'
+import {
+  callWithTimeout,
+  createTimeoutError,
+  InterruptedCall,
+} from './callWithTimeout'
 import type { RunState } from './createRunState'
+import { type FailedCallback, FailedTest } from './FailedTest'
 
 /**
- * Runs one test with its callbacks, and gives its iterations. Throws the error of a failed test after its report. The
- * result is null if the test or a callback around it fails after an abort of the run, or if the abort keeps the test from
- * starting
+ * Runs one test, with onStart before it and onEnd after it, and gives its iterations. If the test or one of these callbacks
+ * fails, or if an abort of the run keeps the test from starting, gives the failure instead. For a test that has failed
+ * itself, onEnd is not called yet then
  */
 export type CallTest<Args extends Obj> = (
   args: ArgsWithSeed<Args>,
   /** How many tests have started before this one */
   tests: number,
-) => PromiseOrValue<TestIterations | null>
+  /** With true, the test repeats a failed one for a user in the debugger. It then has no timeout, and is not reported */
+  isRepeat?: null | boolean,
+) => PromiseOrValue<TestIterations | FailedTest<Args>>
 
 type CallTestOptions<Args extends Obj> = Pick<
   TestVariantsRunOptions<Args>,
-  'onStart' | 'onEnd' | 'onError' | 'timeout' | 'pauseDebuggerOnError'
+  'onStart' | 'onEnd' | 'timeout'
 > & {
   /** The second argument of the test. With a timeout, each test gets a signal of its own, which also aborts with this one */
   testOptions: TestVariantsTestOptions
-  runLogger: Pick<RunLogger, 'logTestError' | 'logError' | 'logDebug'>
+  /** Only for the failures, which log what fails after them */
+  runLogger: Pick<RunLogger, 'logError' | 'format'>
   clockInternal: IClock
-  state: RunState
-}
-
-/** In milliseconds. A `debugger` statement that takes longer has stopped in a debugger */
-const DEBUG_PAUSE_MIN = 50
-const DEBUG_REPEATS_MAX = 5
-
-/**
- * Stops at a `debugger` statement if a debugger is attached. Returns whether the user has stayed there, which they do to
- * step through the code
- */
-function pauseInDebugger(clockTime: IClockTime): boolean {
-  const timeStart = clockTime.value()
-  // eslint-disable-next-line no-debugger -- The user debugs a failed test from here
-  debugger
-  return clockTime.value() - timeStart > DEBUG_PAUSE_MIN
+  state: RunState<Args>
 }
 
 function normalizeTestResult(
@@ -87,9 +81,8 @@ export function createCallTest<Args extends Obj>(
   test: TestVariantsTest<Args>,
   options: CallTestOptions<Args>,
 ): CallTest<Args> {
-  const { onStart, onEnd, onError, testOptions, runLogger, state } = options
+  const { onStart, onEnd, testOptions, runLogger, state } = options
   const { abortSignal } = testOptions
-  const pauseDebuggerOnError = options.pauseDebuggerOnError ?? true
   const clockTime = options.clockInternal.time
 
   /** Call at the end of a test. Returns how long it has taken */
@@ -104,45 +97,45 @@ export function createCallTest<Args extends Obj>(
     return duration
   }
 
-  /**
-   * Runs the test with its callbacks. If it fails, its error is reported and thrown. But if it fails after an abort of the
-   * run, or as a repeat in the debugger, the result is null
-   */
   function callTest(
     args: ArgsWithSeed<Args>,
     tests: number,
     isRepeat?: null | boolean,
-  ): PromiseOrValue<TestIterations | null> {
-    const promiseOrInterrupted =
-      onStart &&
-      callWithErrorLog(
-        'onStart',
-        onStart,
-        { args, tests },
-        abortSignal,
-        runLogger,
-      )
-    if (isPromiseLike(promiseOrInterrupted)) {
-      return promiseOrInterrupted.then(isInterrupted =>
-        isInterrupted ? null : callTestAfterStart(args, tests, isRepeat),
-      )
+  ): PromiseOrValue<TestIterations | FailedTest<Args>> {
+    if (!onStart) {
+      return callTestAfterStart(args, tests, isRepeat)
     }
-    return promiseOrInterrupted
-      ? null
+    const event: TestStartEvent<Args> = { args, tests }
+
+    function onStartFail(error: unknown): FailedTest<Args> {
+      return failTest(error, event, isRepeat, 'onStart')
+    }
+
+    let promiseOrVoid: PromiseLikeOrValue<void>
+    try {
+      promiseOrVoid = onStart(event)
+    } catch (error) {
+      return onStartFail(error)
+    }
+    return isPromiseLike(promiseOrVoid)
+      ? promiseLikeToPromise(promiseOrVoid).then(
+          () => callTestAfterStart(args, tests, isRepeat),
+          onStartFail,
+        )
       : callTestAfterStart(args, tests, isRepeat)
   }
 
   /** The part of callTest after onStart */
-  // eslint-disable-next-line max-lines-per-function -- Its two ends, onTestSuccess and onTestFail, share the start and the timeout of the test
+  // eslint-disable-next-line max-lines-per-function -- Its two ends, onTestEnd and onTestFail, share the start and the timeout of the test
   function callTestAfterStart(
     args: ArgsWithSeed<Args>,
     tests: number,
     isRepeat: null | undefined | boolean,
-  ): PromiseOrValue<TestIterations | null> {
+  ): PromiseOrValue<TestIterations | FailedTest<Args>> {
     // The run can have been aborted while onStart lasted. The test then ends like one that the abort has interrupted, so that
     // onEnd can close what onStart has opened
     if (abortSignal.aborted) {
-      return endFailedTest(abortSignal.reason, args, tests, isRepeat)
+      return failTest(abortSignal.reason, { args, tests }, isRepeat)
     }
 
     const timeStart = clockTime.value()
@@ -150,40 +143,33 @@ export function createCallTest<Args extends Obj>(
     state.timeLastTest = timeStart
     let timeout: null | undefined | number
 
-    function onTestSuccess(
-      value: TestVariantsTestResult,
+    /** Call it when the test has ended without an error, or when its timeout has interrupted it */
+    function onTestEnd(
+      value: TestVariantsTestResult | InterruptedCall,
       isAsync: boolean,
-    ): PromiseOrValue<TestIterations | null> {
+    ): PromiseOrValue<TestIterations | FailedTest<Args>> {
       const duration = recordTestEnd(timeStart)
+      if (value instanceof InterruptedCall) {
+        return failTest(value.error, { args, tests }, isRepeat, null, value)
+      }
       // No timer can interrupt a test while it blocks the thread, so it can end by itself after its timeout
       if (timeout && duration > timeout) {
-        return onTestFail(createTimeoutError(timeout))
+        return failTest(createTimeoutError(timeout), { args, tests }, isRepeat)
       }
-
       const result = normalizeTestResult(value, isAsync)
-      const promiseOrInterrupted =
-        onEnd &&
-        callWithErrorLog(
-          'onEnd',
-          onEnd,
-          { args, tests, result },
-          abortSignal,
-          runLogger,
-        )
-      if (isPromiseLike(promiseOrInterrupted)) {
-        return promiseOrInterrupted.then(isInterrupted =>
-          isInterrupted ? null : result,
-        )
-      }
-      return promiseOrInterrupted ? null : result
+      return onEnd
+        ? endPassedTest(onEnd, args, tests, result, isRepeat)
+        : result
     }
 
-    function onTestFail(error: unknown): Promise<null> {
+    function onTestFail(error: unknown): FailedTest<Args> {
       recordTestEnd(timeStart)
-      return endFailedTest(error, args, tests, isRepeat)
+      return failTest(error, { args, tests }, isRepeat)
     }
 
-    let promiseOrValue: PromiseLikeOrValue<TestVariantsTestResult>
+    let promiseOrValue: PromiseLikeOrValue<
+      TestVariantsTestResult | InterruptedCall
+    >
     try {
       timeout =
         typeof options.timeout === 'function'
@@ -201,7 +187,7 @@ export function createCallTest<Args extends Obj>(
             abortSignal,
             timeout,
             timeStart,
-            options,
+            clockTime,
           )
         : test(args, testOptions)
     } catch (error) {
@@ -210,81 +196,64 @@ export function createCallTest<Args extends Obj>(
 
     return isPromiseLike(promiseOrValue)
       ? promiseLikeToPromise(promiseOrValue).then(
-          value => onTestSuccess(value, true),
+          value => onTestEnd(value, true),
           onTestFail,
         )
-      : onTestSuccess(promiseOrValue, false)
+      : onTestEnd(promiseOrValue, false)
+  }
+
+  /** Calls onEnd for a test that has passed. Gives the result of the test, or its failure if onEnd throws */
+  function endPassedTest(
+    callback: OnTestEndCallback<Args>,
+    args: ArgsWithSeed<Args>,
+    tests: number,
+    result: TestIterations,
+    isRepeat: null | undefined | boolean,
+  ): PromiseOrValue<TestIterations | FailedTest<Args>> {
+    const event: TestEndEvent<Args> = { args, tests, result }
+
+    function onEndFail(error: unknown): FailedTest<Args> {
+      return failTest(error, event, isRepeat, 'onEnd')
+    }
+
+    let promiseOrVoid: PromiseLikeOrValue<void>
+    try {
+      promiseOrVoid = callback(event)
+    } catch (error) {
+      return onEndFail(error)
+    }
+    return isPromiseLike(promiseOrVoid)
+      ? promiseLikeToPromise(promiseOrVoid).then(() => result, onEndFail)
+      : result
   }
 
   /**
-   * Calls onEnd for a test that has failed, or that an abort of the run has kept from running, and gives null. But if the
-   * error counts as one of the variant, it is also logged before, and given to onError after. Then the user can debug the
-   * variant, and at last the error is thrown
+   * Gives the failure of a test. Call it at the moment when the test fails, because the run should start no other test from
+   * then on. If a callback has thrown the error, callbackName names it, and `event` is the one that it has got
    */
-  async function endFailedTest(
+  function failTest(
     error: unknown,
-    args: ArgsWithSeed<Args>,
-    tests: number,
+    event: TestStartEvent<Args>,
     isRepeat: null | undefined | boolean,
-  ): Promise<null> {
+    callbackName?: null | FailedCallback<Args>['name'],
+    interruptedCall?: null | InterruptedCall,
+  ): FailedTest<Args> {
+    const { args, tests } = event
     // An abort of the run, by the user or by the error of another variant, makes the running tests fail too. Such an error
-    // tells nothing about its own variant. An abort that comes later, while onEnd lasts, is not the reason of the error
+    // tells nothing about its own variant. An abort that comes later is not the reason of the error
     const isReported = !isRepeat && !abortSignal.aborted
     if (isReported) {
       state.firstFailedTestIndex ??= tests
-      state.failedTests.add(tests)
-      // The log comes before the callbacks, because one of them can fail, never end, or end the process
-      runLogger.logTestError(args, tests, error)
     }
-    if (onEnd) {
-      await callWithErrorLog(
-        'onEnd',
-        onEnd,
-        { args, tests, error },
-        abortSignal,
-        runLogger,
-      )
-    }
-    if (!isReported) {
-      return null
-    }
-    if (onError) {
-      await callWithErrorLog(
-        'onError',
-        onError,
-        { error, args, tests },
-        abortSignal,
-        runLogger,
-      )
-    }
-    if (pauseDebuggerOnError && pauseInDebugger(clockTime)) {
-      await debugVariant(args)
-    }
-    throw error
-  }
-
-  /**
-   * Repeats a failed variant as long as it fails and the user stays in the debugger. The repeats should not change the
-   * result of the run, because a process that the system stops for a while looks the same as one whose user stays in the
-   * debugger
-   */
-  async function debugVariant(args: ArgsWithSeed<Args>): Promise<void> {
-    for (let i = 0; i < DEBUG_REPEATS_MAX; i++) {
-      runLogger.logDebug(`debug iteration: ${i}`)
-      const { tests } = state
-      state.tests++
-      try {
-        // eslint-disable-next-line no-await-in-loop -- The user steps through one repeat after another
-        if (await callTest(args, tests, true)) {
-          return
-        }
-      } catch {
-        // An error of a callback, which is logged already. The repeat has failed by it
-      }
-      if (abortSignal.aborted || !pauseInDebugger(clockTime)) {
-        return
-      }
-    }
+    state.failedTests.add(tests)
+    return new FailedTest(runLogger, {
+      error,
+      args,
+      tests,
+      isReported,
+      failedCallback: callbackName ? { name: callbackName, event } : null,
+      interruptedCall,
+    })
   }
 
   return callTest

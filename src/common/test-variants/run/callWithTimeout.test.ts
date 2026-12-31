@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   AbortControllerFast,
   type IAbortSignalFast,
@@ -9,8 +9,9 @@ import {
   type PromiseLikeOrValue,
   TIMEOUT_MAXIMUM,
   TimeoutError,
+  waitMicrotasks,
 } from '@flemist/simple-utils'
-import { callWithTimeout } from './callWithTimeout'
+import { callWithTimeout, InterruptedCall } from './callWithTimeout'
 
 describe('callWithTimeout', () => {
   const ERROR = new Error('error of func')
@@ -21,12 +22,10 @@ describe('callWithTimeout', () => {
     timeout = 10,
     timeBefore = 0,
   ) {
-    const clockInternal = new ClockMock()
-    const clockTime = clockInternal.time
+    const clockTime = new ClockMock().time
     const timeStart = clockTime.value()
     clockTime.addValue(timeBefore)
     const abortController = new AbortControllerFast()
-    const logError = vi.fn()
     let signal!: IAbortSignalFast
     const result = callWithTimeout(
       abortSignal => {
@@ -36,13 +35,32 @@ describe('callWithTimeout', () => {
       abortController.signal,
       timeout,
       timeStart,
-      { clockInternal, runLogger: { logError } },
+      clockTime,
     )
-    return { clockTime, abortController, logError, signal, result }
+    return { clockTime, abortController, signal, result }
   }
 
   function waitForever() {
     return new Promise<never>(() => {})
+  }
+
+  /** Whether the promise has ended by now */
+  async function hasEnded(promise: unknown): Promise<boolean> {
+    let isPending = false
+    await Promise.race([
+      promise,
+      waitMicrotasks().then(() => {
+        isPending = true
+      }),
+    ])
+    return !isPending
+  }
+
+  /** Waits for a result that has to be an InterruptedCall */
+  async function getInterruptedCall(result: unknown): Promise<InterruptedCall> {
+    const call = await result
+    expect(call).toBeInstanceOf(InterruptedCall)
+    return call as InterruptedCall
   }
 
   it('a result that is no promise comes back as it is, and starts no timer', () => {
@@ -79,46 +97,68 @@ describe('callWithTimeout', () => {
     await expect(createCall(() => thenable).result).resolves.toBe('result')
   })
 
-  it('1 ms after the timeout, the wait ends with the TimeoutError with which the signal aborts', async () => {
+  it('1 ms after the timeout, the wait ends with an InterruptedCall, by which the caller can abort the signal', async () => {
     const { clockTime, signal, result } = createCall(waitForever)
     clockTime.addValue(10)
-    expect(signal.aborted).toBe(false)
+    expect(await hasEnded(result)).toBe(false)
     clockTime.addValue(1)
-    expect(signal.reason).toBeInstanceOf(TimeoutError)
-    await expect(result).rejects.toBe(signal.reason)
-    await expect(result).rejects.toThrow(
-      '[test-variants] test timeout 10ms exceeded',
-    )
+    const { error, abortController } = await getInterruptedCall(result)
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect(error.message).toBe('[test-variants] test timeout 10ms exceeded')
+    expect(signal.aborted).toBe(false)
+    abortController.abort(error)
+    expect(signal.reason).toBe(error)
   })
 
   it('the timeout counts from timeStart, and the time that is left is rounded up', async () => {
     // 10 - 5.25 = 4.75 ms are left, so the timer gets 5 + 1 ms
-    const { clockTime, signal, result } = createCall(waitForever, 10, 5.25)
+    const { clockTime, result } = createCall(waitForever, 10, 5.25)
     clockTime.addValue(5.75)
-    expect(signal.aborted).toBe(false)
+    expect(await hasEnded(result)).toBe(false)
     clockTime.addValue(0.25)
-    await expect(result).rejects.toThrow(TimeoutError)
+    await getInterruptedCall(result)
   })
 
   it('a timeout of Infinity ends the wait after the longest time that a timer can take, 24.8 days', async () => {
     // A platform runs a timer with a longer time at once, and this clock throws for it
-    const { clockTime, signal, result } = createCall(waitForever, Infinity)
+    const { clockTime, result } = createCall(waitForever, Infinity)
     clockTime.addValue(TIMEOUT_MAXIMUM - 1)
-    expect(signal.aborted).toBe(false)
+    expect(await hasEnded(result)).toBe(false)
     clockTime.addValue(1)
-    await expect(result).rejects.toThrow(TimeoutError)
+    await getInterruptedCall(result)
   })
 
-  it('an error that a subscriber of the signal throws at the timeout goes into the log, and not out of the timer', async () => {
-    const { clockTime, logError, signal, result } = createCall(waitForever)
-    signal.subscribe(() => {
-      throw ERROR
-    })
+  it('the promise `ended` of an interrupted call resolves at the end of the call, but at the latest after the timeout once more', async () => {
+    // The call ends 5 ms after its interruption
+    for (const isFailing of [false, true]) {
+      const { clockTime, result } = createCall(
+        time =>
+          new Promise((resolve, reject) => {
+            time.setTimeout(() => {
+              if (isFailing) {
+                reject(ERROR)
+              } else {
+                resolve('result')
+              }
+            }, 16)
+          }),
+      )
+      clockTime.addValue(11)
+      const { ended } = await getInterruptedCall(result)
+      clockTime.addValue(4)
+      expect(await hasEnded(ended)).toBe(false)
+      clockTime.addValue(1)
+      expect(await hasEnded(ended)).toBe(true)
+      expect(clockTime.queueSize).toBe(0)
+    }
+
+    const { clockTime, result } = createCall(waitForever)
     clockTime.addValue(11)
-    await expect(result).rejects.toThrow(TimeoutError)
-    expect(logError.mock.calls).toEqual([
-      [expect.any(String), signal.reason, ERROR],
-    ])
+    const { ended } = await getInterruptedCall(result)
+    clockTime.addValue(9)
+    expect(await hasEnded(ended)).toBe(false)
+    clockTime.addValue(1)
+    expect(await hasEnded(ended)).toBe(true)
   })
 
   it('an abort of abortSignal aborts the signal of func, but the wait goes on', async () => {

@@ -21,12 +21,6 @@ describe('abortWithErrorLog', () => {
       getLogged(() => {
         throw error
       }),
-    ).toEqual([
-      [
-        'error in a subscriber of abortSignal, reason of the abort',
-        reason,
-        error,
-      ],
-    ])
+    ).toEqual([['error in a subscriber of abortSignal', { reason }, error]])
   })
 })

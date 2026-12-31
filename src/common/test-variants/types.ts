@@ -57,6 +57,9 @@ export type CreateTestVariantsOptions<Args extends Obj> = {
  * Runs the test with the variants that the templates give, as the options say. The promise rejects with the error that ends
  * the run. The error of a failed test comes as a TestVariantsError, which names its variant. With findBestError, an error
  * of a test does not end the run, and the promise rejects at the end with the best error.
+ * If a run comes to its end without an error, but has tested no variant besides the saved ones, it rejects too, because it
+ * has checked nothing new. Then the templates give no variant, or the saved variants have taken all of limitTime. But a run
+ * whose tests are turned off by a 0 in its options, such as `limitTests: 0`, passes.
  * The template of an arg is an array of its values, or a function that gives this array. The function gets the args that
  * stand before its own one in the templates, and can give any values for them, also other ones at each call. But with
  * findBestError, it should always give the same values for the same args, because the run then knows a failed variant by the
@@ -109,7 +112,7 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   /**
    * How many milliseconds the run can take. After this time it starts no other test, but it does not interrupt a
    * running one. Use `timeout` for that. The limit never ends the tests of the saved variants, but their time counts
-   * too. By default, there is no limit
+   * too. If they take all of it, the run rejects after them, because it has tested nothing new. By default, there is no limit
    */
   limitTime?: null | number
   /**
@@ -120,14 +123,16 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
   getSeed?: null | ((params: GetSeedParams) => unknown)
   /**
    * How many async tests can run at the same time. true means any number of them, and false means one. If a test fails, no
-   * other test starts until onEnd and onError have ended for it. Then the run aborts the signals of the other running
-   * tests, and ends when they have ended. With findBestError, it lets them go on, and starts further tests. Default: 1
+   * other test starts until its variant is saved, and onEnd and onError have ended for it. Then the run aborts the signals
+   * of the other running tests, and ends when they have ended. With findBestError, it lets them go on, and starts further
+   * tests. Default: 1
    */
   parallel?: null | number | boolean | ParallelOptions
   /**
    * How many milliseconds a test can take, or a function that gives this number for each test. A test that takes longer
-   * fails with a TimeoutError. If it is async, its signal aborts after this time, and the run does not wait for its end.
-   * With null, undefined, or 0, there is no limit
+   * fails with a TimeoutError. If it is async, its signal aborts after this time. The run then waits for the end of the
+   * test, so that what the test still does, such as closing a connection, does not meet the next one. But the run waits no
+   * longer than this time once more, and then goes on beside the test. With null, undefined, or 0, there is no limit
    */
   timeout?:
     null | number | ((args: ArgsWithSeed<Args>) => number | null | undefined)
@@ -147,8 +152,10 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
    */
   findBestError?: null | boolean | FindBestErrorOptions
   /**
-   * Saves the variant of an error into a file, and tests all saved variants at the start of each later run. A browser has no
-   * files. There, this option does nothing unless you pass createSaveErrorVariantsStore to createTestVariants.
+   * Saves the variant of an error into a file, before onEnd and onError are called for it, and tests all saved variants at
+   * the start of each later run. An error of the save does not take the place of the error of the test: the log shows it,
+   * and `laterErrors` of the TestVariantsError holds it. A browser has no files. There, this option does nothing unless you
+   * pass createSaveErrorVariantsStore to createTestVariants.
    * The templates can change after a save. If a file lacks an arg of the templates, the arg gets the first value of its
    * template. But if the template lists undefined, the arg is undefined, because JSON leaves such an arg out of the file. If
    * a file has a value that is not in the templates, the run skips it. If a file has an arg without a template, no run can
@@ -168,13 +175,14 @@ export type TestVariantsRunOptions<Args extends Obj = Obj, SavedArgs = Args> = {
    */
   onStart?: null | OnTestStartCallback<Args>
   /**
-   * Called after each test, also after a failed one. If it throws, the variant counts as failed with this error, and
-   * onError is not called for it
+   * Called after each test, also after a failed one. If it throws after a test that has passed, the variant counts as
+   * failed with this error, and onError is not called for it. If it throws after a failed test, its error does not take the
+   * place of the error of the test, but goes into the log and into `laterErrors` of the TestVariantsError
    */
   onEnd?: null | OnTestEndCallback<Args>
   /**
    * Called after onEnd if the test has failed, but not if it has failed after an abort of the run, by abortSignal or by
-   * an error of a parallel test. If it throws, its error takes the place of the error of the test
+   * an error of a parallel test. If it throws, its error goes the same way as one of onEnd after a failed test
    */
   onError?: null | OnErrorCallback<Args>
   /**
@@ -375,7 +383,8 @@ export type CreateSaveErrorVariantsStore<Args extends Obj> = <SavedArgs>(
 export type SaveErrorVariantsStore<Args extends Obj> = {
   /**
    * Saves the variant in place of the one that the run has saved before, and gives its location, as `load` gives it. A call
-   * can come before the last one has ended. Then the variant of the later call has to stay
+   * can come before the last one has ended. Then the variant of the later call has to stay. If it throws, the run tells
+   * this error beside that of the test
    */
   save: (args: ArgsWithSeed<Args>) => PromiseLikeOrValue<string>
   /** Gives the variants that all runs have saved, the newest one first. The run calls it once, before its first test */
@@ -462,10 +471,11 @@ export type TestVariantsLogOptions = {
   /** The end of the run, unless an error or an abort has ended it. Default: true */
   completed?: null | boolean
   /**
-   * An error of a template, getSeed, timeout, or a test, with the args, but not if the test has failed after an abort of
-   * the run. The path of the file into which the run has saved the variant of a failed test, and that of the file with a
-   * saved variant that has failed. An error of a callback, with its event. An error of a subscriber of the signal of a
-   * test, with the reason of the abort, unless the run rejects with this error. Default: true
+   * An error of a template, getSeed, timeout, a test, the save of its variant, or the search of findBestError, with the
+   * args, but not if the test has failed after an abort of the run. The path of the file into which the run has saved the
+   * variant of a failed test, and that of the file with a saved variant that has failed. An error of a callback, with its
+   * event. An error of a subscriber of the signal of a test, with the reason of the abort, unless the run rejects with this
+   * error. Default: true
    */
   error?: null | boolean
   /**

@@ -11,6 +11,7 @@ import {
   createTestVariants,
   type FindBestErrorOptions,
   type SaveErrorVariantsStore,
+  TestVariantsError,
   type TestVariantsRunOptions,
 } from '../index'
 import { createSaveErrorVariantsStore } from './createSaveErrorVariantsStore'
@@ -186,31 +187,40 @@ describe('createTestVariants', () => {
       expect(await loadSavedArgs()).toStrictEqual([{ a: 1 }])
     })
 
-    it('throws the error of the save when error-causing args cannot be saved', async () => {
+    it('when error-causing args cannot be saved, gives the error of the test, with that of the save beside it', async () => {
+      const testError = new Error('test error')
+      const saveError = new Error('save error')
+
       async function test(
         parallel: number,
         findBestError: null | FindBestErrorOptions,
       ): Promise<void> {
         const testFunc = createTestVariants((_: { a: number }) =>
-          Promise.reject(new Error('test error')),
+          Promise.reject(testError),
         )
-
-        await expect(
-          testFunc(
-            { a: [1, 2, 3] },
-            {
-              saveErrorVariants: {
-                dir: TEST_DIR,
-                argsToJson: () => {
-                  throw new Error('save error')
-                },
+        const variantError: unknown = await testFunc(
+          { a: [1, 2, 3] },
+          {
+            saveErrorVariants: {
+              dir: TEST_DIR,
+              argsToJson: () => {
+                throw saveError
               },
-              log: false,
-              parallel,
-              findBestError,
             },
-          ),
-        ).rejects.toThrow('save error')
+            log: false,
+            parallel,
+            findBestError,
+          },
+        ).then(
+          o => o.bestError,
+          (o: unknown) => o,
+        )
+        expect(variantError).toBeInstanceOf(TestVariantsError)
+        expect(variantError).toMatchObject({
+          cause: testError,
+          args: { a: 1 },
+          laterErrors: [saveError],
+        })
       }
 
       await test(1, null)
@@ -564,18 +574,21 @@ describe('createTestVariants', () => {
 
       const clockInternal = new ClockMock()
       const calls: number[] = []
-      await createTestVariants(({ a }: { a: number }) => {
+      const testFunc = createTestVariants(({ a }: { a: number }) => {
         calls.push(a)
         clockInternal.time.addValue(10)
-      })(
-        { a: [1, 2, 3] },
-        {
-          saveErrorVariants: { dir: TEST_DIR },
-          limitTime: 5,
-          clockInternal,
-          log: false,
-        },
-      )
+      })
+      await expect(
+        testFunc(
+          { a: [1, 2, 3] },
+          {
+            saveErrorVariants: { dir: TEST_DIR },
+            limitTime: 5,
+            clockInternal,
+            log: false,
+          },
+        ),
+      ).rejects.toThrow('limitTime (5ms) has passed before the first test')
 
       expect(calls).toStrictEqual([1, 2])
     })

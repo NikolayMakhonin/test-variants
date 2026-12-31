@@ -47,9 +47,8 @@ describe('createTestVariants perf', () => {
       '[test][createTestVariants] measured whole runs' +
         `\nresult:\n${inspect(result, { depth: null })}\n`,
     )
-    // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval. The
-    // intervals of the bytes are wide, because some processes allocate about 56 bytes more for each test than others:
-    // cycles.absoluteDiff: [813847 +/- 106897, 789686 +/- 112693, 1399838 +/- 21836, 1521886 +/- 54325]
-    // gc.allocatedBytes.absoluteDiff: [486261 +/- 80278, 484659 +/- 80439, 1190925 +/- 79659, 1361760 +/- 80083]
+    // The results on one computer for each function after the empty one, the mean of 3 processes +/- its 95% interval:
+    // cycles.absoluteDiff: [894505 +/- 53845, 873895 +/- 59764, 1503068 +/- 104099, 1586646 +/- 88183]
+    // gc.allocatedBytes.absoluteDiff: [451792 +/- 215, 450213 +/- 209, 1052035 +/- 211, 1223107 +/- 115]
   })
 })

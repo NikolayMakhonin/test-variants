@@ -67,6 +67,7 @@ import type {
 import type { AbortMoment } from './generators/generateAbortMoment'
 import { generateTestCase } from './generators/generateTestCase'
 import { CallController } from './helpers/CallController'
+import { ClockWithStays } from './helpers/ClockWithStays'
 import { ErrorController } from './helpers/ErrorController'
 import { isLogEnabled, logProperties, runWithLogs } from './helpers/log'
 import { runWithClock } from './helpers/runWithClock'
@@ -75,8 +76,14 @@ import type { StressTestArgs, TestArgs } from './types'
 
 async function executeStressTest(options: StressTestArgs): Promise<void> {
   const testCase = generateTestCase(options)
-  const { template, savedVariants, saveDuration, abortMoment, runOptions } =
-    testCase
+  const {
+    template,
+    savedVariants,
+    saveDuration,
+    abortMoment,
+    isDebugged,
+    runOptions,
+  } = testCase
   if (isLogEnabled()) {
     logProperties(testCase)
   }
@@ -108,7 +115,15 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
         abortAtMoment(tests, 'start')
       },
       end: result => {
-        abortAtMoment(tests, 'end')
+        // Without this test, the run can have come to its end already. An abort then changes nothing, but nothing shows it
+        if (!runChecker.isTestGivenUp(tests)) {
+          abortAtMoment(tests, 'end')
+        }
+        if (runChecker.isTestInterrupted(tests)) {
+          // For the run, the test has failed already, so what comes of it now changes nothing
+          runChecker.onInterruptedTestEnd(tests)
+          return result
+        }
         const isAsync = result.iterationsAsync > 0
         const error = errorController.createError('test', tests)
         if (error) {
@@ -118,8 +133,8 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
         runChecker.onTestEnd({ args, tests, result }, isAsync)
         return result
       },
-      interrupt: reason => {
-        runChecker.onTestEnd({ args, tests, error: reason }, true)
+      abort: reason => {
+        runChecker.onTestAbort({ args, tests, error: reason })
       },
     })
   }
@@ -131,9 +146,14 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
       save: async args => {
         const location = `the place of the save ${savesCount}`
         savesCount++
-        runChecker.onSaveStart(args)
+        const tests = runChecker.onSaveStart(args)
         await delay(saveDuration, null, clock)
-        runChecker.onSaveEnd(location)
+        abortAtMoment(tests, 'save')
+        const error = errorController.createError('save', tests)
+        runChecker.onSaveEnd(tests, location, error)
+        if (error) {
+          throw error
+        }
         return location
       },
     }
@@ -143,15 +163,19 @@ async function executeStressTest(options: StressTestArgs): Promise<void> {
     createSaveErrorVariantsStore: createStore,
   })
 
-  const { result, caughtError } = await runWithClock(clock, () =>
-    testFunc(template, {
+  const { result, caughtError } = await runWithClock(clock, () => {
+    const clockInternal = new ClockWithStays(clock)
+    const promise = testFunc(template, {
       ...runOptions,
       ...runChecker.getRunOptions(abortAtMoment),
       abortSignal: callController.abortSignal,
       clock,
-      clockInternal: clock,
-    }),
-  )
+      clockInternal,
+    })
+    // The run has taken its times from the clock now. It does not come to a `debugger` statement inside of this call
+    clockInternal.hasStays = isDebugged
+    return promise
+  })
   if (isLogEnabled()) {
     logProperties({ result, caughtError })
   }
