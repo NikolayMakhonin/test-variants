@@ -60,11 +60,11 @@ describe('createSaveErrorVariantsStore', () => {
   })
 
   it('save: getFilePath gives a path relative to dir, an absolute one, or null for the default name, and the location is the absolute path', async () => {
-    const sessionDates: Date[] = []
+    const dates: Date[] = []
     async function saveTo(filePath: string | null): Promise<string> {
       const store = createStore({
-        getFilePath: ({ sessionDate }) => {
-          sessionDates.push(sessionDate)
+        getFilePath: ({ dateStart }) => {
+          dates.push(dateStart)
           return filePath
         },
       })
@@ -77,7 +77,7 @@ describe('createSaveErrorVariantsStore', () => {
       await saveTo(path.resolve(DIR, '2.json')),
       await saveTo(null),
     ]
-    expect(sessionDates.map(Number)).toEqual([DATE, DATE, DATE])
+    expect(dates.map(Number)).toEqual([DATE, DATE, DATE])
     const fileNames = await fs.promises.readdir(DIR)
     expect(fileNames).toEqual([
       '1.json',
@@ -317,6 +317,6 @@ describe('createSaveErrorVariantsStore', () => {
       await calcMinifiedSize([
         new URL('./createSaveErrorVariantsStore.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(1642)
+    ).toBeLessThanOrEqual(1640)
   })
 })

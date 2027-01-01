@@ -41,7 +41,5 @@ export function createYieldToEventLoop(
 
   // Takes the time from the state. A reading of the clock here took about a fifth of the time of a run of empty tests
   return () =>
-    yieldInterval && state.timeLastTest - timeLastWait >= yieldInterval
-      ? wait()
-      : null
+    state.timeLastTest - timeLastWait >= yieldInterval ? wait() : null
 }

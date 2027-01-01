@@ -31,14 +31,13 @@ describe('createCallTest', () => {
     })
 
     function call(isRepeat?: boolean) {
-      return callTest({ a: 1 }, TESTS, isRepeat)
+      return callTest({ a: 1 }, TEST_INDEX, isRepeat)
     }
 
     return { clock, state, abortController, call }
   }
 
-  /** The index of the test */
-  const TESTS = 5
+  const TEST_INDEX = 5
 
   it('a test that returns anything but a number or TestIterations counts as one iteration', async () => {
     // Of these values, the type of the test allows only undefined, but a test whose result has the type any can return them
@@ -126,21 +125,25 @@ describe('createCallTest', () => {
   it('a test that fails gives a failure with the error, the args, and the index, and the state knows it from this moment on', async () => {
     for (const isAsync of [false, true]) {
       const { state, call } = create(() => fail(isAsync))
-      expect(await getFailedTest(call())).toMatchObject({
+      const failedTest = await getFailedTest(call())
+      expect(failedTest).toMatchObject({
         error: ERROR,
         args: { a: 1 },
-        tests: TESTS,
+        testIndex: TEST_INDEX,
         isReported: true,
         failedCallback: null,
         interruptedCall: null,
       })
-      expect(state.firstFailedTestIndex).toBe(TESTS)
-      expect(state.failedTests).toEqual(new Set([TESTS]))
+      expect(state.failedTests).toEqual(new Set([TEST_INDEX]))
+      expect(state.bestFailedTest).toBe(failedTest)
+      // The first failure stays, until a better error replaces it
+      await call()
+      expect(state.bestFailedTest).toBe(failedTest)
     }
   })
 
   it('a callback that throws gives a failure with its name and its event, and after onStart the test does not run', async () => {
-    const event = { args: { a: 1 }, tests: TESTS }
+    const event = { args: { a: 1 }, testIndex: TEST_INDEX }
     const result = { iterationsAsync: 0, iterationsSync: 1 }
 
     for (const isAsync of [false, true]) {
@@ -179,7 +182,7 @@ describe('createCallTest', () => {
       error: ERROR,
       isReported: false,
     })
-    expect(state.firstFailedTestIndex).toBeNull()
+    expect(state.bestFailedTest).toBeNull()
 
     async function checkAbort(
       name: 'test' | 'onStart' | 'onEnd',
@@ -199,7 +202,7 @@ describe('createCallTest', () => {
         error: ERROR,
         isReported: false,
       })
-      expect(run.state.firstFailedTestIndex).toBeNull()
+      expect(run.state.bestFailedTest).toBeNull()
     }
 
     for (const name of ['test', 'onStart', 'onEnd'] as const) {

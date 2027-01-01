@@ -33,7 +33,7 @@ export function createSaveErrorVariantsStore<
   SavedArgs = Args,
 >(
   options: SaveErrorVariantsOptions<Args, SavedArgs>,
-  sessionDate: Date,
+  dateStart: Date,
 ): SaveErrorVariantsStore<Args> {
   const { getFilePath, argsToJson, jsonToArgs } = options
   // The messages about a file then show where a relative dir leads
@@ -42,7 +42,7 @@ export function createSaveErrorVariantsStore<
   function getNextFilePath(): string {
     return resolveFilePath(
       dir,
-      getFilePath?.({ sessionDate }) ?? generateFileName(sessionDate),
+      getFilePath?.({ dateStart }) ?? generateFileName(dateStart),
     )
   }
 

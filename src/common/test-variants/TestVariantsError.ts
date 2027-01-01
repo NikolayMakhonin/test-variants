@@ -28,12 +28,13 @@ export class TestVariantsError<Args extends Obj = Obj> extends Error {
   override readonly name = 'TestVariantsError'
   /** The args of the failed test, with its seed */
   readonly args: ArgsWithSeed<Args>
-  /** How many tests had started before the failed one. The tests of saved variants count here */
-  readonly tests: number
+  /** The index of the failed test in the run, from 0 on. The tests of saved variants count too */
+  readonly testIndex: number
   /**
    * The errors that came after that of the test: of the save of its variant, of onEnd, of onError, of a message in the log,
-   * of a subscriber of its signal, or of a function that has ended the search for a better error, such as a template
-   * function or onModeChange. The message tells of each of them in a line at its end. Mostly there are none
+   * of a subscriber of its signal, of the test itself after its timeout, or of a function that has thrown while the run still
+   * went on, such as a template function or onModeChange. The message tells of each of them in a line at its end. Mostly
+   * there are none
    */
   readonly laterErrors: readonly unknown[]
 
@@ -41,7 +42,7 @@ export class TestVariantsError<Args extends Obj = Obj> extends Error {
   constructor(info: VariantErrorInfo<Args>, format: TestVariantsLogFormat) {
     super(formatMessage(info, format), { cause: info.error })
     this.args = info.args
-    this.tests = info.tests
+    this.testIndex = info.testIndex
     this.laterErrors = (info.laterErrors ?? []).map(o => o.error)
     // A report shows by the stack of an error where it comes from. The own frames lead into the code of the library that has
     // created this error, so it takes those of the error of the test, if this one has them
@@ -58,7 +59,7 @@ export class TestVariantsError<Args extends Obj = Obj> extends Error {
 }
 
 function formatMessage<Args extends Obj>(
-  { error, args, tests, laterErrors }: VariantErrorInfo<Args>,
+  { error, args, testIndex, laterErrors }: VariantErrorInfo<Args>,
   format: TestVariantsLogFormat,
 ): string {
   // A test or a callback can throw any value
@@ -66,7 +67,7 @@ function formatMessage<Args extends Obj>(
     return value instanceof Error ? value.message : format(value)
   }
 
-  const variantText = formatErrorVariant(args, tests, format)
+  const variantText = formatErrorVariant(args, testIndex, format)
   let message = `${formatThrown(error)}\n${LOG_PREFIX} ${variantText}`
   for (const laterError of laterErrors ?? []) {
     message += `\n${LOG_PREFIX} ${laterError.text}: ${formatThrown(laterError.error)}`

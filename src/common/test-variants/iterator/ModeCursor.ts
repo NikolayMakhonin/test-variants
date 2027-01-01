@@ -30,7 +30,9 @@ export class ModeCursor<Args extends Obj> {
   constructor(config: ModeConfig, cursorOptions: VariantCursorOptions<Args>) {
     // A program without types can pass any text
     if (!MODE_TYPES.includes(config.mode)) {
-      throw new Error(`[ModeCursor] unknown mode: ${config.mode}`)
+      throw new Error(
+        `[test-variants] mode (${config.mode}) should be one of: ${MODE_TYPES.join(', ')}`,
+      )
     }
     this.config = config
     // A random mode has neither of these two options. It never completes a cycle, because it always finds a variant

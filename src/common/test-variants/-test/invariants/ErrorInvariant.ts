@@ -31,6 +31,7 @@ type VariantError = {
 type ModeChangeError = {
   error: Error
   time: number
+  doesEndRun: boolean
 }
 
 type ErrorsToThrow = {
@@ -53,7 +54,7 @@ export class ErrorInvariant {
   readonly #isParallel: boolean
   /** The errors of all variants, by the index of the test, in the order in which they came */
   readonly #variantErrors = new Map<number, VariantError>()
-  /** The error of onModeChange that has ended the run, or null */
+  /** The error that onModeChange has thrown, or null. In a test case, at most one call of it throws */
   #modeChangeError: ModeChangeError | null = null
 
   constructor(testCase: TestCase, runModel: RunModel, clock: ClockMock) {
@@ -67,7 +68,7 @@ export class ErrorInvariant {
 
   /** Call when a variant fails, with the error of its test, or of a callback around a test that has not failed itself */
   onVariantError(event: TestErrorEvent<TestArgs>, variantIndex: number): void {
-    this.#variantErrors.set(event.tests, {
+    this.#variantErrors.set(event.testIndex, {
       event,
       variantIndex,
       timeFailed: this.#clock.time.value(),
@@ -77,18 +78,25 @@ export class ErrorInvariant {
   }
 
   /** Call when it is sure that the run reports the error of the test: when onError begins, or when a callback has failed it */
-  onReported(tests: number): void {
-    this.#variantErrors.get(tests)!.isReported = true
+  onReported(testIndex: number): void {
+    this.#variantErrors.get(testIndex)!.isReported = true
   }
 
-  /** Call when the save or a callback throws after the error of the test. After an abort of the run, no error counts */
-  onLaterError(tests: number, error: Error): void {
-    this.#variantErrors.get(tests)?.laterErrors.push(error)
+  /**
+   * Call when the save, a callback, or the test itself after its timeout throws after the error of the test. After an abort of
+   * the run, no error counts
+   */
+  onLaterError(testIndex: number, error: Error): void {
+    this.#variantErrors.get(testIndex)?.laterErrors.push(error)
   }
 
-  /** Call before onModeChange throws an error that ends the run */
-  onModeChangeError(error: Error): void {
-    this.#modeChangeError = { error, time: this.#clock.time.value() }
+  /** Call before onModeChange throws an error, with whether this ends the run. After an abort of the run, it does not */
+  onModeChangeError(error: Error, doesEndRun: boolean): void {
+    this.#modeChangeError = {
+      error,
+      time: this.#clock.time.value(),
+      doesEndRun,
+    }
   }
 
   /** Call after the end of the run. abortReason is the reason of an abort from outside, if there was one */
@@ -145,7 +153,7 @@ export class ErrorInvariant {
   ): ErrorsToThrow {
     const { findBestError } = this.#runOptions
     const modeChangeError = this.#modeChangeError
-    if (modeChangeError) {
+    if (modeChangeError?.doesEndRun) {
       // If tests have failed before, one of their errors stays that of the run, also if the callbacks of its test last longer
       // than onModeChange. For the errors of the same moment, the order is unknown
       const { error, time } = modeChangeError
@@ -194,8 +202,8 @@ export class ErrorInvariant {
 
   /**
    * Whether the value is a TestVariantsError of one of these errors: with the error of the test as its cause, with its args
-   * and its index, and with the errors that came after it. With findBestError, an error of onModeChange is one of these. It
-   * can stand at any place, because the callbacks of the test can last longer than onModeChange
+   * and its index, and with the errors that came after it. An error of onModeChange is one of these. It can stand at any
+   * place, because the callbacks of the test can last longer than onModeChange
    */
   #isErrorOfVariants(
     variantErrors: readonly VariantError[],
@@ -204,9 +212,7 @@ export class ErrorInvariant {
     if (!(value instanceof TestVariantsError)) {
       return false
     }
-    const errorOfModeChange = this.#runOptions.findBestError
-      ? this.#modeChangeError?.error
-      : null
+    const errorOfModeChange = this.#modeChangeError?.error
     const laterErrors = value.laterErrors.filter(o => o !== errorOfModeChange)
     const countOfModeChange = value.laterErrors.length - laterErrors.length
     return (
@@ -217,7 +223,7 @@ export class ErrorInvariant {
           (o.event.error === value.cause ||
             isSameTimeout(o.event.error, value.cause)) &&
           o.event.args === value.args &&
-          o.event.tests === value.tests &&
+          o.event.testIndex === value.testIndex &&
           isSameErrors(o.laterErrors, laterErrors),
       )
     )

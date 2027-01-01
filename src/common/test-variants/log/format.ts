@@ -54,15 +54,15 @@ export function formatModeConfig(
 export const LOG_PREFIX = '[test-variants]'
 
 /**
- * The text that names a failed test: its args, and in a line of its own its index, such as `tests: 5`. `format` gives the
- * text of the args
+ * The text that names a failed test: its args, and in a line of its own its index, such as `test index: 5`. `format` gives
+ * the text of the args
  */
 export function formatErrorVariant(
   args: unknown,
-  tests: number,
+  testIndex: number,
   format: TestVariantsLogFormat,
 ): string {
-  return `error variant: ${format(args)}\ntests: ${tests}`
+  return `error variant: ${format(args)}\ntest index: ${testIndex}`
 }
 
 /** The same for a test that still runs, with the time in milliseconds that it has taken at least */
@@ -71,7 +71,7 @@ export function formatLongTest(
   time: number,
   format: TestVariantsLogFormat,
 ): string {
-  return `still running after ${formatDuration(time)}, variant: ${format(args)}\ntests: ${index}`
+  return `still running after ${formatDuration(time)}, variant: ${format(args)}\ntest index: ${index}`
 }
 
 /* eslint-disable @typescript-eslint/no-magic-numbers -- The numbers are those of the units, such as 60 seconds of a minute,

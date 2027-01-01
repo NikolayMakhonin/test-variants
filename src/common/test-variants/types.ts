@@ -80,7 +80,12 @@ export type TestVariantsRun<Args extends Obj> = <
   >
 ) => Promise<TestVariantsResult<Args>>
 
-/** The template of each arg that the test function declares, and of any further args, which the test gets too */
+/**
+ * The template of each arg that the test function declares, and of any further args, which the test gets too. A further arg
+ * can help to compute the values of the args after it, or to make more combinations.
+ * An arg that the test declares as optional needs a template too, such as `filters: [null]`. Otherwise, a misspelled name,
+ * such as `fliters`, would compile as a further arg, and the test would run without its `filters`
+ */
 export type TestVariantsTemplatesExt<
   Args extends Obj,
   ArgsExtra extends Obj,
@@ -159,8 +164,10 @@ export type TestVariantsRunOptionsBase<Args extends Obj, SavedArgs = Args> = {
   /**
    * How many milliseconds a test can take, or a function that gives this number for each test. A test that takes longer
    * fails with a TimeoutError. If it is async, its signal aborts after this time. The run then waits for the end of the
-   * test, so that what the test still does, such as closing a connection, does not meet the next one. But the run waits no
-   * longer than this time once more, and then goes on beside the test. With null, undefined, or 0, there is no limit
+   * test, so that what the test still does, such as closing a connection, does not meet the next one. An error that the test
+   * throws meanwhile goes into the log and into `laterErrors` of the TestVariantsError, unless it is the reason of the abort.
+   * But the run waits no longer than this time once more, and then goes on beside the test. With null, undefined, or 0, there
+   * is no limit
    */
   timeout?:
     null | number | ((args: ArgsWithSeed<Args>) => number | null | undefined)
@@ -209,11 +216,11 @@ export type TestVariantsRunOptionsBase<Args extends Obj, SavedArgs = Args> = {
    */
   saveErrorVariants?: null | false | SaveErrorVariantsOptions<Args, SavedArgs>
   /**
-   * Runs a `debugger` statement after an error, at which an attached debugger stops. If you stay there for more than 50
-   * ms, the run repeats the variant without its timeout, up to 5 times, so that you can step through its test at any pace.
-   * Default: true
+   * After an error, the run comes to a `debugger` statement, at which an attached debugger stops. If you stay there for more
+   * than 50 ms, the run repeats the variant without its timeout, up to 5 times, so that you can step through its test at any
+   * pace. With true, the run leaves this statement out
    */
-  pauseDebuggerOnError?: null | boolean
+  dontPauseDebuggerOnError?: null | boolean
   /**
    * Called before each test. If it throws, the test does not run, and its variant counts as failed with this error.
    * Neither onEnd nor onError is called for it then. If the run is aborted while onStart lasts, the test does not run
@@ -236,15 +243,15 @@ export type TestVariantsRunOptionsBase<Args extends Obj, SavedArgs = Args> = {
    * it throws, the run ends, also with findBestError
    */
   onModeChange?: null | OnModeChangeCallback
-  /** What to write into the log. true means the defaults of TestVariantsLogOptions, false nothing. Default: true */
+  /** With false, the run writes no log. An object says how it writes it. Default: true, which is the same as `{}` */
   log?: null | boolean | TestVariantsLogOptions
   /**
    * Each time after this many milliseconds, the run waits before its next test until timers and other events have had
    * their turn. Sync tests block them, and so do async tests that wait only for promises. Without these waits, a long
-   * run of such tests can exceed the browserDisconnectTimeout of Karma. true means 1000, and false and 0 turn the waits
-   * off. Default: 1000
+   * run of such tests can exceed the browserDisconnectTimeout of Karma. With 0, the run waits after each test, and with
+   * Infinity never. Default: 1000
    */
-  yieldInterval?: null | boolean | number
+  yieldInterval?: null | number
   /**
    * The clock by which the run itself measures limitTime, timeout, and all its other times. It is separate from
    * `clock`, so that a mocked time of the tests does not stop these times. Pass a mock only to test this library.
@@ -310,10 +317,10 @@ export type ModeType = ModeConfig['mode']
 
 export type GetSeedParams = {
   /**
-   * How many tests have started before this one. The tests of saved variants do not count, so the seeds do not depend
-   * on them. For each test of a saved variant, the number is 0
+   * The index of the seed, from 0 on. The tests of saved variants do not count, so that the seeds do not depend on them.
+   * Each of these tests that needs a seed gets the index 0
    */
-  tests: number
+  seedIndex: number
 }
 
 export type ParallelOptions = {
@@ -333,8 +340,6 @@ export type FindBestErrorOptions = {
    * With a function in place of true, this function decides for each arg whether it has this limit
    */
   limitArgOnError?: null | boolean | LimitArgOnError
-  /** With true, the run can test the best failed variant again. This serves only to test this library */
-  includeErrorVariant?: null | boolean
   /**
    * With true, the run does not reject with the best error, but gives it as `bestError` of its result, also if it is that
    * of a saved variant. The run still rejects if one of your functions has ended the search by an error
@@ -347,13 +352,13 @@ export type Equals = (a: any, b: any) => boolean
 
 /**
  * Decides whether the run leaves out the values of an arg that come after the one at maxValueIndex. The run asks it anew
- * for each variant, so it should be fast, and always give the same answer for the same options. The run does not ask it
+ * for each variant, so it should be fast, and always give the same answer for the same params. The run does not ask it
  * if there are no such values, if the order of the variants leaves them out anyway, as it always does for the first arg,
  * or if a template function has given another list than for the failed variant
  */
-export type LimitArgOnError = (options: LimitArgOnErrorOptions) => boolean
+export type LimitArgOnError = (params: LimitArgOnErrorParams) => boolean
 
-export type LimitArgOnErrorOptions = {
+export type LimitArgOnErrorParams = {
   /** The name of the arg */
   name: string
   /** All values of the arg. If a template function gives them, it has given the same ones for the failed variant */
@@ -386,12 +391,11 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
    * file in `dir`, but not in a folder inside it, because later runs read no other files. The run asks for the first path
    * at its start, and rejects before its first test if this path is wrong. With findBestError, it asks for one more path at
    * each further better error. If the file exists already, the new variant replaces the one in it. So if the name depends on
-   * `sessionDate` alone, each run leaves one file, that of its best error. With a fixed name, all runs share one file.
+   * `dateStart` alone, each run leaves one file, that of its best error. With a fixed name, all runs share one file.
    * By default, or with null, the name of each file holds the UTC time when the run has begun and a random text, such as
    * `2025-12-30_12-34-37_vw3h626wg7m.json`
    */
-  getFilePath?:
-    null | ((options: GenerateErrorVariantFilePathOptions) => string | null)
+  getFilePath?: null | ((params: GetFilePathParams) => string | null)
   /**
    * Gives what to save for the args, for example the ids of objects of your classes. A string goes into the file as it is, so
    * it has to be JSON. Any other value is turned into JSON as the comment of `dir` tells
@@ -417,9 +421,9 @@ export type SaveErrorVariantsOptions<Args extends Obj, SavedArgs = Args> = {
   extendTemplates?: null | boolean
 }
 
-export type GenerateErrorVariantFilePathOptions = {
+export type GetFilePathParams = {
   /** When the run has begun */
-  sessionDate: Date
+  dateStart: Date
 }
 
 /** Creates the store for a run that has the option saveErrorVariants */
@@ -430,7 +434,7 @@ export type CreateSaveErrorVariantsStore<Args extends Obj> = <SavedArgs>(
    */
   options: SaveErrorVariantsOptions<Args, SavedArgs>,
   /** When the run has begun */
-  sessionDate: Date,
+  dateStart: Date,
 ) => SaveErrorVariantsStore<Args>
 
 /** Keeps the variants of errors from one run to the next ones */
@@ -461,10 +465,8 @@ export type OnTestStartCallback<Args extends Obj> = (
 
 export type TestStartEvent<Args extends Obj> = {
   args: ArgsWithSeed<Args>
-  /**
-   * How many tests have started before this one, so it is the index of the test. The tests of saved variants count here
-   */
-  tests: number
+  /** The index of the test in the run, from 0 on. The tests of saved variants count too */
+  testIndex: number
 }
 
 /** If it returns a promise, the run waits for it */
@@ -485,12 +487,9 @@ export type OnErrorCallback<Args extends Obj> = (
   event: TestErrorEvent<Args>,
 ) => PromiseLikeOrValue<void>
 
-export type TestErrorEvent<Args extends Obj> = {
+export type TestErrorEvent<Args extends Obj> = TestStartEvent<Args> & {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- A test can throw any value, and code reads its message without a cast
   error: any
-  args: ArgsWithSeed<Args>
-  /** The index of the test, as in the events of onStart and onEnd */
-  tests: number
 }
 
 /** If it returns a promise, the run waits for it */
@@ -507,42 +506,12 @@ export type ModeChangeEvent = {
   tests: number
 }
 
-/** Which messages the run writes into the log, and how */
 export type TestVariantsLogOptions = {
-  /**
-   * The start and the end of the tests of saved variants, each file whose variant is skipped, and each file that lacks args,
-   * with the values that these args get. With false, `progress` writes nothing during these tests either. Default: true
-   */
-  replay?: null | boolean
-  /** The start of the run. Default: true */
-  start?: null | boolean
-  /**
-   * How many tests have started, and how long the run has taken, each time after this many milliseconds, also while an
-   * async test runs. Sync tests block this message until the run waits as `yieldInterval` says, so it can come later.
-   * If an async test has lasted for the whole time since the last of these messages, another message shows its args, so
-   * that you see which test hangs. Each test is shown once. If there are several, one of them comes after each of these
-   * messages, in the order in which they have started. true means 5000, and false and 0 turn all of this off.
-   * Default: 5000
-   */
-  progress?: null | boolean | number
-  /** The end of the run, unless an error or an abort has ended it. Default: true */
-  completed?: null | boolean
-  /**
-   * An error of a template, getSeed, timeout, a test, the save of its variant, or the search of findBestError, with the
-   * args, but not if the test has failed after an abort of the run. The path of the file into which the run has saved the
-   * variant of a failed test, and that of the file with a saved variant that has failed. An error of a callback, with its
-   * event. An error of a subscriber of the signal of a test, with the reason of the abort, unless the run rejects with this
-   * error. Default: true
-   */
-  error?: null | boolean
-  /**
-   * The mode and its options. The first mode is written at once. Later, a mode is written only together with a message
-   * of `progress`, and only if the last written mode is another one. Default: true
-   */
-  modeChange?: null | boolean
-  /** Messages that serve only to debug this library. Default: false */
+  /** How many milliseconds pass between two messages of the type `progress`. With Infinity, none comes. Default: 5000 */
+  progressInterval?: null | number
+  /** With true, the messages of the type `debug` come too */
   debug?: null | boolean
-  /** Gets each message. Default: console.log */
+  /** Gets each message, and can leave messages out by their type. By default, console.log gets the text of each */
   func?: null | TestVariantsLogFunc
   /**
    * Gives the text of the args, the events, and the errors in the messages, and the text of the args in the message of a
@@ -551,11 +520,40 @@ export type TestVariantsLogOptions = {
   format?: null | TestVariantsLogFormat
 }
 
-/** The option that turns the message on */
-export type TestVariantsLogType = Exclude<
-  keyof TestVariantsLogOptions,
-  'func' | 'format'
->
+/** What a message of the log is about */
+export type TestVariantsLogType =
+  /**
+   * The start and the end of the tests of saved variants, each file whose variant is skipped, and each file that lacks args,
+   * with the values that these args get
+   */
+  | 'replay'
+  /** The start of the run */
+  | 'start'
+  /**
+   * How many tests have started, and how long the run has taken, each time after `progressInterval`, also while an async
+   * test runs. Sync tests block this message until the run waits as `yieldInterval` says, so it can come later.
+   * If an async test has lasted for the whole time since the last of these messages, another message shows its args, so
+   * that you see which test hangs. Each test is shown once. If there are several, one of them comes after each of these
+   * messages, in the order in which they have started
+   */
+  | 'progress'
+  /** The end of the run, unless an error or an abort has ended it */
+  | 'completed'
+  /**
+   * An error of a template, getSeed, timeout, a test, the save of its variant, or the search of findBestError, with the
+   * args, but not if the test has failed after an abort of the run. The path of the file into which the run has saved the
+   * variant of a failed test, and that of the file with a saved variant that has failed. An error of a callback, with its
+   * event. An error of a subscriber of the signal of a test, with the reason of the abort, unless the run rejects with this
+   * error
+   */
+  | 'error'
+  /**
+   * The mode and its options. The first mode is written at once. Later, a mode is written only together with a message
+   * of the type `progress`, and only if the last written mode is another one
+   */
+  | 'modeChange'
+  /** What serves only to debug this library. It comes only with the option `debug` */
+  | 'debug'
 
 export type TestVariantsLogFunc = (
   type: TestVariantsLogType,

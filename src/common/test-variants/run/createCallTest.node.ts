@@ -5,6 +5,6 @@ describe('createCallTest', () => {
   it('size', async () => {
     expect(
       await calcMinifiedSize([new URL('./createCallTest.ts', import.meta.url)]),
-    ).toBeLessThanOrEqual(1788)
+    ).toBeLessThanOrEqual(1818)
   })
 })

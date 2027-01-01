@@ -34,8 +34,6 @@ export async function runStressTest(
       modeAttemptsMax: [1, 2, 3],
       withTimeLimits: [false, true, null],
       findBestError: [false, true, null],
-      includeErrorVariant: ({ findBestError }) =>
-        findBestError === false ? [false] : [false, true, null],
       limitArgOnError: ({ findBestError }) =>
         findBestError === false ? [false] : [false, true, 'func', null],
       dontThrowIfError: ({ findBestError }) =>
@@ -89,7 +87,7 @@ export async function runStressTest(
       saveErrorVariants: {
         // The date of the last change of the generators, with a number for a second change on one day. A saved variant holds the
         // args with a seed, from which changed generators make another case. So with such a change, begin a new folder
-        dir: 'tmp/test/runStressTest/variants-2026-12-31-4',
+        dir: 'tmp/test/runStressTest/variants-2026-12-31-5',
         attemptsPerVariant: 10,
         useToFindBestError: options?.useToFindBestError,
       },

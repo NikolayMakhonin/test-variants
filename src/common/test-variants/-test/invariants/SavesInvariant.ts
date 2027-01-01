@@ -29,13 +29,13 @@ export class SavesInvariant {
     this.#isParallel = getParallelLimit(runOptions.parallel) > 1
   }
 
-  /** Call when a variant has failed, after the model has got its error. `tests` is the index of the failed test */
-  getExpectation(tests: number): SaveExpectation {
+  /** Call when a variant has failed, after the model has got its error */
+  getExpectation(testIndex: number): SaveExpectation {
     const runModel = this.#runModel
     if (
       !this.#runOptions.saveErrorVariants ||
       runModel.isReplay ||
-      !runModel.canErrorCount(tests)
+      !runModel.canErrorCount(testIndex)
     ) {
       return 'no'
     }
@@ -59,7 +59,7 @@ export class SavesInvariant {
     if (
       !saveErrorVariants ||
       !(error instanceof TestVariantsError) ||
-      this.#runModel.isReplayTest(error.tests)
+      this.#runModel.isReplayTest(error.testIndex)
     ) {
       return
     }

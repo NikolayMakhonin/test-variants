@@ -280,8 +280,6 @@ describe('VariantsIterator', () => {
     test(3, { cycles: 2 }, 1, 'f1')
     test(3, { cycles: 2 }, 2, 'f12 f1')
     test(3, { cycles: 2 }, 3, 'f123 f12')
-    test(3, { cycles: 2, includeErrorVariant: true }, 1, 'f1 f1')
-    test(3, { cycles: 2, includeErrorVariant: true }, 2, 'f12 f12')
     test(3, { iterationModes: [{ mode: 'backward' }] }, 2, 'b321')
     // The failed variant gets no further attempts
     test(
@@ -571,7 +569,7 @@ describe('VariantsIterator', () => {
     expect(sumTests(true) * 10).toBeLessThan(sumTests(false))
   })
 
-  it('getSeed: gets the count of the tests before, and each test has its own args with its seed', () => {
+  it('getSeed: gets the index of the seed, and each test has its own args with its seed', () => {
     function getTests(options: Options): Args[] {
       const tests: Args[] = []
       getTurns(createIterator(2, options), args => {
@@ -582,7 +580,7 @@ describe('VariantsIterator', () => {
 
     expect(getTests({})).toStrictEqual([{ a: 1 }, { a: 2 }])
     expect(
-      getTests({ cycles: 2, getSeed: ({ tests }) => tests * 10 }),
+      getTests({ cycles: 2, getSeed: ({ seedIndex }) => seedIndex * 10 }),
     ).toStrictEqual([
       { a: 1, seed: 0 },
       { a: 2, seed: 10 },
@@ -619,8 +617,8 @@ describe('VariantsIterator', () => {
 
     // In its second turn, forward already stands at a=2, and backward has moved after it
     const iteratorWithSeed = createIterator(5, {
-      getSeed: ({ tests }) => {
-        if (tests === 2) {
+      getSeed: ({ seedIndex }) => {
+        if (seedIndex === 2) {
           throw new Error('getSeed')
         }
       },
@@ -656,8 +654,6 @@ describe('VariantsIterator', () => {
       { mode: 'forward' },
       { mode: 'other' },
     ] as ModeConfig[]
-    expect(() => createIterator(1, { iterationModes })).toThrow(
-      'unknown mode: other',
-    )
+    expect(() => createIterator(1, { iterationModes })).toThrow('mode (other)')
   })
 })

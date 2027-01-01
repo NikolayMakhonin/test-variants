@@ -44,6 +44,12 @@ describe('callWithTimeout', () => {
     return new Promise<never>(() => {})
   }
 
+  function waitTime(clockTime: ClockTimeMock, time: number): Promise<void> {
+    return new Promise(resolve => {
+      clockTime.setTimeout(resolve, time)
+    })
+  }
+
   /** Whether the promise has ended by now */
   async function hasEnded(promise: unknown): Promise<boolean> {
     let isPending = false
@@ -129,36 +135,51 @@ describe('callWithTimeout', () => {
   })
 
   it('the promise `ended` of an interrupted call resolves at the end of the call, but at the latest after the timeout once more', async () => {
-    // The call ends 5 ms after its interruption
-    for (const isFailing of [false, true]) {
-      const { clockTime, result } = createCall(
-        time =>
-          new Promise((resolve, reject) => {
-            time.setTimeout(() => {
-              if (isFailing) {
-                reject(ERROR)
-              } else {
-                resolve('result')
-              }
-            }, 16)
-          }),
-      )
+    // The first call ends 5 ms after its interruption, and the second one never
+    for (const [func, time] of [
+      [(clockTime: ClockTimeMock) => waitTime(clockTime, 16), 5],
+      [waitForever, 10],
+    ] as const) {
+      const { clockTime, result } = createCall(func)
       clockTime.addValue(11)
       const { ended } = await getInterruptedCall(result)
-      clockTime.addValue(4)
+      clockTime.addValue(time - 1)
       expect(await hasEnded(ended)).toBe(false)
       clockTime.addValue(1)
       expect(await hasEnded(ended)).toBe(true)
       expect(clockTime.queueSize).toBe(0)
     }
+  })
 
-    const { clockTime, result } = createCall(waitForever)
-    clockTime.addValue(11)
-    const { ended } = await getInterruptedCall(result)
-    clockTime.addValue(9)
-    expect(await hasEnded(ended)).toBe(false)
-    clockTime.addValue(1)
-    expect(await hasEnded(ended)).toBe(true)
+  it('the promise `ended` rejects with an error of the call, but not with the reason of the abort of its signal', async () => {
+    const failed = createCall(clockTime =>
+      waitTime(clockTime, 16).then(() => {
+        throw ERROR
+      }),
+    )
+    failed.clockTime.addValue(11)
+    const { ended } = await getInterruptedCall(failed.result)
+    failed.clockTime.addValue(5)
+    // The caller can come to it later, and until then, the rejection should not count as one that nobody handles
+    await waitMicrotasks()
+    await expect(ended).rejects.toBe(ERROR)
+
+    // The signal aborts by the timeout, or by the abort of the run before it
+    for (const isAbortedBefore of [false, true]) {
+      const { clockTime, abortController, signal, result } = createCall(time =>
+        waitTime(time, 16).then(() => {
+          throw signal.reason
+        }),
+      )
+      if (isAbortedBefore) {
+        abortController.abort(new Error('reason of the abort'))
+      }
+      clockTime.addValue(11)
+      const call = await getInterruptedCall(result)
+      call.abortController.abort(call.error)
+      clockTime.addValue(5)
+      await expect(call.ended).resolves.toBeUndefined()
+    }
   })
 
   it('an abort of abortSignal aborts the signal of func, but the wait goes on', async () => {

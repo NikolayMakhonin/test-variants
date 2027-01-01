@@ -106,16 +106,18 @@ function getRunResult<Args extends Obj>({
 }
 
 /**
- * Gives the error with which the run rejects, from the one that has ended it. If findBestError has found an error of a test
- * before, this best one stays the error of the run, and the other one is among its later errors. Only the reason of an
- * abort by the user takes its place
+ * Gives the error with which the run rejects, from the one that has ended it. If a test has failed, this is a
+ * TestVariantsError of its error, or with findBestError of the best one. If another error has ended the run, it is among the
+ * later errors of the test. The reason of an abort by the user comes as it is with findBestError, because the error of a test
+ * does not end such a run
  */
 function getRunError<Args extends Obj>(
   { options, state }: RunContext<Args>,
   error: unknown,
 ): unknown {
-  const { abortSignal } = options
-  const isAbortedByUser = abortSignal?.aborted && abortSignal.reason === error
+  const { abortSignal, findBestError } = options
+  const isAbortedByUser =
+    findBestError && abortSignal?.aborted && abortSignal.reason === error
   return state.bestFailedTest && !isAbortedByUser
     ? state.bestFailedTest.createErrorAfter(error)
     : error

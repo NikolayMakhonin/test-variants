@@ -24,7 +24,10 @@ export class InterruptedCall {
   readonly error: TimeoutError
   /** Aborts the signal of the call, which nobody has done yet. A subscriber of this signal can throw an error then */
   readonly abortController: IAbortControllerFast
-  /** Ends with the call, but at the latest when its timeout has passed once more. It never rejects */
+  /**
+   * Ends with the call, but at the latest when its timeout has passed once more. If the call fails until then, it rejects with
+   * the error of the call, unless this is the reason by which its signal has aborted
+   */
   readonly ended: Promise<unknown>
 
   constructor(
@@ -53,9 +56,8 @@ export function callWithTimeout<Result>(
   clockTime: IClockTime,
 ): PromiseOrValue<Result | InterruptedCall> {
   const abortController = new AbortControllerFast()
-  const promiseOrValue = func(
-    combineAbortSignals(abortSignal, abortController.signal),
-  )
+  const signal = combineAbortSignals(abortSignal, abortController.signal)
+  const promiseOrValue = func(signal)
   if (!isPromiseLike(promiseOrValue)) {
     return promiseOrValue
   }
@@ -64,20 +66,23 @@ export function callWithTimeout<Result>(
   // Timers drop the fraction of their time, and in Node.js they can fire up to 1 ms too early. So the time is rounded up
   // and gets 1 ms more
   const remainingTime = Math.ceil(timeStart + timeout - clockTime.value()) + 1
-  return raceWithTimer(
-    promise,
-    remainingTime,
-    clockTime,
-    () =>
-      new InterruptedCall(
-        createTimeoutError(timeout),
-        abortController,
-        // If the call fails now, its error comes too late
-        raceWithTimer(promise, timeout, clockTime, EMPTY_FUNC).catch(
-          EMPTY_FUNC,
-        ),
-      ),
-  )
+  return raceWithTimer(promise, remainingTime, clockTime, () => {
+    const ended = raceWithTimer(promise, timeout, clockTime, EMPTY_FUNC).catch(
+      (error: unknown) => {
+        // With the reason of its signal, the call only says that the abort has ended it
+        if (error !== signal.reason) {
+          throw error
+        }
+      },
+    )
+    // The caller can come to `ended` after it has rejected, while Node.js ends the process if nobody handles the error
+    ended.catch(EMPTY_FUNC)
+    return new InterruptedCall(
+      createTimeoutError(timeout),
+      abortController,
+      ended,
+    )
+  })
 }
 
 /**

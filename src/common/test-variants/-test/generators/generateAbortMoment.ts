@@ -8,12 +8,11 @@ import { generateBoolean } from './primitives'
 const ABORT_TESTS_MAX = 10
 
 /**
- * When the run is aborted from outside: at the start or at the end of the test with the index `tests`, or right before the
- * end of the save of its variant or of a callback of this test. For onModeChange, it is the call that comes after so many
- * tests
+ * When the run is aborted from outside: at the start or at the end of the test with this index, or right before the end of the
+ * save of its variant or of a callback of this test. For onModeChange, it is the call that comes after so many tests
  */
 export type AbortMoment = {
-  tests: number
+  testIndex: number
   place: 'start' | 'end' | 'save' | CallbackName
 }
 
@@ -44,7 +43,7 @@ export function generateAbortMoment(
     return o === 'start' || o === 'end' || callbackTypes[o] !== 'none'
   })
   return {
-    tests: randomInt(rnd, 0, ABORT_TESTS_MAX + 1),
+    testIndex: randomInt(rnd, 0, ABORT_TESTS_MAX + 1),
     place: randomItem(rnd, places),
   }
 }

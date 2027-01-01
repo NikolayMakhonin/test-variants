@@ -8,8 +8,6 @@ export type VariantLimitOptions = {
   equals?: null | Equals
   /** Whether the limit also limits each arg by itself, or a function that decides this for each arg */
   limitArgOnError?: null | boolean | LimitArgOnError
-  /** Whether the limit allows the failed variant itself */
-  includeErrorVariant?: null | boolean
 }
 
 /**
@@ -58,15 +56,11 @@ export class VariantLimit<Args extends Obj> {
     return isLimited ? failedIndex : lastIndex
   }
 
-  /**
-   * Whether a variant with these indexes of its values is the failed one itself, and only includeErrorVariant would
-   * allow it
-   */
-  isExcludedAsFailed(indexes: readonly number[]): boolean {
+  /** Whether a variant with these indexes of its values is the failed one itself */
+  isFailedVariant(indexes: readonly number[]): boolean {
     const { failedVariant } = this
     return (
       failedVariant != null &&
-      !this.#options.includeErrorVariant &&
       isSameAsFailed(indexes, failedVariant.indexes, indexes.length)
     )
   }

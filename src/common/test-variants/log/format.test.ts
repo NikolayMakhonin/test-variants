@@ -96,7 +96,7 @@ describe('formatModeConfig', () => {
 describe('formatErrorVariant', () => {
   it('base', () => {
     expect(formatErrorVariant({ a: 1 }, 5, o => JSON.stringify(o))).toBe(
-      'error variant: {"a":1}\ntests: 5',
+      'error variant: {"a":1}\ntest index: 5',
     )
   })
 })

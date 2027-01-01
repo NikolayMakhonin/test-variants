@@ -5,10 +5,8 @@ import type {
   TestVariantsRunOptions,
 } from '../types'
 
-/** What the log of a run shows. The generators never give true for progress, which means its default */
-export type LogOptions = Omit<TestVariantsLogOptions, 'func' | 'format'> & {
-  progress?: null | false | number
-}
+/** The option `log` of a run, without the functions in it. With false, the run has no log */
+export type LogOptions = false | Omit<TestVariantsLogOptions, 'func' | 'format'>
 
 /** The options of a run. The generators never give a boolean for findBestError, but the options that it stands for */
 export type RunOptions = TestVariantsRunOptions<TestArgs> & {
@@ -38,8 +36,7 @@ export type TestStep =
 
 /** A test that the run counts as a running one */
 export type RunningTest = {
-  /** The index of the test */
-  tests: number
+  testIndex: number
   /** If it is false, the run may have given the test up at this very moment, which nothing shows */
   isCertain: boolean
 }
@@ -75,7 +72,6 @@ export type StressTestArgs = {
   withDebugger: boolean | null
   findBestError: boolean | null
   limitArgOnError: false | true | 'func' | null
-  includeErrorVariant: boolean | null
   dontThrowIfError: boolean | null
   withSeed: boolean | null
   cyclesMax: number

@@ -15,8 +15,8 @@ export class ErrorController {
     this.#testCase = testCase
   }
 
-  /** Call when the run has picked a variant for a test. `tests` is the index of this test */
-  onPick(tests: number, variantIndex: number): void {
+  /** Call when the run has picked a variant for a test */
+  onPick(testIndex: number, variantIndex: number): void {
     const { errorVariantIndexes, retriesToError } = this.#testCase
     if (!errorVariantIndexes.includes(variantIndex)) {
       return
@@ -25,22 +25,22 @@ export class ErrorController {
     this.#variantTests.set(variantIndex, variantTests)
     // A failing variant passes retriesToError times before each of its errors
     if (variantTests % (retriesToError + 1) === 0) {
-      this.#failingTests.add(tests)
+      this.#failingTests.add(testIndex)
     }
   }
 
   /** Gives the error that the step of the test should throw, or null */
-  createError(step: TestStep, tests: number): Error | null {
+  createError(step: TestStep, testIndex: number): Error | null {
     if (
-      !this.#failingTests.has(tests) ||
+      !this.#failingTests.has(testIndex) ||
       !this.#testCase.errorSteps.includes(step)
     ) {
       return null
     }
     return new Error(
       step === 'test'
-        ? `the test ${tests} fails`
-        : `${step} of the test ${tests} fails`,
+        ? `the test ${testIndex} fails`
+        : `${step} of the test ${testIndex} fails`,
     )
   }
 

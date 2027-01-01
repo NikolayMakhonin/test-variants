@@ -7,6 +7,6 @@ describe('createYieldToEventLoop', () => {
       await calcMinifiedSize([
         new URL('./createYieldToEventLoop.ts', import.meta.url),
       ]),
-    ).toBeLessThanOrEqual(256)
+    ).toBeLessThanOrEqual(253)
   })
 })

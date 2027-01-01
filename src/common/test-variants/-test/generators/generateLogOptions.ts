@@ -1,6 +1,5 @@
 import { type Random, randomBoolean } from '@flemist/simple-utils'
-import type { TestVariantsLogType } from '../../types'
-import { LOG_OPTIONS_DEFAULT, TEST_DURATION_LONG } from '../constants'
+import { PROGRESS_INTERVAL_DEFAULT, TEST_DURATION_LONG } from '../constants'
 import type { LogOptions, StressTestArgs } from '../types'
 import {
   generateBoolean,
@@ -16,34 +15,35 @@ const PROGRESS_INTERVAL_MAX = 10
  */
 const LONG_FACTOR = 20
 
-/** Generates what the log of a run shows. testDurations is how long its tests take */
+/** Generates the option `log` of a run. testDurations is how long its tests take */
 export function generateLogOptions(
   rnd: Random,
   options: StressTestArgs,
   testDurations: readonly number[],
 ): LogOptions {
-  const { withLog } = options
-  function generateSwitch(
-    type: Exclude<TestVariantsLogType, 'progress'>,
-  ): null | undefined | boolean {
-    const isEnabled = generateBoolean(rnd, withLog)
-    return generateOptional(rnd, isEnabled, LOG_OPTIONS_DEFAULT[type])
-  }
-  const progressDefault = LOG_OPTIONS_DEFAULT.progress
   const isLong = testDurations.includes(TEST_DURATION_LONG)
-  // The default comes as often as each of 0, 1, and 2
-  const interval = randomBoolean(rnd, 0.2)
-    ? progressDefault
-    : generateBoundaryInt(rnd, PROGRESS_INTERVAL_MAX) *
-      (isLong ? LONG_FACTOR : 1)
-  const progress = generateBoolean(rnd, withLog) && interval
-  return {
-    replay: generateSwitch('replay'),
-    start: generateSwitch('start'),
-    progress: generateOptional(rnd, progress, progressDefault),
-    completed: generateSwitch('completed'),
-    error: generateSwitch('error'),
-    modeChange: generateSwitch('modeChange'),
-    debug: generateSwitch('debug'),
+  return (
+    generateBoolean(rnd, options.withLog) && {
+      progressInterval: generateOptional(
+        rnd,
+        generateProgressInterval(rnd, isLong),
+        PROGRESS_INTERVAL_DEFAULT,
+      ),
+      debug: generateOptional(rnd, randomBoolean(rnd), false),
+    }
+  )
+}
+
+/** Picks the default, Infinity, or mostly a small number. The first two come about as often as each of 1, 2, and 3 */
+function generateProgressInterval(rnd: Random, isLong: boolean): number {
+  if (randomBoolean(rnd, 0.2)) {
+    return PROGRESS_INTERVAL_DEFAULT
   }
+  if (randomBoolean(rnd, 0.2)) {
+    return Infinity
+  }
+  return (
+    (1 + generateBoundaryInt(rnd, PROGRESS_INTERVAL_MAX - 1)) *
+    (isLong ? LONG_FACTOR : 1)
+  )
 }

@@ -203,7 +203,7 @@ export class VariantsIterator<Args extends Obj> {
     const args: ArgsWithSeed<Args> = mode.beginTest()
     const { getSeed } = this.#options
     if (getSeed) {
-      args.seed = getSeed({ tests: this.#tests })
+      args.seed = getSeed({ seedIndex: this.#tests })
     }
     this.#tests++
     this.#turnTests++

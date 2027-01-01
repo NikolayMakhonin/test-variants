@@ -98,7 +98,7 @@ export class RunModel {
   /** The failed variant that comes first, or null. Its error is the best one, and limits the run */
   #bestErrorIndex: number | null = null
   /** The index of the test by which this variant has failed for the first time */
-  #bestErrorTests: number | null = null
+  #bestErrorTestIndex: number | null = null
   /** When this test has failed */
   #timeBestError: number | null = null
   /** The indexes of the variants that each best error until now has left */
@@ -277,14 +277,13 @@ export class RunModel {
   }
 
   /**
-   * Call when a variant fails, by its test or by a callback around a test that has not failed itself, before this one throws.
-   * `tests` is the index of the test
+   * Call when a variant fails, by its test or by a callback around a test that has not failed itself, before this one throws
    */
-  onVariantError(variantIndex: number, tests: number): void {
+  onVariantError(variantIndex: number, testIndex: number): void {
     const time = this.#options.clock.time.value()
     if (this.#bestErrorIndex == null || variantIndex < this.#bestErrorIndex) {
       this.#bestErrorIndex = variantIndex
-      this.#bestErrorTests = tests
+      this.#bestErrorTestIndex = testIndex
       this.#timeBestError = time
     }
     this.#variantsLeft = this.#variantsLeft.filter(o => this.#isAllowed(o))
@@ -294,7 +293,7 @@ export class RunModel {
     if (this.doesErrorEndRun) {
       this.#timeInterrupted ??= time
       if (time === this.#timeInterrupted && !this.#hasSaved) {
-        this.#firstFailedTests.add(tests)
+        this.#firstFailedTests.add(testIndex)
       }
     }
   }
@@ -304,25 +303,25 @@ export class RunModel {
    * Call it right after onVariantError. In a parallel run, a better error of the same moment does not exclude this one,
    * because the order in which the run handles the errors of one moment is unknown
    */
-  canErrorCount(tests: number): boolean {
+  canErrorCount(testIndex: number): boolean {
     if (this.doesErrorEndRun) {
-      return this.#firstFailedTests.has(tests)
+      return this.#firstFailedTests.has(testIndex)
     }
     return (
-      tests === this.#bestErrorTests ||
+      testIndex === this.#bestErrorTestIndex ||
       (this.#isParallel &&
         this.#timeBestError === this.#options.clock.time.value())
     )
   }
 
   /** Call when the run begins to save the variant of this failed test */
-  onSaveStart(tests: number): void {
+  onSaveStart(testIndex: number): void {
     // Without findBestError, the run saves only the variant whose error ends it. So of all tests that have failed in the same
     // moment, it is this one
     if (this.doesErrorEndRun) {
       this.#hasSaved = true
       this.#firstFailedTests.clear()
-      this.#firstFailedTests.add(tests)
+      this.#firstFailedTests.add(testIndex)
     }
   }
 
@@ -348,8 +347,8 @@ export class RunModel {
    * Call when the run is done with a failed test: after its last callback, or after its last repeat for the user in the
    * debugger, or if a callback has failed it, after its save
    */
-  onVariantErrorEnd(tests: number): void {
-    if (!this.#firstFailedTests.delete(tests)) {
+  onVariantErrorEnd(testIndex: number): void {
+    if (!this.#firstFailedTests.delete(testIndex)) {
       return
     }
     const time = this.#options.clock.time.value()
@@ -381,8 +380,8 @@ export class RunModel {
   }
 
   /** Whether the test with this index is one of a saved variant */
-  isReplayTest(tests: number): boolean {
-    return this.isReplay || tests < this.#replayTests
+  isReplayTest(testIndex: number): boolean {
+    return this.isReplay || testIndex < this.#replayTests
   }
 
   /**
@@ -413,9 +412,9 @@ export class RunModel {
     return errors
   }
 
-  /** Gives the place of a saved variant in the store. `tests` is the index of its test in the replay */
-  getSavedLocation(tests: number): string {
-    return this.#replay[tests].location
+  /** Gives the place in the store of the saved variant that this test of the replay has got */
+  getSavedLocation(testIndex: number): string {
+    return this.#replay[testIndex].location
   }
 
   /**
@@ -714,15 +713,12 @@ export class RunModel {
     if (bestErrorIndex == null || !findBestError) {
       return bestErrorIndex == null
     }
-    return (
-      isVariantLeftAfterError(
-        variants,
-        variantIndex,
-        bestErrorIndex,
-        findBestError.limitArgOnError,
-        runOptions.equals,
-      ) ||
-      (variantIndex === bestErrorIndex && !!findBestError.includeErrorVariant)
+    return isVariantLeftAfterError(
+      variants,
+      variantIndex,
+      bestErrorIndex,
+      findBestError.limitArgOnError,
+      runOptions.equals,
     )
   }
 }

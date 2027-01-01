@@ -76,11 +76,16 @@ export type TestCase = {
   callbackDurations: readonly number[]
   /**
    * Whether a user stays in the debugger after each error of a test. The run then repeats its variant, unless the option
-   * pauseDebuggerOnError is false
+   * dontPauseDebuggerOnError is true
    */
   isDebugged: boolean
   runOptions: RunOptions
   logOptions: LogOptions
+  /**
+   * Gives the numbers of Math.random during the run. The library picks random variants by them, so the same args of the test
+   * always make the same run, and a failure comes again when it is repeated
+   */
+  rndOfRun: Random
 }
 
 export function generateTestCase(options: StressTestArgs): TestCase {
@@ -138,23 +143,12 @@ export function generateTestCase(options: StressTestArgs): TestCase {
     callbackDurations: generateCallbackDurations(rnd, options),
     isDebugged: generateBoolean(rnd, options.withDebugger),
     runOptions,
-    // When a run fails, the test repeats it with the whole log. Only progress and replay stay the same, because the timer of
-    // the progress messages changes the course of the run: while the run waits for other events, the clock moves on to this
-    // timer. During the tests of the saved variants, it runs only with replay
+    // When a run fails, the test repeats it with the whole log. Only the interval of the progress messages stays the same,
+    // because its timer changes the course of the run: while the run waits for other events, the clock moves on to this
+    // timer. A run without a log has no such timer, as with Infinity
     logOptions: isLogEnabled()
-      ? {
-          ...LOG_ALL,
-          progress: logOptions.progress,
-          replay: logOptions.replay,
-        }
+      ? { ...(logOptions || { progressInterval: Infinity }), debug: true }
       : logOptions,
+    rndOfRun: rnd.nextRandom(),
   }
-}
-
-const LOG_ALL: Omit<LogOptions, 'progress' | 'replay'> = {
-  start: true,
-  completed: true,
-  error: true,
-  modeChange: true,
-  debug: true,
 }

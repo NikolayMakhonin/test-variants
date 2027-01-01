@@ -8,7 +8,7 @@ import {
 import type {
   FindBestErrorOptions,
   LimitArgOnError,
-  LimitArgOnErrorOptions,
+  LimitArgOnErrorParams,
 } from '../../types'
 import type { StressTestArgs, Template } from '../types'
 import { generateBoolean, generateOptional } from './primitives'
@@ -26,7 +26,7 @@ function generateLimitArgOnError(
 }
 
 /**
- * Generates a function that limits some of the args. It throws when it gets anything else than LimitArgOnErrorOptions
+ * Generates a function that limits some of the args. It throws when it gets anything else than LimitArgOnErrorParams
  * promises
  */
 function generateLimitArgOnErrorFunc(
@@ -34,8 +34,8 @@ function generateLimitArgOnErrorFunc(
   template: Template,
 ): LimitArgOnError {
   const limitedArgs = Object.keys(template).filter(() => randomBoolean(rnd))
-  return function limitArgOnError(options: LimitArgOnErrorOptions): boolean {
-    const { name, values, maxValueIndex } = options
+  return function limitArgOnError(params: LimitArgOnErrorParams): boolean {
+    const { name, values, maxValueIndex } = params
     const argTemplate = template[name]
     // The run asks only if there are values after maxValueIndex
     if (
@@ -47,7 +47,7 @@ function generateLimitArgOnErrorFunc(
         maxValueIndex < values.length - 1
       )
     ) {
-      throw new Error(`[test][limitArgOnError] gets ${formatAny(options)}`)
+      throw new Error(`[test][limitArgOnError] gets ${formatAny(params)}`)
     }
     return limitedArgs.includes(name)
   }
@@ -55,10 +55,7 @@ function generateLimitArgOnErrorFunc(
 
 type GenerateFindBestErrorOptions = Pick<
   StressTestArgs,
-  | 'findBestError'
-  | 'limitArgOnError'
-  | 'includeErrorVariant'
-  | 'dontThrowIfError'
+  'findBestError' | 'limitArgOnError' | 'dontThrowIfError'
 >
 
 /** Generates the options of the search for the best error, or nothing for a run without this search */
@@ -72,11 +69,6 @@ export function generateFindBestErrorOptions(
   }
   return {
     limitArgOnError: generateLimitArgOnError(rnd, options, template),
-    includeErrorVariant: generateOptional(
-      rnd,
-      generateBoolean(rnd, options.includeErrorVariant),
-      false,
-    ),
     dontThrowIfError: generateOptional(
       rnd,
       generateBoolean(rnd, options.dontThrowIfError),

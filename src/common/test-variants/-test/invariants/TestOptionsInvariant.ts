@@ -52,7 +52,7 @@ export class TestOptionsInvariant {
    * waits for as long as the timeout once more
    */
   onTestStart(
-    { args, tests }: TestStartEvent<TestArgs>,
+    { args, testIndex }: TestStartEvent<TestArgs>,
     testOptions: TestVariantsTestOptions,
     isAsync: boolean,
     isRepeat: boolean,
@@ -65,7 +65,7 @@ export class TestOptionsInvariant {
     }
     if (abortSignal.aborted) {
       throw new Error(
-        `[test][TestOptionsInvariant] the signal of the test ${tests} has aborted before its start, with the reason ${formatAny(abortSignal.reason)}`,
+        `[test][TestOptionsInvariant] the signal of the test ${testIndex} has aborted before its start, with the reason ${formatAny(abortSignal.reason)}`,
       )
     }
 
@@ -73,7 +73,7 @@ export class TestOptionsInvariant {
     const timeStart = this.#clock.time.value()
     const timeout =
       typeof timeoutOption === 'function' ? timeoutOption(args) : timeoutOption
-    this.#calls.set(tests, { abortSignal, timeStart, timeout })
+    this.#calls.set(testIndex, { abortSignal, timeStart, timeout })
     // Nothing can interrupt a sync test
     return isAsync && timeout
       ? timeStart + timeout + TIMEOUT_DELAY + timeout
@@ -81,8 +81,8 @@ export class TestOptionsInvariant {
   }
 
   /** Call when the signal of an async test aborts, while no abort of the run has caused it. So this is its timeout */
-  onTimeout({ tests, error }: TestErrorEvent<TestArgs>): void {
-    const { timeStart, timeout } = this.#calls.get(tests)!
+  onTimeout({ testIndex, error }: TestErrorEvent<TestArgs>): void {
+    const { timeStart, timeout } = this.#calls.get(testIndex)!
     const duration = this.#clock.time.value() - timeStart
     if (
       !(error instanceof TimeoutError) ||
@@ -90,7 +90,7 @@ export class TestOptionsInvariant {
       duration !== timeout + TIMEOUT_DELAY
     ) {
       throw new Error(
-        `[test][TestOptionsInvariant] the signal of the test ${tests} aborts after ${duration} ms, with the reason ${formatAny(error)}; expected: only an abort by its timeout of ${timeout} ms, ${TIMEOUT_DELAY} ms after it`,
+        `[test][TestOptionsInvariant] the signal of the test ${testIndex} aborts after ${duration} ms, with the reason ${formatAny(error)}; expected: only an abort by its timeout of ${timeout} ms, ${TIMEOUT_DELAY} ms after it`,
       )
     }
   }
@@ -101,12 +101,12 @@ export class TestOptionsInvariant {
    * reason. Returns what the run should make of the end of the test
    */
   onTestEnd(
-    tests: number,
+    testIndex: number,
     isAsync: boolean,
     hasRunAborted: boolean | null,
     isAbortReason: (reason: unknown) => boolean,
   ): TestEnd {
-    const { abortSignal, timeStart, timeout } = this.#calls.get(tests)!
+    const { abortSignal, timeStart, timeout } = this.#calls.get(testIndex)!
     const { aborted } = abortSignal
     const isRunAborted = aborted && isAbortReason(abortSignal.reason)
     const duration = this.#clock.time.value() - timeStart
@@ -119,7 +119,7 @@ export class TestOptionsInvariant {
       : !hasRunAborted && !isInterrupted
     if (!isSignalRight) {
       throw new Error(
-        `[test][TestOptionsInvariant] at the end of the test ${tests}, after ${duration} ms, its signal has aborted: ${aborted}, with the reason ${formatAny(abortSignal.reason)}; expected: an abort only by an abort or an error that has ended the run, which has come: ${hasRunAborted}, or by the timeout of ${timeout} ms`,
+        `[test][TestOptionsInvariant] at the end of the test ${testIndex}, after ${duration} ms, its signal has aborted: ${aborted}, with the reason ${formatAny(abortSignal.reason)}; expected: an abort only by an abort or an error that has ended the run, which has come: ${hasRunAborted}, or by the timeout of ${timeout} ms`,
       )
     }
     return {
@@ -136,10 +136,10 @@ export class TestOptionsInvariant {
    * has given up. leftTestsCount is their count, and each of them still waits for its timer
    */
   onRunEnd(leftTestsCount: number): void {
-    this.#calls.forEach(({ abortSignal }, tests) => {
+    this.#calls.forEach(({ abortSignal }, testIndex) => {
       if (!abortSignal.aborted) {
         throw new Error(
-          `[test][TestOptionsInvariant] the signal of the test ${tests} has not aborted by the end of the run`,
+          `[test][TestOptionsInvariant] the signal of the test ${testIndex} has not aborted by the end of the run`,
         )
       }
     })

@@ -271,7 +271,7 @@ describe('ModeCursor', () => {
 
   it('an unknown mode throws', () => {
     expect(() => createCursor(1, { mode: 'other' } as never)).toThrow(
-      'unknown mode: other',
+      '[test-variants] mode (other) should be one of: forward, backward, random',
     )
   })
 })

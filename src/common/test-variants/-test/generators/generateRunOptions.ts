@@ -81,7 +81,7 @@ export function generateRunOptions(
       modes.length > 0 ? modes : randomItem(rnd, [modes, null, undefined]),
     limitTests: generateOptional(rnd, limitTests, null),
     limitTime: generateLimitTime(rnd, withTimeLimits),
-    pauseDebuggerOnError: generateOptional(rnd, randomBoolean(rnd), true),
+    dontPauseDebuggerOnError: generateOptional(rnd, randomBoolean(rnd), false),
   }
   deepFreezeJsonLike(runOptions)
   return runOptions
@@ -208,24 +208,24 @@ function generateTimeout(rnd: Random): RunOptions['timeout'] {
   return randomBoolean(rnd) ? timeoutOfEven : timeout
 }
 
-/** Generates the option yieldInterval, by which the run waits for other events between its tests */
+/** Generates the option yieldInterval, by which the run waits for other events between its tests. Infinity means never */
 function generateYieldInterval(
   rnd: Random,
   isParallel: boolean,
 ): RunOptions['yieldInterval'] {
-  const off = randomItem(rnd, [false, 0])
   // The default is so long that only a run with long tests reaches it
-  const byDefault = randomItem(rnd, [true, null, undefined])
+  const byDefault = randomItem(rnd, [1000, null, undefined])
   // While a parallel run waits, its tests can end. So half of these runs never wait. Only in them, enough tests run at the
   // same time to check their number
   const isOff = isParallel && randomBoolean(rnd)
-  // With 1, the run waits after each test that takes time, and with 5, after some of them
-  return randomItem(rnd, isOff ? [off] : [off, 1, 5, byDefault])
+  // With 1, the run waits after each test that takes time, and with 5, after some of them. Only simple tests check 0, with
+  // which it waits after each test. A wait takes about 45 ms in WebKit, so 600 tests would take 27 s there
+  return randomItem(rnd, isOff ? [Infinity] : [Infinity, 1, 5, byDefault])
 }
 
 /**
- * Generates a function that gives the count of the tests before as the seed. It throws when it is not called once for
- * each test. Only the count 0 can come several times, because each test of a saved variant without a seed gets it, and then
+ * Generates a function that gives the index of the seed as the seed. It throws if the indexes do not come in order, each of
+ * them once. Only the index 0 can come several times, because each test of a saved variant without a seed gets it, and then
  * the first test of the modes does too
  */
 function generateGetSeed(
@@ -235,15 +235,18 @@ function generateGetSeed(
   if (!generateBoolean(rnd, options.withSeed)) {
     return generateOptional(rnd, null, null)
   }
-  let testsLast = -1
-  return function getSeed({ tests }: GetSeedParams): number {
-    const testsNext = testsLast + 1
-    if (tests !== testsNext && (tests !== 0 || testsLast !== 0)) {
+  let seedIndexLast = -1
+  return function getSeed({ seedIndex }: GetSeedParams): number {
+    const seedIndexNext = seedIndexLast + 1
+    if (
+      seedIndex !== seedIndexNext &&
+      (seedIndex !== 0 || seedIndexLast !== 0)
+    ) {
       throw new Error(
-        `[test][getSeed] gets the count of tests ${tests}; expected: ${testsNext}`,
+        `[test][getSeed] gets the seedIndex ${seedIndex}; expected: ${seedIndexNext}`,
       )
     }
-    testsLast = tests
-    return tests
+    seedIndexLast = seedIndex
+    return seedIndex
   }
 }

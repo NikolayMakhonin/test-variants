@@ -32,9 +32,9 @@ export async function runModes<Args extends Obj>(
   await poolWait({ pool, count: options.parallel })
 
   if (errors.length > 0) {
-    // An error of onModeChange aborts the run at once. If the error of a test still comes after it, the test has failed
-    // before, and only its callbacks have lasted longer. So the last error is the one that has ended the run
-    throw errors.pop()
+    // The first error aborts the run. If the error of a test still comes after it, the test has failed before, and only its
+    // callbacks have lasted longer. The state holds this test, and by it, getRunError gives both errors together
+    throw errors[0]
   }
 }
 
@@ -90,7 +90,7 @@ function getNeededSlots<Args extends Obj>({
 }: RunContext<Args>): number {
   const isAlone =
     state.failedTests.size > 0 ||
-    (options.sequentialOnError && state.firstFailedTestIndex != null)
+    (options.sequentialOnError && state.bestFailedTest != null)
   return isAlone ? options.parallel : 1
 }
 
@@ -142,10 +142,10 @@ function testVariant<Args extends Obj>(
   args: ArgsWithSeed<Args>,
 ): PromiseOrValue<void> {
   const { options, variantsIterator, callTest, state } = runContext
-  const { tests } = state
+  const testIndex = state.tests
   state.tests++
 
-  const promiseOrResult = callTest(args, tests)
+  const promiseOrResult = callTest(args, testIndex)
   if (!isPromiseLike(promiseOrResult)) {
     return endTest(runContext, promiseOrResult)
   }
@@ -153,7 +153,7 @@ function testVariant<Args extends Obj>(
   // the next variant, which only a parallel run takes before the end of this test. Every other run needs no copy for a test
   // that passes
   const indexes = options.parallel > 1 ? [...variantsIterator.indexes] : null
-  const runningTest = state.runningTests.add(tests, args)
+  const runningTest = state.runningTests.add(testIndex, args)
   return promiseOrResult.then(result => {
     state.runningTests.delete(runningTest)
     return endTest(runContext, result, indexes)

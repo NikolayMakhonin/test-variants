@@ -3,7 +3,7 @@ import { ClockMock, waitMicrotasks } from '@flemist/simple-utils'
 import { createYieldToEventLoop } from './createYieldToEventLoop'
 
 describe('createYieldToEventLoop', () => {
-  function create(yieldInterval: false | number) {
+  function create(yieldInterval: number) {
     const clock = new ClockMock()
     const yieldToEventLoop = createYieldToEventLoop(
       { yieldInterval, clockInternal: clock },
@@ -17,11 +17,16 @@ describe('createYieldToEventLoop', () => {
     return { clock, yieldToEventLoop }
   }
 
-  it('false and 0 turn the waits off', () => {
-    for (const yieldInterval of [false, 0] as const) {
-      const { clock, yieldToEventLoop } = create(yieldInterval)
-      clock.time.addValue(1e9)
-      expect(yieldToEventLoop()).toBeNull()
+  it('with Infinity there is never a wait, and with 0 there is one after each test', async () => {
+    const never = create(Infinity)
+    never.clock.time.addValue(1e9)
+    expect(never.yieldToEventLoop()).toBeNull()
+
+    const always = create(0)
+    for (let i = 0; i < 2; i++) {
+      const promise = always.yieldToEventLoop()
+      expect(promise).not.toBeNull()
+      await promise
     }
   })
 

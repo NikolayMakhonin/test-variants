@@ -33,8 +33,7 @@ export type RunOptionsResolved<Args extends Obj> = Omit<
     /** With null, the first error ends the run */
     findBestError: FindBestErrorOptions | null
     replayOptions: ReplayOptions
-    /** With false or 0, the run never waits */
-    yieldInterval: false | number
+    yieldInterval: number
     clock: IClock
     clockInternal: IClock
   }
@@ -42,17 +41,14 @@ export type RunOptionsResolved<Args extends Obj> = Omit<
 export function resolveRunOptions<Args extends Obj, SavedArgs>(
   options: TestVariantsRunOptionsBase<Args, SavedArgs>,
 ): RunOptionsResolved<Args> {
-  const { findBestError, yieldInterval } = options
+  const { findBestError } = options
   return {
     ...options,
     ...resolveParallel(options.parallel),
     // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- The value false has to give null too
     findBestError: findBestError === true ? {} : findBestError || null,
     replayOptions: { ...options.saveErrorVariants },
-    yieldInterval:
-      yieldInterval == null || yieldInterval === true
-        ? YIELD_INTERVAL_DEFAULT
-        : yieldInterval,
+    yieldInterval: options.yieldInterval ?? YIELD_INTERVAL_DEFAULT,
     clock: options.clock ?? clockReal,
     clockInternal: options.clockInternal ?? clockReal,
   }

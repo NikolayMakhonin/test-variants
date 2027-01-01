@@ -48,7 +48,10 @@ type TestRecord = {
   repeatsCount: number
 }
 
-/** How many times a run repeats a failed test while the user stays in the debugger, by the comment of pauseDebuggerOnError */
+/**
+ * How many times a run repeats a failed test while the user stays in the debugger, by the comment of
+ * dontPauseDebuggerOnError
+ */
 const REPEATS_MAX = 5
 
 /**
@@ -103,7 +106,7 @@ export class CallbacksInvariant {
       const { isStepRunning } = repeat ?? record
       if (isWaitedFor || (isStepRunning && !isTestStep)) {
         result.push({
-          tests: event.tests,
+          testIndex: event.testIndex,
           // Only after an abort of the run, the step of the test lasts until its timeout has passed twice. Nothing shows then
           // when the run gives the test up
           isCertain: !isTestStep || time < timeWaitEnd,
@@ -111,10 +114,10 @@ export class CallbacksInvariant {
       }
       // But after its failure, the run counts the repeat as a running test of its own too
       if (repeat?.hasFailed && isStepRunning) {
-        result.push({ tests: repeat.event.tests, isCertain: true })
+        result.push({ testIndex: repeat.event.testIndex, isCertain: true })
       }
     })
-    return result.sort((a, b) => compareJsonLike(a.tests, b.tests))
+    return result.sort((a, b) => compareJsonLike(a.testIndex, b.testIndex))
   }
 
   /** The count of the tests that still go on. After the end of the run, the run has given all of them up */
@@ -129,14 +132,20 @@ export class CallbacksInvariant {
   }
 
   /** Whether the timeout of the test has failed it, while the test itself still goes on */
-  isTestInterrupted(tests: number): boolean {
-    const { isTestRunning, steps } = this.#getRecord(tests)
+  isTestInterrupted(testIndex: number): boolean {
+    const { isTestRunning, steps } = this.#getRecord(testIndex)
     return isTestRunning && steps[0] !== 'test'
   }
 
   /** Whether the run no longer waits for the end of the test. At the last moment of the wait, the test can still end first */
-  isTestGivenUp(tests: number): boolean {
-    return this.#clock.time.value() > this.#getRecord(tests).timeWaitEnd
+  isTestGivenUp(testIndex: number): boolean {
+    return this.#clock.time.value() > this.#getRecord(testIndex).timeWaitEnd
+  }
+
+  /** Whether the save of the variant of this failed test runs now */
+  isSaving(testIndex: number): boolean {
+    const { isStepRunning, steps } = this.#getRecord(testIndex)
+    return isStepRunning && steps[0] === 'save'
   }
 
   /**
@@ -148,8 +157,8 @@ export class CallbacksInvariant {
   }
 
   /** The error of a failed test, or of a callback that has failed its variant. It is the object that the library has */
-  getVariantError(tests: number): unknown {
-    return this.#getRecord(tests).variantError
+  getVariantError(testIndex: number): unknown {
+    return this.#getRecord(testIndex).variantError
   }
 
   /** Whether the run can have aborted the signals of its tests with this reason by now */
@@ -159,11 +168,11 @@ export class CallbacksInvariant {
 
   /** Call when a callback of a test begins, with the event that it gets */
   begin(step: TestStep, event: TestEndEvent<TestArgs>): void {
-    const { tests } = event
-    if (tests === this.#records.size) {
+    const { testIndex } = event
+    if (testIndex === this.#records.size) {
       this.#addRecord(event)
     }
-    const record = this.#getRecord(tests)
+    const record = this.#getRecord(testIndex)
     this.#skipSteps(record, step, event)
     // When a test has ended too late, the library makes the TimeoutError itself, so the record holds only one with the same
     // message. It takes over the error of the library here, because isShallowEqual compares the errors by identity
@@ -185,26 +194,26 @@ export class CallbacksInvariant {
    */
   beginTest(event: TestStartEvent<TestArgs>, timeGivenUp: number | null): void {
     this.begin('test', event)
-    const record = this.#getRecord(event.tests)
+    const record = this.#getRecord(event.testIndex)
     record.isTestRunning = true
     record.timeWaitEnd = timeGivenUp ?? Infinity
   }
 
   /** Call when the run begins to save the variant of a failed test */
-  beginSave(tests: number): void {
-    this.#beginStep(this.#getRecord(tests), 'save')
+  beginSave(testIndex: number): void {
+    this.#beginStep(this.#getRecord(testIndex), 'save')
   }
 
   /** Call when a test itself ends, also if its timeout has failed it before */
-  stopTest(tests: number): void {
-    const record = this.#getRecord(tests)
+  stopTest(testIndex: number): void {
+    const record = this.#getRecord(testIndex)
     record.isTestRunning = false
     record.timeWaitEnd = Math.min(record.timeWaitEnd, this.#clock.time.value())
   }
 
   /** Call before the end of the step `test` if the test has passed */
-  passTest(tests: number, result: TestIterations): void {
-    const record = this.#getRecord(tests)
+  passTest(testIndex: number, result: TestIterations): void {
+    const record = this.#getRecord(testIndex)
     record.event = { ...record.event, result }
   }
 
@@ -213,16 +222,16 @@ export class CallbacksInvariant {
    * null after an abort of the run. Then only onEnd gets the error
    */
   failTest(
-    { error, args, tests }: TestErrorEvent<TestArgs>,
+    { error, args, testIndex }: TestErrorEvent<TestArgs>,
     save: SaveExpectation | null,
   ): void {
     const { isDebugged, runOptions } = this.#testCase
-    const record = this.#getRecord(tests)
-    record.event = { args, tests, error }
+    const record = this.#getRecord(testIndex)
+    record.event = { args, testIndex, error }
     record.hasFailed = true
     if (save != null) {
       record.steps.push('onError')
-      if (isDebugged && (runOptions.pauseDebuggerOnError ?? true)) {
+      if (isDebugged && !runOptions.dontPauseDebuggerOnError) {
         record.steps.push('repeat')
       }
       this.#addVariantError(record, error, save)
@@ -234,11 +243,11 @@ export class CallbacksInvariant {
    * comes after it. `save` is null after an abort of the run, because the error does not count then
    */
   failCallback(
-    tests: number,
+    testIndex: number,
     error: unknown,
     save: SaveExpectation | null,
   ): void {
-    const record = this.#getRecord(tests)
+    const record = this.#getRecord(testIndex)
     // The first step is the callback itself
     record.steps.splice(1)
     record.hasFailed = true
@@ -251,8 +260,8 @@ export class CallbacksInvariant {
    * Call when a step ends. If the run is done with a failed test now, returns the index of this test, and otherwise null. It
    * is done after the last step of this test, or if it repeats the test, after the last repeat
    */
-  end(step: TestStep, tests: number): number | null {
-    const record = this.#getRecord(tests)
+  end(step: TestStep, testIndex: number): number | null {
+    const record = this.#getRecord(testIndex)
     const { steps, failedRecord } = record
     if (!record.isStepRunning || steps[0] !== step) {
       throw new Error(
@@ -269,7 +278,7 @@ export class CallbacksInvariant {
       return this.#endRepeat(failedRecord, record.hasFailed)
     }
     this.#removeActive(record)
-    return record.hasVariantError ? tests : null
+    return record.hasVariantError ? testIndex : null
   }
 
   /** Call when an abort from outside or an error ends the run, with the reason that the signals of the tests should get */
@@ -326,7 +335,7 @@ export class CallbacksInvariant {
     failedRecord.repeat = null
     failedRecord.repeatsCount++
     if (!hasFailed || failedRecord.repeatsCount === REPEATS_MAX) {
-      return this.end('repeat', failedRecord.event.tests)
+      return this.end('repeat', failedRecord.event.testIndex)
     }
     failedRecord.isStepRunning = false
     failedRecord.timeStepEnd = this.#clock.time.value()
@@ -352,17 +361,17 @@ export class CallbacksInvariant {
     return !isTestDropped && !isOnErrorDropped
   }
 
-  #getRecord(tests: number): TestRecord {
-    const record = this.#records.get(tests)
+  #getRecord(testIndex: number): TestRecord {
+    const record = this.#records.get(testIndex)
     if (!record) {
       throw new Error(
-        `[test][CallbacksInvariant] the test ${tests} has not begun`,
+        `[test][CallbacksInvariant] the test ${testIndex} has not begun`,
       )
     }
     return record
   }
 
-  #addRecord({ args, tests }: TestEndEvent<TestArgs>): void {
+  #addRecord({ args, testIndex }: TestEndEvent<TestArgs>): void {
     this.#dropPastSaves()
     const failedRecord = this.#findRepeated(args)
     if (failedRecord) {
@@ -373,7 +382,7 @@ export class CallbacksInvariant {
       this.#isFailedTestRunning()
     ) {
       throw new Error(
-        `[test][CallbacksInvariant] the test ${tests} begins ${this.#describeActive()}`,
+        `[test][CallbacksInvariant] the test ${testIndex} begins ${this.#describeActive()}`,
       )
     }
     const { onStart, onEnd } = this.#testCase.callbackTypes
@@ -385,7 +394,7 @@ export class CallbacksInvariant {
       steps.push('onEnd')
     }
     const record: TestRecord = {
-      event: { args, tests },
+      event: { args, testIndex },
       steps,
       isStepRunning: false,
       isSaveOptional: false,
@@ -399,7 +408,7 @@ export class CallbacksInvariant {
       repeat: null,
       repeatsCount: 0,
     }
-    this.#records.set(tests, record)
+    this.#records.set(testIndex, record)
     if (failedRecord) {
       // It runs in the slot of the failed test
       failedRecord.repeat = record

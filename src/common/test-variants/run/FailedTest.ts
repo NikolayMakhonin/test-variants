@@ -16,7 +16,7 @@ export type FailedCallback<Args extends Obj> = {
 
 type FailedTestInfo<Args extends Obj> = Pick<
   FailedTest<Args>,
-  'error' | 'args' | 'tests' | 'isReported'
+  'error' | 'args' | 'testIndex' | 'isReported'
 > & {
   failedCallback?: null | FailedCallback<Args>
   interruptedCall?: null | InterruptedCall
@@ -29,8 +29,7 @@ type FailedTestInfo<Args extends Obj> = Pick<
 export class FailedTest<Args extends Obj> {
   readonly error: unknown
   readonly args: ArgsWithSeed<Args>
-  /** The index of the test */
-  readonly tests: number
+  readonly testIndex: number
   /**
    * Whether the error counts as one of the variant. It does not if the run has been aborted before, because the abort can
    * have caused it, or if the test has only repeated a failed one for a user in the debugger
@@ -51,19 +50,24 @@ export class FailedTest<Args extends Obj> {
     this.#runLogger = runLogger
     this.error = info.error
     this.args = info.args
-    this.tests = info.tests
+    this.testIndex = info.testIndex
     this.isReported = info.isReported
     this.failedCallback = info.failedCallback ?? null
     this.interruptedCall = info.interruptedCall ?? null
   }
 
-  /** Calls func, which writes a message into the log. If a function of the user throws there, its error goes to logError */
+  /** Calls func, which writes a message into the log. If a function of the user throws there, its error is a later one */
   log(func: () => void): void {
     try {
       func()
     } catch (error) {
-      this.logError(ERROR_IN_LOG, { tests: this.tests }, error)
+      this.logErrorOfLog(error)
     }
+  }
+
+  /** Like logError, for an error that a message of the log has thrown */
+  logErrorOfLog(error: unknown): void {
+    this.logError(ERROR_IN_LOG, { testIndex: this.testIndex }, error)
   }
 
   /**
@@ -114,17 +118,16 @@ export class FailedTest<Args extends Obj> {
   }
 
   /**
-   * Gives the error with which the run rejects if this error has ended it after the test has failed. It is that of
-   * createError, with the given one among its later errors
+   * Creates the error with which the run rejects if the given one has ended it. This can be that of the test. If it is another
+   * one, it has come after the test has failed, so it is among the later errors
    */
-  createErrorAfter(error: unknown): unknown {
-    // The test itself has ended the run, and handleFailedTest has thrown its error
-    if (error instanceof TestVariantsError && error.args === this.args) {
-      return error
-    }
-    // Mostly, logError has got the error already. It has not if the log itself has thrown it, or if onModeChange has thrown it
-    // right before this test has failed in a parallel run
-    if (!this.laterErrors.some(o => o.error === error)) {
+  createErrorAfter(error: unknown): TestVariantsError<Args> {
+    // Mostly, logError has got such an error already. It has not if a message of the log at the start of the modes has thrown
+    // it, or if another test had the best error when it came
+    if (
+      error !== this.error &&
+      !this.laterErrors.some(o => o.error === error)
+    ) {
       this.laterErrors.push({ text: 'error that has ended the run', error })
     }
     return this.createError()

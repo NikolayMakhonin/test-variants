@@ -5,6 +5,6 @@ describe('VariantLimit', () => {
   it('size', async () => {
     expect(
       await calcMinifiedSize([new URL('./VariantLimit.ts', import.meta.url)]),
-    ).toBeLessThanOrEqual(781)
+    ).toBeLessThanOrEqual(748)
   })
 })

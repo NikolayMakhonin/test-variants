@@ -1,32 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { TestVariantsLogOptions } from '../types'
-import { resolveLogOptions } from './resolveLogOptions'
+import type { TestVariantsRunOptions } from '../types'
+import { type LogOptionsResolved, resolveLogOptions } from './resolveLogOptions'
 
 describe('resolveLogOptions', () => {
-  const DEFAULTS = {
-    replay: true,
-    start: true,
-    progress: 5000,
-    completed: true,
-    error: true,
-    modeChange: true,
-    debug: false,
-  }
-  const OFF = {
-    replay: false,
-    start: false,
-    progress: false,
-    completed: false,
-    error: false,
-    modeChange: false,
-    debug: false,
-  }
-
+  /** `expected` holds what differs from the defaults */
   function test(
-    options: null | undefined | boolean | TestVariantsLogOptions,
-    expected: TestVariantsLogOptions,
+    log: TestVariantsRunOptions['log'],
+    expected: Partial<LogOptionsResolved>,
   ): void {
-    expect(resolveLogOptions(options)).toEqual({
+    expect(resolveLogOptions(log)).toEqual({
+      progressInterval: 5000,
+      debug: false,
       func: expect.any(Function) as unknown,
       format: expect.any(Function) as unknown,
       ...expected,
@@ -38,42 +22,34 @@ describe('resolveLogOptions', () => {
   })
 
   it('base', () => {
-    test(null, DEFAULTS)
-    test(undefined, DEFAULTS)
-    test(true, DEFAULTS)
-    test({}, DEFAULTS)
-    test({ replay: null, progress: null, func: null, format: null }, DEFAULTS)
-    test(false, OFF)
-    test(OFF, OFF)
+    for (const log of [undefined, null, true, {}]) {
+      test(log, {})
+    }
+    test({ progressInterval: null, debug: null, func: null, format: null }, {})
+    test(false, { func: null })
   })
 
   it('each option by itself', () => {
-    test({ replay: false }, { ...DEFAULTS, replay: false })
-    test({ start: false }, { ...DEFAULTS, start: false })
-    test({ completed: false }, { ...DEFAULTS, completed: false })
-    test({ error: false }, { ...DEFAULTS, error: false })
-    test({ modeChange: false }, { ...DEFAULTS, modeChange: false })
-    test({ debug: true }, { ...DEFAULTS, debug: true })
-    test({ progress: true }, DEFAULTS)
-    test({ progress: false }, { ...DEFAULTS, progress: false })
-    test({ progress: 0 }, { ...DEFAULTS, progress: 0 })
-    test({ progress: 10 }, { ...DEFAULTS, progress: 10 })
-  })
-
-  it('func and format', () => {
     const func = vi.fn()
     const format = vi.fn()
-    test({ func, format }, { ...DEFAULTS, func, format })
+    test({ progressInterval: 0 }, { progressInterval: 0 })
+    test({ progressInterval: 10 }, { progressInterval: 10 })
+    test({ debug: true }, { debug: true })
+    test({ func }, { func })
+    test({ format }, { format })
+  })
+
+  it('by default, func writes the message into the console, and format shows objects of a class by its name', () => {
+    const { func, format } = resolveLogOptions(null)
 
     const consoleLog = vi.spyOn(console, 'log').mockReturnValue(undefined)
-    const defaults = resolveLogOptions(null)
-    defaults.func('start', 'message')
+    func?.('start', 'message')
     expect(consoleLog.mock.calls).toEqual([['message']])
 
     class Item {
       value = 1
     }
-    expect(defaults.format({ item: new Item(), getItem: () => 1 })).toBe(
+    expect(format({ item: new Item(), getItem: () => 1 })).toBe(
       '{\n  item: Item,\n  getItem: function getItem\n}',
     )
   })

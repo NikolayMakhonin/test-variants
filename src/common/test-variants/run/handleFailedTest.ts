@@ -14,8 +14,7 @@ import { FailedTest } from './FailedTest'
 /**
  * Does everything that the run has to do for a failed test after its error: writes it into the log, saves the variant, calls
  * onEnd and onError, and lets the user debug the variant. If the run ends with this error, aborts the run, and throws the
- * error as a TestVariantsError, which names the variant. Until the end of this function, the test stays in failedTests of
- * the state, so that no other test starts
+ * error. Until the end of this function, the test stays in failedTests of the state, so that no other test starts
  */
 export async function handleFailedTest<Args extends Obj>(
   runContext: RunContext<Args>,
@@ -26,8 +25,8 @@ export async function handleFailedTest<Args extends Obj>(
   savedLocation?: null | string,
 ): Promise<void> {
   const { abortController, state } = runContext
-  const { error, args, tests, isReported, interruptedCall } = failedTest
-  const runningTest = state.runningTests.add(tests, args)
+  const { error, args, testIndex, isReported, interruptedCall } = failedTest
+  const runningTest = state.runningTests.add(testIndex, args)
   try {
     // The log and the save come first, because the callbacks can end the process or never end, and the user can stop the
     // program in the debugger
@@ -44,11 +43,11 @@ export async function handleFailedTest<Args extends Obj>(
     if (effect === 'runEnd') {
       // Before the test leaves failedTests, so that no other one starts in between
       abortWithErrorLog(abortController, error, failedTest)
-      throw failedTest.createError()
+      throw error
     }
   } finally {
     state.runningTests.delete(runningTest)
-    state.failedTests.delete(tests)
+    state.failedTests.delete(testIndex)
   }
 }
 
@@ -58,13 +57,13 @@ function logFailure<Args extends Obj>(
   failedTest: FailedTest<Args>,
   savedLocation: null | undefined | string,
 ): void {
-  const { error, args, tests, isReported, failedCallback } = failedTest
+  const { error, args, testIndex, isReported, failedCallback } = failedTest
   failedTest.log(() => {
     if (failedCallback) {
       const { name, event } = failedCallback
       runLogger.logError(`error in ${name}`, event, error)
     } else if (isReported) {
-      runLogger.logTestError(args, tests, error)
+      runLogger.logTestError(args, testIndex, error)
     }
     if (isReported && savedLocation != null) {
       runLogger.logSavedVariantFailed(savedLocation)
@@ -85,7 +84,7 @@ async function applyError<Args extends Obj>(
   const effect = getErrorEffect(runContext, failedTest, indexes)
   failedTest.log(() => {
     runContext.runLogger.logDebug(
-      `error of the test ${failedTest.tests}, its effect on the run: ${effect}`,
+      `error of the test ${failedTest.testIndex}, its effect on the run: ${effect}`,
     )
   })
   // Without a wait before the save, so that the store gets the variants of parallel tests in the order of their effects. If
@@ -105,10 +104,10 @@ function getErrorEffect<Args extends Obj>(
   failedTest: FailedTest<Args>,
   indexes: readonly number[],
 ): ErrorEffect {
-  const { args, tests } = failedTest
+  const { args, testIndex } = failedTest
   if (!options.findBestError) {
     // The run ends with the error of the test that has failed first, also if others fail while its callbacks last
-    return state.firstFailedTestIndex === tests ? 'runEnd' : 'none'
+    return state.bestFailedTest === failedTest ? 'runEnd' : 'none'
   }
   try {
     if (!variantsIterator.addError({ args, indexes })) {
@@ -119,7 +118,7 @@ function getErrorEffect<Args extends Obj>(
   } catch (error) {
     // It comes from a template function, from equals, or from limitArgOnError. So the run cannot tell which variants are
     // better, its search cannot go on, and this test counts as the best one
-    failedTest.logError('error in findBestError', { args, tests }, error)
+    failedTest.logError('error in findBestError', { args, testIndex }, error)
     state.bestFailedTest = failedTest
     return 'runEnd'
   }
@@ -138,10 +137,10 @@ async function saveVariant<Args extends Obj>(
   if (!store) {
     return
   }
-  const { args, tests } = failedTest
+  const { args, testIndex } = failedTest
   await failedTest.catchLaterError(
     'error in saveErrorVariants',
-    { args, tests },
+    { args, testIndex },
     async () => {
       const savedVariant = await store.save(args)
       failedTest.log(() => {
@@ -182,13 +181,24 @@ async function endFailedTest<Args extends Obj>(
   failedTest: FailedTest<Args>,
   indexes: readonly number[],
 ): Promise<void> {
-  const { onEnd, onError, pauseDebuggerOnError } = runContext.options
-  const { error, args, tests, isReported, interruptedCall } = failedTest
+  const { onEnd, onError, dontPauseDebuggerOnError } = runContext.options
+  const { error, args, testIndex, isReported, interruptedCall } = failedTest
 
-  // The test can still use what onEnd closes
-  await interruptedCall?.ended
+  try {
+    // The test can still use what onEnd closes
+    await interruptedCall?.ended
+  } catch (errorAfterTimeout) {
+    // If the run was aborted before the timeout, the abort can have caused this error too
+    if (isReported) {
+      failedTest.logError(
+        'error in the test after its timeout',
+        { args, testIndex },
+        errorAfterTimeout,
+      )
+    }
+  }
   if (onEnd) {
-    const event: TestEndEvent<Args> = { args, tests, error }
+    const event: TestEndEvent<Args> = { args, testIndex, error }
     await failedTest.catchLaterError('error in onEnd', event, () =>
       onEnd(event),
     )
@@ -197,15 +207,15 @@ async function endFailedTest<Args extends Obj>(
     return
   }
   if (onError) {
-    const event: TestErrorEvent<Args> = { error, args, tests }
+    const event: TestErrorEvent<Args> = { error, args, testIndex }
     await failedTest.catchLaterError('error in onError', event, () =>
       onError(event),
     )
   }
-  if (pauseDebuggerOnError ?? true) {
+  if (!dontPauseDebuggerOnError) {
     await failedTest.catchLaterError(
-      'error in pauseDebuggerOnError',
-      { args, tests },
+      'error in the repeats for the debugger',
+      { args, testIndex },
       () => debugVariant(runContext, args, indexes),
     )
   }
@@ -235,9 +245,9 @@ async function debugVariant<Args extends Obj>(
     i++
   ) {
     runLogger.logDebug(`debug iteration: ${i}`)
-    const { tests } = state
+    const testIndex = state.tests
     state.tests++
-    const result = await callTest(args, tests, true)
+    const result = await callTest(args, testIndex, true)
     if (!(result instanceof FailedTest)) {
       return
     }

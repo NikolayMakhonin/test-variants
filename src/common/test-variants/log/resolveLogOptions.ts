@@ -1,58 +1,33 @@
-import { formatAny, type RequiredNonNullable } from '@flemist/simple-utils'
-import type { TestVariantsLogOptions, TestVariantsLogType } from '../types'
+import { formatAny } from '@flemist/simple-utils'
+import type {
+  TestVariantsLogFormat,
+  TestVariantsLogFunc,
+  TestVariantsLogOptions,
+  TestVariantsLogType,
+  TestVariantsRunOptions,
+} from '../types'
 
-/** The log options with a value for each of them */
-export type LogOptionsResolved = RequiredNonNullable<TestVariantsLogOptions> & {
-  progress: false | number
+export type LogOptionsResolved = {
+  progressInterval: number
+  debug: boolean
+  /** Null in a run without a log */
+  func: TestVariantsLogFunc | null
+  format: TestVariantsLogFormat
 }
 
-const LOG_OPTIONS_DEFAULT: LogOptionsResolved = {
-  replay: true,
-  start: true,
-  progress: 5000,
-  completed: true,
-  error: true,
-  modeChange: true,
-  debug: false,
-  func: logToConsole,
-  format: formatLogValue,
-}
-
-/** The options of a run without a log */
-const LOG_OPTIONS_OFF: LogOptionsResolved = {
-  ...LOG_OPTIONS_DEFAULT,
-  replay: false,
-  start: false,
-  progress: false,
-  completed: false,
-  error: false,
-  modeChange: false,
-}
+const PROGRESS_INTERVAL_DEFAULT = 5000
 
 /** Resolves the option `log` of a run. Each value that it leaves out gets its default */
-// eslint-disable-next-line complexity -- Most of it is the choice between a value and its default, once for each option
 export function resolveLogOptions(
-  options: null | undefined | boolean | TestVariantsLogOptions,
+  log: TestVariantsRunOptions['log'],
 ): LogOptionsResolved {
-  if (options === false) {
-    return LOG_OPTIONS_OFF
-  }
-  if (options == null || options === true) {
-    return LOG_OPTIONS_DEFAULT
-  }
+  const { progressInterval, debug, func, format }: TestVariantsLogOptions =
+    typeof log === 'object' ? (log ?? {}) : {}
   return {
-    replay: options.replay ?? LOG_OPTIONS_DEFAULT.replay,
-    start: options.start ?? LOG_OPTIONS_DEFAULT.start,
-    progress:
-      options.progress == null || options.progress === true
-        ? LOG_OPTIONS_DEFAULT.progress
-        : options.progress,
-    completed: options.completed ?? LOG_OPTIONS_DEFAULT.completed,
-    error: options.error ?? LOG_OPTIONS_DEFAULT.error,
-    modeChange: options.modeChange ?? LOG_OPTIONS_DEFAULT.modeChange,
-    debug: options.debug ?? LOG_OPTIONS_DEFAULT.debug,
-    func: options.func ?? LOG_OPTIONS_DEFAULT.func,
-    format: options.format ?? LOG_OPTIONS_DEFAULT.format,
+    progressInterval: progressInterval ?? PROGRESS_INTERVAL_DEFAULT,
+    debug: !!debug,
+    func: log === false ? null : (func ?? logToConsole),
+    format: format ?? formatLogValue,
   }
 }
 

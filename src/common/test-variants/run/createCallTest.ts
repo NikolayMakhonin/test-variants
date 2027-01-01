@@ -33,8 +33,7 @@ import { type FailedCallback, FailedTest } from './FailedTest'
  */
 export type CallTest<Args extends Obj> = (
   args: ArgsWithSeed<Args>,
-  /** How many tests have started before this one */
-  tests: number,
+  testIndex: number,
   /** With true, the test repeats a failed one for a user in the debugger. It then has no timeout, and is not reported */
   isRepeat?: null | boolean,
 ) => PromiseOrValue<TestIterations | FailedTest<Args>>
@@ -99,13 +98,13 @@ export function createCallTest<Args extends Obj>(
 
   function callTest(
     args: ArgsWithSeed<Args>,
-    tests: number,
+    testIndex: number,
     isRepeat?: null | boolean,
   ): PromiseOrValue<TestIterations | FailedTest<Args>> {
     if (!onStart) {
-      return callTestAfterStart(args, tests, isRepeat)
+      return callTestAfterStart(args, testIndex, isRepeat)
     }
-    const event: TestStartEvent<Args> = { args, tests }
+    const event: TestStartEvent<Args> = { args, testIndex }
 
     function onStartFail(error: unknown): FailedTest<Args> {
       return failTest(error, event, isRepeat, 'onStart')
@@ -119,23 +118,23 @@ export function createCallTest<Args extends Obj>(
     }
     return isPromiseLike(promiseOrVoid)
       ? promiseLikeToPromise(promiseOrVoid).then(
-          () => callTestAfterStart(args, tests, isRepeat),
+          () => callTestAfterStart(args, testIndex, isRepeat),
           onStartFail,
         )
-      : callTestAfterStart(args, tests, isRepeat)
+      : callTestAfterStart(args, testIndex, isRepeat)
   }
 
   /** The part of callTest after onStart */
   // eslint-disable-next-line max-lines-per-function -- Its two ends, onTestEnd and onTestFail, share the start and the timeout of the test
   function callTestAfterStart(
     args: ArgsWithSeed<Args>,
-    tests: number,
+    testIndex: number,
     isRepeat: null | undefined | boolean,
   ): PromiseOrValue<TestIterations | FailedTest<Args>> {
     // The run can have been aborted while onStart lasted. The test then ends like one that the abort has interrupted, so that
     // onEnd can close what onStart has opened
     if (abortSignal.aborted) {
-      return failTest(abortSignal.reason, { args, tests }, isRepeat)
+      return failTest(abortSignal.reason, { args, testIndex }, isRepeat)
     }
 
     const timeStart = clockTime.value()
@@ -150,21 +149,25 @@ export function createCallTest<Args extends Obj>(
     ): PromiseOrValue<TestIterations | FailedTest<Args>> {
       const duration = recordTestEnd(timeStart)
       if (value instanceof InterruptedCall) {
-        return failTest(value.error, { args, tests }, isRepeat, null, value)
+        return failTest(value.error, { args, testIndex }, isRepeat, null, value)
       }
       // No timer can interrupt a test while it blocks the thread, so it can end by itself after its timeout
       if (timeout && duration > timeout) {
-        return failTest(createTimeoutError(timeout), { args, tests }, isRepeat)
+        return failTest(
+          createTimeoutError(timeout),
+          { args, testIndex },
+          isRepeat,
+        )
       }
       const result = normalizeTestResult(value, isAsync)
       return onEnd
-        ? endPassedTest(onEnd, args, tests, result, isRepeat)
+        ? endPassedTest(onEnd, args, testIndex, result, isRepeat)
         : result
     }
 
     function onTestFail(error: unknown): FailedTest<Args> {
       recordTestEnd(timeStart)
-      return failTest(error, { args, tests }, isRepeat)
+      return failTest(error, { args, testIndex }, isRepeat)
     }
 
     let promiseOrValue: PromiseLikeOrValue<
@@ -206,11 +209,11 @@ export function createCallTest<Args extends Obj>(
   function endPassedTest(
     callback: OnTestEndCallback<Args>,
     args: ArgsWithSeed<Args>,
-    tests: number,
+    testIndex: number,
     result: TestIterations,
     isRepeat: null | undefined | boolean,
   ): PromiseOrValue<TestIterations | FailedTest<Args>> {
-    const event: TestEndEvent<Args> = { args, tests, result }
+    const event: TestEndEvent<Args> = { args, testIndex, result }
 
     function onEndFail(error: unknown): FailedTest<Args> {
       return failTest(error, event, isRepeat, 'onEnd')
@@ -238,22 +241,24 @@ export function createCallTest<Args extends Obj>(
     callbackName?: null | FailedCallback<Args>['name'],
     interruptedCall?: null | InterruptedCall,
   ): FailedTest<Args> {
-    const { args, tests } = event
+    const { args, testIndex } = event
     // An abort of the run, by the user or by the error of another variant, makes the running tests fail too. Such an error
     // tells nothing about its own variant. An abort that comes later is not the reason of the error
     const isReported = !isRepeat && !abortSignal.aborted
-    if (isReported) {
-      state.firstFailedTestIndex ??= tests
-    }
-    state.failedTests.add(tests)
-    return new FailedTest(runLogger, {
+    const failedTest = new FailedTest(runLogger, {
       error,
       args,
-      tests,
+      testIndex,
       isReported,
       failedCallback: callbackName ? { name: callbackName, event } : null,
       interruptedCall,
     })
+    if (isReported) {
+      // The first error is also the best one until now
+      state.bestFailedTest ??= failedTest
+    }
+    state.failedTests.add(testIndex)
+    return failedTest
   }
 
   return callTest

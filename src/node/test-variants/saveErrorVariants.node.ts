@@ -7,6 +7,7 @@ import {
 } from '@flemist/abort-controller-fast'
 import { ClockMock, delay, type Obj } from '@flemist/simple-utils'
 import { ClockStalled } from '../../common/test-variants/-test/helpers/ClockStalled'
+import { createErrorLog } from '../../common/test-variants/-test/helpers/createErrorLog'
 import {
   createTestVariants,
   type FindBestErrorOptions,
@@ -455,7 +456,7 @@ describe('createTestVariants', () => {
       const options: TestVariantsRunOptions<{ seed: number }> = {
         saveErrorVariants: { dir: TEST_DIR },
         cycles: 3,
-        getSeed: ({ tests }) => tests,
+        getSeed: ({ seedIndex }) => seedIndex,
         log: false,
       }
 
@@ -539,7 +540,7 @@ describe('createTestVariants', () => {
       await writeSavedVariants({ a: 1 }, { a: 2, seed: 7 })
 
       const seeds: number[][] = []
-      const testsBefore: number[] = []
+      const seedIndexes: number[] = []
       const testFunc = createTestVariants(
         ({ a, seed }: { a: number; seed: number }) => {
           seeds.push([a, seed])
@@ -551,9 +552,9 @@ describe('createTestVariants', () => {
         {
           saveErrorVariants: { dir: TEST_DIR, attemptsPerVariant: 2 },
           limitTests: 1,
-          getSeed: ({ tests }) => {
-            testsBefore.push(tests)
-            return testsBefore.length * 10
+          getSeed: ({ seedIndex }) => {
+            seedIndexes.push(seedIndex)
+            return seedIndexes.length * 10
           },
           log: false,
         },
@@ -568,7 +569,7 @@ describe('createTestVariants', () => {
         [1, 30],
       ])
       // The tests of saved variants do not count
-      expect(testsBefore).toStrictEqual([0, 0, 0])
+      expect(seedIndexes).toStrictEqual([0, 0, 0])
     })
 
     it('finds a plain object of a saved variant by its content, and one of a class only by jsonToArgs or equals, and tests that of the templates', async () => {
@@ -753,8 +754,8 @@ describe('createTestVariants', () => {
             },
           },
           limitTests: 4, // 2 + 2 = 4 tests after the replay
-          onStart: ({ args, tests }) => {
-            events.push(`${tests}: a=${args.a}`)
+          onStart: ({ args, testIndex }) => {
+            events.push(`${testIndex}: a=${args.a}`)
           },
           onModeChange: async ({ mode, tests }) => {
             await delay(1)
@@ -829,7 +830,7 @@ describe('createTestVariants', () => {
             },
           },
           log: {
-            progress: 5000,
+            progressInterval: 5000,
             func: (_type, message) => {
               messages.push(message)
             },
@@ -873,7 +874,7 @@ describe('createTestVariants', () => {
       ])
     })
 
-    it('log.error: an error of a template function for a saved variant is logged with the file and the args', async () => {
+    it('log, type error: an error of a template function for a saved variant is logged with the file and the args', async () => {
       await writeSavedVariants({ a: 3, b: 1 })
 
       const messages: string[] = []
@@ -892,22 +893,14 @@ describe('createTestVariants', () => {
           },
           {
             saveErrorVariants: { dir: TEST_DIR, extendTemplates: true },
-            log: {
-              func: (type, message) => {
-                if (type === 'error') {
-                  messages.push(message)
-                }
-              },
-              format: value =>
-                value instanceof Error ? value.message : JSON.stringify(value),
-            },
+            log: createErrorLog(messages),
           },
         ),
       ).rejects.toThrow('error of b')
 
       const filePath = path.join(TEST_DIR, '2024-01-01_10-00-00.json')
       expect(messages).toStrictEqual([
-        `[test-variants] cannot find the variant of the file ${filePath} in the templates, args: {"a":3,"b":1}\nerror of b`,
+        `[test-variants] cannot find the variant of the file ${filePath} in the templates, args: {"a":3,"b":1}\n"error of b"`,
       ])
     })
 
@@ -930,17 +923,7 @@ describe('createTestVariants', () => {
               ...options,
               saveErrorVariants: { dir: TEST_DIR },
               getSeed,
-              log: {
-                func: (type, message) => {
-                  if (type === 'error') {
-                    messages.push(message)
-                  }
-                },
-                format: value =>
-                  value instanceof Error
-                    ? value.message
-                    : JSON.stringify(value),
-              },
+              log: createErrorLog(messages),
             },
           ),
         ).rejects.toThrow('error of getSeed')
@@ -955,7 +938,7 @@ describe('createTestVariants', () => {
           throw error
         }, {}),
       ).toStrictEqual([
-        `[test-variants] cannot create a seed for the variant of the file ${filePath}, args: {"a":1}\nerror of getSeed`,
+        `[test-variants] cannot create a seed for the variant of the file ${filePath}, args: {"a":1}\n"error of getSeed"`,
       ])
 
       const abortController = new AbortControllerFast()
@@ -966,7 +949,7 @@ describe('createTestVariants', () => {
       ).toStrictEqual([])
     })
 
-    it('log.error: after the error of a test comes the file into which the run saves its variant, and after that of a saved variant the file that holds it', async () => {
+    it('log, type error: after the error of a test comes the file into which the run saves its variant, and after that of a saved variant the file that holds it', async () => {
       const run = createTestVariants(({ a }: { a: number }) => {
         if (a >= 2) {
           throw new Error(`error of variant ${a}`)
@@ -986,17 +969,7 @@ describe('createTestVariants', () => {
                 dir: path.relative('.', TEST_DIR),
                 getFilePath: () => 'a.json',
               },
-              log: {
-                func: (type, message) => {
-                  if (type === 'error') {
-                    messages.push(message)
-                  }
-                },
-                format: value =>
-                  value instanceof Error
-                    ? value.message
-                    : JSON.stringify(value),
-              },
+              log: createErrorLog(messages),
               ...options,
             },
           ),
@@ -1004,8 +977,8 @@ describe('createTestVariants', () => {
         return messages
       }
 
-      function getErrorMessage(a: number, tests: number): string {
-        return `[test-variants] error variant: {"a":${a}}\ntests: ${tests}\nerror of variant ${a}`
+      function getErrorMessage(a: number, testIndex: number): string {
+        return `[test-variants] error variant: {"a":${a}}\ntest index: ${testIndex}\n"error of variant ${a}"`
       }
 
       const filePath = path.join(TEST_DIR, 'a.json')
@@ -1029,38 +1002,6 @@ describe('createTestVariants', () => {
         `[test-variants] error variant saved; file: ${filePath}`,
         getErrorMessage(2, 1),
         `[test-variants] error variant saved; file: ${filePath}`,
-      ])
-    })
-
-    it('log.replay: false turns off all messages of the replay, also its progress messages', async () => {
-      // The templates do not have the value 5, so the last variant is skipped
-      await writeSavedVariants({ a: 1 }, { a: 2 }, { a: 5 })
-
-      const clockInternal = new ClockMock()
-      const types: string[] = []
-      await createTestVariants((_: { a: number }) => {
-        clockInternal.time.addValue(3000)
-      })(
-        { a: [1, 2, 3] },
-        {
-          saveErrorVariants: { dir: TEST_DIR, attemptsPerVariant: 3 },
-          log: {
-            replay: false,
-            progress: 5000,
-            func: type => {
-              types.push(type)
-            },
-          },
-          clockInternal,
-        },
-      )
-
-      // The progress message is that of the run after the replay
-      expect(types).toStrictEqual([
-        'start',
-        'modeChange',
-        'progress',
-        'completed',
       ])
     })
 
@@ -1093,10 +1034,10 @@ describe('createTestVariants', () => {
       expect(calls).toStrictEqual([1, 1, 3, 1, 2])
     })
 
-    it('gives the best error that the replay finds the same tests as onError', async () => {
+    it('gives the best error that the replay finds the same index as onError', async () => {
       await writeSavedVariants({ a: 1, seed: null }, { a: 2, seed: null })
 
-      const errorTests: number[] = []
+      const testIndexes: number[] = []
       const testFunc = createTestVariants(({ a }: { a: number }) => {
         if (a === 2) {
           throw new Error('replay error')
@@ -1109,14 +1050,14 @@ describe('createTestVariants', () => {
           saveErrorVariants: { dir: TEST_DIR, useToFindBestError: true },
           findBestError: { dontThrowIfError: true },
           log: false,
-          onError: ({ tests }) => {
-            errorTests.push(tests)
+          onError: ({ testIndex }) => {
+            testIndexes.push(testIndex)
           },
         },
       )
 
-      expect(errorTests).toStrictEqual([1])
-      expect(result.bestError?.tests).toBe(1)
+      expect(testIndexes).toStrictEqual([1])
+      expect(result.bestError?.testIndex).toBe(1)
     })
 
     it('parallel.sequentialOnError: the variants run one at a time also after an error of a saved variant', async () => {

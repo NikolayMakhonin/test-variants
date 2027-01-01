@@ -17,7 +17,7 @@ import { InstanceValue } from '../-test/helpers/InstanceValue'
 import { isSameValue } from '../-test/helpers/isSameValue'
 import { isVariantLeftAfterError } from '../-test/helpers/isVariantLeftAfterError'
 import type { TestArgs } from '../-test/types'
-import type { Equals, LimitArgOnErrorOptions } from '../types'
+import type { Equals, LimitArgOnErrorParams } from '../types'
 import { restrictTemplateArgs } from './helpers/template'
 import type { TestVariantsTemplates } from './types'
 import { VariantCursor, type VariantCursorOptions } from './VariantCursor'
@@ -45,7 +45,6 @@ const GENERATOR_OPTIONS = {
   findBestError: true,
   withEquals: null,
   limitArgOnError: null,
-  includeErrorVariant: null,
   dontThrowIfError: null,
 }
 
@@ -145,15 +144,8 @@ describe('VariantCursor', () => {
     test({}, [0, 1], '1-1')
     test({}, [1, 0], '1-1 1-2 1-3')
     test({}, [1, 1], '1-1 1-2 1-3 2-1')
-    test({ includeErrorVariant: true }, [0, 0], '1-1')
-    test({ includeErrorVariant: true }, [1, 1], '1-1 1-2 1-3 2-1 2-2')
     // Each arg by itself, so also b=3 with a=1
     test({ limitArgOnError: true }, [1, 1], '1-1 1-2 2-1')
-    test(
-      { limitArgOnError: true, includeErrorVariant: true },
-      [1, 1],
-      '1-1 1-2 2-1 2-2',
-    )
     test({ limitArgOnError: ({ name }) => name === 'b' }, [1, 1], '1-1 1-2 2-1')
     test(
       { limitArgOnError: ({ name }) => name === 'a' },
@@ -193,7 +185,6 @@ describe('VariantCursor', () => {
     test({}, [2, 2], true, '3-1', '2-2')
     test({}, [2, 0], true, null, '2-2')
     test({}, [1, 2], false, null, '2-2')
-    test({ includeErrorVariant: true }, [1, 2], true, null, '2-2')
     test({}, [1, 0], false, null, '1-3')
     test({}, [0, 1], false, null, '1-1')
     test({}, [0, 0], false, null, null)
@@ -308,13 +299,13 @@ describe('VariantCursor', () => {
     function test(
       limitIndexes: readonly number[],
       expected: string,
-      expectedCall: LimitArgOnErrorOptions | null,
+      expectedCall: LimitArgOnErrorParams | null,
     ): void {
-      const calls: LimitArgOnErrorOptions[] = []
+      const calls: LimitArgOnErrorParams[] = []
       const cursor = new VariantCursor({
         templates,
-        limitArgOnError: options => {
-          calls.push(options)
+        limitArgOnError: params => {
+          calls.push(params)
           return true
         },
       })
@@ -395,17 +386,12 @@ describe('VariantCursor', () => {
       expect(getCycle(cursor, 'moveToPrev')).toBe(isAllowed ? '{}' : '')
     }
 
-    for (const includeErrorVariant of [false, true]) {
-      const cursor = new VariantCursor<Args>({
-        templates: {},
-        includeErrorVariant,
-      })
-      test(cursor, true)
-      expect(cursor.moveToNext()).toBe(true)
-      cursor.setLimit({ argValues: [], indexes: [] })
-      expect(cursor.isAllowed()).toBe(includeErrorVariant)
-      test(cursor, includeErrorVariant)
-    }
+    const cursor = new VariantCursor<Args>({ templates: {} })
+    test(cursor, true)
+    expect(cursor.moveToNext()).toBe(true)
+    cursor.setLimit({ argValues: [], indexes: [] })
+    expect(cursor.isAllowed()).toBe(false)
+    test(cursor, false)
   })
 
   it('moveToRandom: each value that leads to a variant has the same chance', () => {
@@ -498,8 +484,7 @@ function findWrongMove(rnd: Random): string | null {
         limit,
         options?.limitArgOnError,
         equals,
-      ) ||
-      (index === limit && !!options?.includeErrorVariant)
+      )
     )
   }
 

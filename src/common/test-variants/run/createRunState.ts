@@ -17,9 +17,11 @@ export type RunState<Args extends Obj> = {
   timeLastTest: number
   /** How many milliseconds the longest test has taken */
   maxTestDuration: number
-  /** The index of the test that has failed first, also in the replay, or null. The callbacks onStart and onEnd can fail it too */
-  firstFailedTestIndex: number | null
-  /** The failed test that has the best error until now, or null. Without findBestError, it is always null */
+  /**
+   * The failed test with whose error the run ends as things stand, or null. It is the first one, also of the replay, from its
+   * failure on, and with findBestError each later one with a better error. The callbacks onStart and onEnd can fail a test
+   * too
+   */
   bestFailedTest: FailedTest<Args> | null
   /**
    * The indexes of the failed tests that the run still handles, because the save of a variant or a callback lasts, or
@@ -36,7 +38,6 @@ export function createRunState<Args extends Obj>(): RunState<Args> {
     iterationsAsync: 0,
     timeLastTest: 0,
     maxTestDuration: 0,
-    firstFailedTestIndex: null,
     bestFailedTest: null,
     failedTests: new Set(),
     runningTests: new RunningTests(),

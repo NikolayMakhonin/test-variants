@@ -74,7 +74,7 @@ export class VariantCursor<Args extends Obj> {
     return (
       this.#isAtVariant &&
       this.#excludedArgIndex < 0 &&
-      !this.#limit.isExcludedAsFailed(this.#indexes)
+      !this.#limit.isFailedVariant(this.#indexes)
     )
   }
 
@@ -102,10 +102,11 @@ export class VariantCursor<Args extends Obj> {
   }
 
   /**
-   * Moves to the variant whose values have these indexes in the lists of the failed variant of setLimit. If a template
-   * function gives another list for the args before, the arg gets the same value there, at its first place. If the list lacks
-   * the value, the arg gets the one with the same index, or the last one of a shorter list. Returns false if there is no
-   * such variant, or if the limit excludes it. The cursor then stands at no variant
+   * Moves to the variant whose values have these indexes in the lists of the failed variant of setLimit. Before the first
+   * setLimit, these are the indexes in the lists that the templates give. If a template function gives another list for the
+   * args before, the arg gets the same value there, at its first place. If the list lacks the value, the arg gets the one
+   * with the same index, or the last one of a shorter list. Returns false if there is no such variant, or if the limit
+   * excludes it. The cursor then stands at no variant
    */
   moveToNear(indexes: readonly number[]): boolean {
     const argsCount = this.#argNames.length
@@ -172,7 +173,7 @@ export class VariantCursor<Args extends Obj> {
       }
       this.#push(step > 0 ? 0 : maxIndex)
     }
-    return !this.#limit.isExcludedAsFailed(this.#indexes)
+    return !this.#limit.isFailedVariant(this.#indexes)
   }
 
   /**
@@ -194,7 +195,7 @@ export class VariantCursor<Args extends Obj> {
   #fillRandomly(): boolean {
     const argIndex = this.#indexes.length
     if (argIndex === this.#argNames.length) {
-      return !this.#limit.isExcludedAsFailed(this.#indexes)
+      return !this.#limit.isFailedVariant(this.#indexes)
     }
     this.#calcNextArgValues()
     const valuesCount = this.#maxIndexes[argIndex] + 1

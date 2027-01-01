@@ -61,6 +61,7 @@ export function createRunContext<Args extends Obj, SavedArgs>(
     state,
     variantsIterator,
     error => {
+      state.bestFailedTest?.logErrorOfLog(error)
       abortWithErrorLog(
         abortController,
         error,
@@ -107,7 +108,6 @@ function createVariantsIterator<Args extends Obj>(
     getSeed: options.getSeed,
     equals: options.equals,
     limitArgOnError: findBestError?.limitArgOnError,
-    includeErrorVariant: findBestError?.includeErrorVariant,
     clockInternal: options.clockInternal,
   })
 }

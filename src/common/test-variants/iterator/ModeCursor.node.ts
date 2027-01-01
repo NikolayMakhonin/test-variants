@@ -5,6 +5,6 @@ describe('ModeCursor', () => {
   it('size', async () => {
     expect(
       await calcMinifiedSize([new URL('./ModeCursor.ts', import.meta.url)]),
-    ).toBeLessThanOrEqual(1161)
+    ).toBeLessThanOrEqual(1191)
   })
 })

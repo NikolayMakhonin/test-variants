@@ -19,17 +19,17 @@ If you use `saveErrorVariants`, the second change also concerns some of the file
 
 This entry concerns code that looks at the error with which a run rejects, for example `await expect(run).rejects.toThrow(MyError)`, or a `catch` that reads a property of the error.
 
-If a test fails, the run now rejects with a `TestVariantsError`. Its message begins with the message of the error of your test, and then tells the args of the failed test and how many tests came before it. The error of your test is its `cause`. Version 5 rejected with the error of your test itself. So check three things:
+If a test fails, the run now rejects with a `TestVariantsError`. Its message begins with the message of the error of your test, and then tells the args of the failed test and its index, counted from 0. The error of your test is its `cause`. Version 5 rejected with the error of your test itself. So check three things:
 
 - If your code checks the class of the error, or compares it with an error of yours, check its `cause` instead, for example `expect(error.cause).toBeInstanceOf(MyError)`.
 - If your code reads a property that your own error has, such as `error.code`, read it from `error.cause`.
 - If your code compares the whole message, compare the message of `error.cause`. A check that looks for a part of the message, such as `rejects.toThrow('not found')`, works as before.
 
-An error that `onStart` throws, or that `onEnd` throws after a test that has passed, comes in the same way, as the `cause` of a `TestVariantsError`. Every other error comes as it is: the reason of an abort, and an error of `onModeChange`, of `getSeed`, or of a function that returns the values of a parameter, unless a test has failed before it in a run with `findBestError`.
+An error that `onStart` throws, or that `onEnd` throws after a test that has passed, comes in the same way, as the `cause` of a `TestVariantsError`. Every other error comes as it is: the reason of an abort, and an error of `onModeChange`, of `getSeed`, or of a function that returns the values of a parameter, unless a test has failed before it.
 
 If a test fails, and then `onEnd` or `onError` throws an error too, the run now rejects with the error of the test. Version 5 rejected with the error of the function. So if your `onError` throws an error of its own to replace that of the test, the run no longer rejects with it. It is now in the list `laterErrors` of the `TestVariantsError`, and its message stands at the end of the message of this error. With `findBestError`, the run goes on after a test has failed. If `onModeChange`, `getSeed`, or a function that returns the values of a parameter throws then, its error comes in the same way.
 
-With `dontThrowIfError`, `bestError` is now this `TestVariantsError` too. In version 5 it was an object with the fields `error`, `args`, and `tests`. So a comparison of `bestError` with such an object now fails. Compare `bestError.cause`, `bestError.args`, and `bestError.tests` instead.
+With `dontThrowIfError`, `bestError` is now this `TestVariantsError` too. In version 5 it was an object with the fields `error`, `args`, and `tests`. So a comparison of `bestError` with such an object now fails. Compare `bestError.cause`, `bestError.args`, and `bestError.testIndex` instead.
 
 With `dontThrowIfError`, the run also no longer rejects if the test fails for a variant that `saveErrorVariants` has saved. The error now comes as `bestError`, like every other error of a test. So check `bestError` after the run, for example by `expect(bestError).toBeNull()`. Otherwise nothing tells you that a saved variant still fails.
 
@@ -85,7 +85,7 @@ If you use `getFilePath`, it now has to give a file directly in `dir`, not in a 
 With `findBestError`, each better error that a run finds now gets a file of its own. Version 5 kept one file for each run, that of the best error. If you want this again, let `getFilePath` make the name from the date of the run, because it is the same at each call in one run. With a fixed name, the file of each run would replace that of the run before:
 
 ```ts
-getFilePath: ({ sessionDate }) => `${sessionDate.getTime()}.json`,
+getFilePath: ({ dateStart }) => `${dateStart.getTime()}.json`,
 ```
 
 If you use `extendTemplates`, the run still tests the saved variants with values that you no longer list. But it no longer adds these values to your lists. Version 5 then also tested them together with the values of the other parameters. If you want this too, add the values to your lists.
@@ -118,7 +118,7 @@ If your `onError` does something that every failed test needs, for example close
 
 - `onModeChange` is called only when a mode begins. If a run ended by itself, not by a limit or an error, version 5 called the function once more at the end, as if the first mode began again. If your code needs this last call, for example to print the results of the last mode, do this after the run instead.
 - If there are variants that `saveErrorVariants` has saved, the run first tests them. The first call now comes after these tests. In version 5 it came before them. If your test or another callback needs something that `onModeChange` creates, create it also before the run.
-- The number `tests` that `onModeChange` gets now includes the tests of the saved variants, like the `tests` that `onStart`, `onEnd`, and `onError` get. In version 5 it did not include them. If you need the number without them, subtract the `tests` of the first call.
+- The number `tests` that `onModeChange` gets now includes the tests of the saved variants, as the `testIndex` that `onStart`, `onEnd`, and `onError` get does. In version 5 it did not include them. If you need the number without them, subtract the `tests` of the first call.
 
 ### `timeController`, `timeControllerInternal`
 
@@ -129,8 +129,18 @@ These options are now called `clock` and `clockInternal`, and they take a clock 
 One option, `yieldInterval`, takes the place of these three. It does what `GC_Interval` did in version 5: each time after this many milliseconds, the run waits until timers and other events have had their turn. The run now ignores the old names, and waits after each second by default. TypeScript reports an old name only if you write it in the call itself, not if you keep your options in a variable. So search your code for the three names:
 
 - If you have set one of them to a small number, because timers or other events must come often during the run, set `yieldInterval` to a small number of milliseconds instead.
-- If you have set all three to 0, so that the run never waits, set `yieldInterval` to `false` instead.
+- If you have set all three to 0, so that the run never waits, set `yieldInterval` to `Infinity` instead.
 - In all other cases, remove the old names.
+
+### `log`, `pauseDebuggerOnError`, `includeErrorVariant`
+
+This entry concerns options that you keep in a variable. In the call itself, TypeScript reports each of these changes.
+
+The run now ignores these options:
+
+- `replay`, `start`, `progress`, `completed`, `error`, and `modeChange` inside of `log`. TypeScript does not report them if `func`, `format`, or `debug` stands beside them. For example, with `log: { func, start: false }`, your function now gets the message about the start too. Leave messages out by `func` instead, which gets the type of each message, for example `func: (type, message) => { if (type !== 'start') console.log(message) }`. In place of `progress: 60_000`, write `progressInterval: 60_000`, and in place of `progress: false`, write `progressInterval: Infinity`.
+- `pauseDebuggerOnError: false`. An attached debugger now stops after an error again. Write `dontPauseDebuggerOnError: true` instead.
+- `includeErrorVariant: true` inside of `findBestError`. After an error, the search no longer tests the failed variant again, and no other option makes it do so. Remove this option.
 
 ### `timeout`, `TimeoutError`
 
@@ -138,6 +148,6 @@ An async test that takes longer than its `timeout` now always fails with a `Time
 
 After the timeout, the run now waits until the test has ended, but at most for the same time once more. Version 5 did not wait. So if your test goes on after its signal has aborted, the run rejects later, for example 8 seconds after the start of the test with `timeout: 4000`. If your test framework stops the test before that, as vitest does after 5 seconds in Node.js by default, its report does not tell which variant has failed. Then set the timeout of the framework to more than twice the `timeout`, or let your test end when its signal aborts.
 
-If your test throws an error of its own because the timeout has aborted its signal, the test now always fails with the `TimeoutError`, and your error is lost. In version 5 the test could fail with your error. If your error tells you something, for example at which step the test hangs, write it to the console before you throw it.
+If your test throws an error of its own because the timeout has aborted its signal, the test now always fails with the `TimeoutError`. In version 5 the test could fail with your error. It is now in the list `laterErrors` of the `TestVariantsError`, and its message stands at the end of the message of this error. So if your code checks for your error, look for it there.
 
 `TimeoutError` is now the class of `@flemist/simple-utils`. If your code checks whether the error of a test is an `instanceof TimeoutError`, this is now also true for a timeout of that package inside of your test, for example of its `withTimeout`. In version 5 it was true only for the option `timeout`. If you need to tell the two apart, look at the message of this error: for the option `timeout`, it begins with `[test-variants]`.

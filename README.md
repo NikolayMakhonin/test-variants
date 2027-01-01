@@ -42,14 +42,14 @@ it('removeAt', async () => {
 
 This makes 16 tests, one for each index of each array. Such a combination of values, for example `length` 3 with `index` 0, is called a variant. For `length` 0, the list of `index` is empty, so there is no variant with this length. If your lists give no variant at all, the run rejects, because otherwise the test would pass without checking anything.
 
-The test can be sync or async. The first error ends the run, and the promise rejects with a `TestVariantsError`. Its message is that of your error, followed by the variant that has failed and by the number of tests before it, so the report of your test framework tells them too. Your error is the `cause` of this error, and its `args` and `tests` hold the variant and that number. The log shows them as well. For example, it shows this if `removeAt` calls `splice(index)` instead of `splice(index, 1)`:
+The test can be sync or async. The first error ends the run, and the promise rejects with a `TestVariantsError`. Its message is that of your error, followed by the variant that has failed and by the index of its test, counted from 0, so the report of your test framework tells them too. Your error is the `cause` of this error, and its `args` and `testIndex` hold the variant and this index. The log shows them as well. For example, it shows this if `removeAt` calls `splice(index)` instead of `splice(index, 1)`:
 
 ```
 [test-variants] error variant: {
   length: 2,
   index: 0
 }
-tests: 1
+test index: 1
 AssertionError: expected [] to deeply equal [ 1 ]
     at ...
 ```
@@ -122,7 +122,7 @@ Now the error of the run shows what is wrong, and so does the last error in the 
   max: 1000,
   seed: 239223016
 }
-tests: 131
+test index: 131
 AssertionError: expected [ 124, 86 ] to deeply equal [ 86, 124 ]
     at ...
 ```
@@ -151,25 +151,15 @@ The run finds saved arrays and plain objects among yours by their content, and a
 
 ## Async tests
 
-If your test is async, `parallel` lets several tests run at the same time, and a test that takes longer than `timeout` fails with a `TimeoutError`, which the error of the run then has as its `cause`. The second argument of the test has a signal, which aborts when the test should stop:
+If your test is async, `parallel` lets several tests run at the same time, and a test that takes longer than `timeout` fails with a `TimeoutError`, which the error of the run then has as its `cause`. The second argument of the test has a signal of `@flemist/abort-controller-fast`, which aborts when the test should stop:
 
 ```ts
 import { loadUser } from './loadUser'
 
 const testLoadUser = createTestVariants(
   async ({ id }: { id: number }, { abortSignal }) => {
-    // loadUser takes a standard AbortSignal, while abortSignal is one of @flemist/abort-controller-fast
-    const controller = new AbortController()
-    const unsubscribe = abortSignal.subscribe(reason => {
-      controller.abort(reason)
-    })
-    try {
-      const user = await loadUser(id, controller.signal)
-      expect(user.id).toBe(id)
-    } finally {
-      // A subscription that is left stays in memory until the run ends
-      unsubscribe()
-    }
+    const user = await loadUser(id, abortSignal)
+    expect(user.id).toBe(id)
   },
 )
 
@@ -189,6 +179,8 @@ it('loadUser', async () => {
 ```
 
 The signal aborts after the timeout of the test, and also when another test fails, because the first error ends the run. The run waits until such a test has ended, so let it end soon after the abort. After a timeout, the run waits at most for the same time once more, and then goes on without the test.
+
+A function of the platform, such as `fetch`, takes only a standard `AbortSignal`. For such a function, make an `AbortController` in your test, and abort it in `abortSignal.subscribe`. Call the function that `subscribe` returns when the test ends, because otherwise the subscription stays in memory until the run ends.
 
 ## Debugging
 
@@ -214,10 +206,10 @@ If your async test hangs, the log tells for which variant. A test that has laste
 [test-variants] still running after 5.0s, variant: {
   id: 2
 }
-tests: 1
+test index: 1
 ```
 
-With `log: false`, the run writes nothing. With an object, you choose which messages it writes, and can pass them to a function of yours. For example, `log: { progress: 60_000, func: (_type, message) => logger.info(message) }` passes them to your own logger, with the line of `tests` every minute instead of every 5 seconds.
+With `log: false`, the run writes nothing. An object says how it writes. For example, `log: { progressInterval: 60_000, func: (_type, message) => logger.info(message) }` passes the messages to your own logger, with the line of `tests` every minute instead of every 5 seconds. The function also gets the type of each message, such as `error` or `progress`, so it can leave messages out.
 
 ## Options
 
@@ -250,16 +242,16 @@ await testRemoveAt(
     equals: null,
     // Saves failed variants, and tests them first in later runs. An object with the folder
     saveErrorVariants: false,
-    // Stops in an attached debugger after an error
-    pauseDebuggerOnError: true,
+    // With true, an attached debugger does not stop after an error
+    dontPauseDebuggerOnError: false,
     // Called before and after each test, after an error, and when a mode has its turn
     onStart: null,
     onEnd: null,
     onError: null,
     onModeChange: null,
-    // What to write into the console. false for nothing, or an object with options
+    // The log. false for none, or an object that says how to write it. By default, console.log gets the messages
     log: true,
-    // How often to let timers and other events have their turn, in milliseconds
+    // How often to let timers and other events have their turn, in milliseconds. Infinity for never
     yieldInterval: 1000,
   },
 )

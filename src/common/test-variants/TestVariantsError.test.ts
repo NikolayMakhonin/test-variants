@@ -6,17 +6,17 @@ describe('TestVariantsError', () => {
     const cause = new Error('error of the test')
     const args = { a: 1, seed: 2 }
     const error = new TestVariantsError(
-      { error: cause, args, tests: 5 },
+      { error: cause, args, testIndex: 5 },
       format,
     )
     expect(error).toBeInstanceOf(Error)
     expect(error.name).toBe('TestVariantsError')
     expect(error.message).toBe(
-      'error of the test\n[test-variants] error variant: {"a":1,"seed":2}\ntests: 5',
+      'error of the test\n[test-variants] error variant: {"a":1,"seed":2}\ntest index: 5',
     )
     expect(error.cause).toBe(cause)
     expect(error.args).toBe(args)
-    expect(error.tests).toBe(5)
+    expect(error.testIndex).toBe(5)
     expect(error.laterErrors).toEqual([])
   })
 
@@ -26,7 +26,7 @@ describe('TestVariantsError', () => {
       {
         error: new Error('error of the test'),
         args: { a: 1 },
-        tests: 5,
+        testIndex: 5,
         laterErrors: [
           { text: 'error in onEnd', error: laterErrors[0] },
           { text: 'error in onError', error: laterErrors[1] },
@@ -35,13 +35,14 @@ describe('TestVariantsError', () => {
       format,
     )
     expect(error.message).toBe(
-      'error of the test\n[test-variants] error variant: {"a":1}\ntests: 5\n[test-variants] error in onEnd: the page is closed\n[test-variants] error in onError: {"code":1}',
+      'error of the test\n[test-variants] error variant: {"a":1}\ntest index: 5\n[test-variants] error in onEnd: the page is closed\n[test-variants] error in onError: {"code":1}',
     )
     expect(error.laterErrors).toEqual(laterErrors)
   })
 
   it('takes the text of a thrown value that is no Error from format', () => {
-    const variantText = '\n[test-variants] error variant: {"a":1}\ntests: 5'
+    const variantText =
+      '\n[test-variants] error variant: {"a":1}\ntest index: 5'
     for (const [thrown, text] of [
       ['text', '"text"'],
       [{ code: 1 }, '{"code":1}'],
@@ -146,7 +147,7 @@ function format(value: unknown): string {
 
 /** Creates the error in a function of its own, so that a test can look for this function in a stack */
 function createVariantError(error: unknown): TestVariantsError {
-  return new TestVariantsError({ error, args: { a: 1 }, tests: 5 }, format)
+  return new TestVariantsError({ error, args: { a: 1 }, testIndex: 5 }, format)
 }
 
 /** Creates the error of a test in a function of its own, so that a test can look for this function in a stack */

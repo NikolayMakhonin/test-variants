@@ -17,8 +17,8 @@ type SavedTemplateVariant<Args extends Obj> = TemplateVariant<Args> &
 
 /**
  * Tests the variants of the store one at a time, in the order of the mode `forward`, until the first error. This is the
- * best error among them. It ends the run, and is thrown as a TestVariantsError. But with useToFindBestError, the run goes
- * on after the replay with the variants that can give a better error
+ * best error among them. It ends the run, and is thrown. But with useToFindBestError, the run goes on after the replay with
+ * the variants that can give a better error
  */
 export async function replaySavedVariants<Args extends Obj>(
   runContext: RunContext<Args>,
@@ -122,10 +122,10 @@ async function testSavedVariant<Args extends Obj>(
     // Now, because getSeed can have aborted the run too
     abortController.signal.throwIfAborted()
 
-    const { tests } = state
+    const testIndex = state.tests
     state.tests++
-    const runningTest = state.runningTests.add(tests, args)
-    const result = await callTest(args, tests)
+    const runningTest = state.runningTests.add(testIndex, args)
+    const result = await callTest(args, testIndex)
     state.runningTests.delete(runningTest)
     if (result instanceof FailedTest) {
       await handleFailedTest(runContext, result, indexes, location)
@@ -149,8 +149,8 @@ function getTestArgs<Args extends Obj>(
     return args
   }
   try {
-    // The number is that of the tests before this one, in which the tests of saved variants do not count
-    return { ...args, seed: options.getSeed({ tests: 0 }) }
+    // The tests of saved variants do not count for this index, so that the seeds of the modes do not depend on them
+    return { ...args, seed: options.getSeed({ seedIndex: 0 }) }
   } catch (error) {
     runLogger.logError(
       `cannot create a seed for the variant of the file ${location}, args`,

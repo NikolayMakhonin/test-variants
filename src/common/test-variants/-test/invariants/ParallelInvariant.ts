@@ -49,7 +49,7 @@ export class ParallelInvariant {
     this.#callController = callController
     this.#runOptions = runOptions
     this.#isAsync = isAsync
-    const canWaitForEvents = !!(runOptions.yieldInterval ?? true)
+    const canWaitForEvents = runOptions.yieldInterval !== Infinity
     const canEndInModeChange =
       callbackTypes.onModeChange === 'async' &&
       (testDurations.includes(0) || callbackDurations.some(o => o > 0))
@@ -69,10 +69,10 @@ export class ParallelInvariant {
   }
 
   /**
-   * Call when the run has picked the variant of a test. `tests` is the index of the test, and activeCount the count of the
-   * tests that have begun and whose last step has not ended yet, with this one
+   * Call when the run has picked the variant of a test. activeCount is the count of the tests that have begun and whose last
+   * step has not ended yet, with this one
    */
-  onPick(tests: number, activeCount: number): void {
+  onPick(testIndex: number, activeCount: number): void {
     const isAfterError = this.#isAfterError()
     const limit =
       isAfterError && this.#sequentialOnError ? 1 : this.#parallelLimit
@@ -83,7 +83,7 @@ export class ParallelInvariant {
     }
     this.#maxConcurrent = Math.max(this.#maxConcurrent, activeCount)
     if (isAfterError) {
-      this.#pickedAfterError.add(tests)
+      this.#pickedAfterError.add(testIndex)
       this.#maxConcurrentAfterError = Math.max(
         this.#maxConcurrentAfterError,
         activeCount,
@@ -95,12 +95,12 @@ export class ParallelInvariant {
    * Call at the start of a test, which does not come if its onStart throws. isRunInterrupted says whether an error has ended
    * the run while onStart lasted. The test still starts then if the run has not handled the error yet
    */
-  onTestStart(tests: number, isRunInterrupted: boolean): void {
+  onTestStart(testIndex: number, isRunInterrupted: boolean): void {
     if (isRunInterrupted) {
       return
     }
     this.#tests++
-    if (this.#pickedAfterError.has(tests)) {
+    if (this.#pickedAfterError.has(testIndex)) {
       this.#testsAfterError++
     }
   }
